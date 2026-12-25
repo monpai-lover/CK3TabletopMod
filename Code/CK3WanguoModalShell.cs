@@ -337,7 +337,7 @@ namespace CK3TabletopMod
             bdRt.offsetMin = Vector2.zero;
             bdRt.offsetMax = Vector2.zero;
 
-            // Sibling 0: ScrimButton (click outside modal closes cleanly; NEVER wraps ModalWindow!)
+            // Sibling 0: ScrimButton (warm dark mahogany veil; click outside codex closes cleanly)
             GameObject scrimGo = new GameObject("ScrimButton", typeof(RectTransform), typeof(Image), typeof(Button));
             scrimGo.transform.SetParent(_rootBackdrop.transform, false);
             RectTransform scRt = scrimGo.GetComponent<RectTransform>();
@@ -347,48 +347,90 @@ namespace CK3TabletopMod
             scRt.offsetMax = Vector2.zero;
             Image scImg = scrimGo.GetComponent<Image>();
             scImg.sprite = CK3WanguoTheme.SpriteWhite;
-            scImg.color = new Color(0.02f, 0.04f, 0.045f, 0.74f);
+            scImg.color = new Color(0.06f, 0.035f, 0.02f, 0.72f);
             scImg.raycastTarget = true;
             Button scBtn = scrimGo.GetComponent<Button>();
             scBtn.targetGraphic = scImg;
             scBtn.transition = Selectable.Transition.None;
             scBtn.onClick.AddListener(Close);
 
-            // Sibling 1: Centered Modal Frame (~1160x740, raycastTarget=true blocks clicks from reaching ScrimButton!)
+            // Sibling 1: Centered Antique Bound Codex Frame (1188x756 — leather cover + brass corners + layered page edges!)
             GameObject winGo = new GameObject("ModalWindow", typeof(RectTransform), typeof(Image), typeof(Outline), typeof(VerticalLayoutGroup));
             winGo.transform.SetParent(_rootBackdrop.transform, false);
             _windowRect = winGo.GetComponent<RectTransform>();
             _windowRect.anchorMin = new Vector2(0.5f, 0.5f);
             _windowRect.anchorMax = new Vector2(0.5f, 0.5f);
             _windowRect.pivot = new Vector2(0.5f, 0.5f);
-            _windowRect.sizeDelta = new Vector2(1160f, 740f);
+            _windowRect.sizeDelta = new Vector2(1188f, 756f);
 
             Image winBg = winGo.GetComponent<Image>();
-            winBg.sprite = CK3WanguoTheme.SpriteWhite;
-            winBg.color = new Color(CK3WanguoTheme.ColPanel.r, CK3WanguoTheme.ColPanel.g, CK3WanguoTheme.ColPanel.b, 0.98f);
+            winBg.sprite = CK3WanguoTheme.SpriteBookCover;
+            winBg.type = Image.Type.Sliced;
+            winBg.color = Color.white;
             winBg.raycastTarget = true;
 
-            // Subtle grain overlay inside modal
-            GameObject grainGo = new GameObject("Grain", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
+            // Inner parchment backing sheet inside the leather cover rim (inset 14px)
+            GameObject paperGo = new GameObject("BookPaperSheet", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
+            paperGo.transform.SetParent(winGo.transform, false);
+            RectTransform pRt = paperGo.GetComponent<RectTransform>();
+            pRt.anchorMin = Vector2.zero;
+            pRt.anchorMax = Vector2.one;
+            pRt.offsetMin = new Vector2(14f, 14f);
+            pRt.offsetMax = new Vector2(-14f, -14f);
+            Image pImg = paperGo.GetComponent<Image>();
+            pImg.sprite = CK3WanguoTheme.SpriteWhite;
+            pImg.color = CK3WanguoTheme.ColBookPaper;
+            pImg.raycastTarget = false;
+            paperGo.GetComponent<LayoutElement>().ignoreLayout = true;
+
+            // Subtle aged xuan-paper / parchment fiber grain overlay
+            GameObject grainGo = new GameObject("BookPaperGrain", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
             grainGo.transform.SetParent(winGo.transform, false);
             RectTransform gRt = grainGo.GetComponent<RectTransform>();
             gRt.anchorMin = Vector2.zero;
             gRt.anchorMax = Vector2.one;
-            gRt.offsetMin = Vector2.zero;
-            gRt.offsetMax = Vector2.zero;
+            gRt.offsetMin = new Vector2(14f, 14f);
+            gRt.offsetMax = new Vector2(-14f, -14f);
             Image gImg = grainGo.GetComponent<Image>();
-            gImg.sprite = CK3WanguoTheme.SpriteGrain;
+            gImg.sprite = CK3WanguoTheme.SpriteBookPaperGrain;
             gImg.type = Image.Type.Tiled;
-            gImg.color = new Color(1f, 1f, 1f, 0.24f);
+            gImg.color = new Color(1f, 1f, 1f, 0.34f);
             gImg.raycastTarget = false;
             grainGo.GetComponent<LayoutElement>().ignoreLayout = true;
 
+            // Left & Right 12px layered book page-edge stacks inside the leather cover
+            GameObject stackLGo = new GameObject("BookPageStackL", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
+            stackLGo.transform.SetParent(winGo.transform, false);
+            RectTransform slRt = stackLGo.GetComponent<RectTransform>();
+            slRt.anchorMin = new Vector2(0f, 0f);
+            slRt.anchorMax = new Vector2(0f, 1f);
+            slRt.offsetMin = new Vector2(14f, 14f);
+            slRt.offsetMax = new Vector2(26f, -14f);
+            Image slImg = stackLGo.GetComponent<Image>();
+            slImg.sprite = CK3WanguoTheme.SpriteBookPageStackL;
+            slImg.color = Color.white;
+            slImg.raycastTarget = false;
+            stackLGo.GetComponent<LayoutElement>().ignoreLayout = true;
+
+            GameObject stackRGo = new GameObject("BookPageStackR", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
+            stackRGo.transform.SetParent(winGo.transform, false);
+            RectTransform srRt = stackRGo.GetComponent<RectTransform>();
+            srRt.anchorMin = new Vector2(1f, 0f);
+            srRt.anchorMax = new Vector2(1f, 1f);
+            srRt.offsetMin = new Vector2(-26f, 14f);
+            srRt.offsetMax = new Vector2(-14f, -14f);
+            Image srImg = stackRGo.GetComponent<Image>();
+            srImg.sprite = CK3WanguoTheme.SpriteBookPageStackR;
+            srImg.color = Color.white;
+            srImg.raycastTarget = false;
+            stackRGo.GetComponent<LayoutElement>().ignoreLayout = true;
+
             Outline outline = winGo.GetComponent<Outline>();
-            outline.effectColor = CK3WanguoTheme.ColBrass;
-            outline.effectDistance = new Vector2(1.5f, -1.5f);
+            outline.effectColor = new Color(0.11f, 0.06f, 0.03f, 0.90f);
+            outline.effectDistance = new Vector2(2f, -2f);
 
             VerticalLayoutGroup winVlg = winGo.GetComponent<VerticalLayoutGroup>();
-            winVlg.padding = new RectOffset(0, 0, 0, 0);
+            winVlg.padding = new RectOffset(26, 26, 14, 14);
             winVlg.spacing = 0f;
             winVlg.childAlignment = TextAnchor.UpperLeft;
             winVlg.childControlWidth = true;
@@ -396,21 +438,18 @@ namespace CK3TabletopMod
             winVlg.childForceExpandWidth = true;
             winVlg.childForceExpandHeight = false;
 
-            // Top 4px neatline strip
-            CK3WanguoTheme.CreateNeatline(winGo.transform);
-
-            // Header Bar (54px — hosts persistent 48x32 gold-framed Focus Flag + Tier Badge + Title + Live Telemetry Sub-line)
+            // Book Header Bar (书眉 — 54px warm parchment band with crimson woodblock seal + focus flag + title + close seal)
             GameObject hdrGo = new GameObject("Header", typeof(RectTransform), typeof(Image), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
             hdrGo.transform.SetParent(winGo.transform, false);
             Image hdrBg = hdrGo.GetComponent<Image>();
             hdrBg.sprite = CK3WanguoTheme.SpriteWhite;
-            hdrBg.color = CK3WanguoTheme.ColBgDeep;
+            hdrBg.color = CK3WanguoTheme.ColBookPaperWarm;
             LayoutElement hdrLe = hdrGo.GetComponent<LayoutElement>();
             hdrLe.minHeight = 54f;
             hdrLe.preferredHeight = 54f;
             hdrLe.flexibleHeight = 0f;
             HorizontalLayoutGroup hdrHlg = hdrGo.GetComponent<HorizontalLayoutGroup>();
-            hdrHlg.padding = new RectOffset(14, 12, 6, 6);
+            hdrHlg.padding = new RectOffset(12, 12, 6, 6);
             hdrHlg.spacing = 8f;
             hdrHlg.childAlignment = TextAnchor.MiddleLeft;
             hdrHlg.childControlWidth = true;
@@ -418,9 +457,12 @@ namespace CK3TabletopMod
             hdrHlg.childForceExpandWidth = false;
             hdrHlg.childForceExpandHeight = false;
 
-            _backBtn = CreateBtn(hdrGo.transform, "‹ 返回上页", 82f, 30f, false, false, GoBack);
+            // Leftmost Crimson Woodblock Seal 「史館」
+            CK3WanguoTheme.CreateBookSealBadge(hdrGo.transform, "史館", CK3WanguoTheme.ColBookSealBg, CK3WanguoTheme.ColBookSealInk, 12);
 
-            // Persistent Focus Realm HD Flag (48x32 gold-framed)
+            _backBtn = CreateBtn(hdrGo.transform, "‹ 翻回上页", 84f, 30f, false, false, GoBack);
+
+            // Persistent Focus Realm HD Flag (48x32 antique-framed)
             _headerFlagGo = new GameObject("HdrFlag", typeof(RectTransform), typeof(Image), typeof(Outline), typeof(LayoutElement));
             _headerFlagGo.transform.SetParent(hdrGo.transform, false);
             _headerFlagImg = _headerFlagGo.GetComponent<Image>();
@@ -429,7 +471,7 @@ namespace CK3TabletopMod
             _headerFlagImg.preserveAspect = true;
             _headerFlagImg.raycastTarget = false;
             Outline hfOl = _headerFlagGo.GetComponent<Outline>();
-            hfOl.effectColor = CK3WanguoTheme.ColGold;
+            hfOl.effectColor = CK3WanguoTheme.ColBookLineStrong;
             hfOl.effectDistance = new Vector2(1f, -1f);
             LayoutElement hfLe = _headerFlagGo.GetComponent<LayoutElement>();
             hfLe.minWidth = 48f; hfLe.preferredWidth = 48f;
@@ -441,39 +483,42 @@ namespace CK3TabletopMod
             _headerTierGo.transform.SetParent(hdrGo.transform, false);
             _headerTierBg = _headerTierGo.GetComponent<Image>();
             _headerTierBg.sprite = CK3WanguoTheme.SpriteWhite;
-            _headerTierBg.color = new Color(0.24f, 0.20f, 0.10f, 0.96f);
+            _headerTierBg.color = CK3WanguoTheme.ColBookPaperLight;
             _headerTierBg.raycastTarget = false;
             Outline htOl = _headerTierGo.GetComponent<Outline>();
-            htOl.effectColor = CK3WanguoTheme.ColGold;
+            htOl.effectColor = CK3WanguoTheme.ColBookLineStrong;
             htOl.effectDistance = new Vector2(1f, -1f);
             LayoutElement htLe = _headerTierGo.GetComponent<LayoutElement>();
-            htLe.minWidth = 44f; htLe.preferredWidth = 44f;
+            htLe.minWidth = 46f; htLe.preferredWidth = 46f;
             htLe.minHeight = 22f; htLe.preferredHeight = 22f;
             htLe.flexibleWidth = 0f; htLe.flexibleHeight = 0f;
-            _headerTierTxt = CreateText(_headerTierGo.transform, "王国", 11, CK3WanguoTheme.ColGold, TextAnchor.MiddleCenter, bold: true);
+            _headerTierTxt = CreateText(_headerTierGo.transform, "王国", 11, CK3WanguoTheme.ColBookRubric, TextAnchor.MiddleCenter, bold: true);
             RectTransform htRt = _headerTierTxt.GetComponent<RectTransform>();
             htRt.anchorMin = Vector2.zero; htRt.anchorMax = Vector2.one;
             htRt.offsetMin = new Vector2(3f, 1f); htRt.offsetMax = new Vector2(-3f, -1f);
 
-            // Title + Live Telemetry Sub-line column
+            // Title + Live Telemetry Sub-line column (pine-soot ink on parchment)
             RectTransform titleCol = CreateVCol(hdrGo.transform, 1f, flexW: 1f);
-            _headerTitle = CreateText(titleCol, "萬國百科 · 大典", 18, CK3WanguoTheme.ColGold, TextAnchor.MiddleLeft, useDisplayFont: true, bold: true);
-            _headerSubtitle = CreateText(titleCol, string.Empty, 11, CK3WanguoTheme.ColMuted, TextAnchor.MiddleLeft);
+            _headerTitle = CreateText(titleCol, "萬國史館 · 帝國通鑑", 18, CK3WanguoTheme.ColBookInk, TextAnchor.MiddleLeft, useDisplayFont: true, bold: true);
+            _headerSubtitle = CreateText(titleCol, string.Empty, 11, CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleLeft);
 
-            // Close button (dedicated Nation Historical Wiki modal)
-            CreateBtn(hdrGo.transform, "×", 34f, 30f, false, true, Close);
+            // Close seal button (合卷 ×)
+            CreateBtn(hdrGo.transform, "合卷 ×", 64f, 30f, false, true, Close);
 
-            // Sub-tab bar (38px)
+            CK3WanguoTheme.CreateBookRule(winGo.transform);
+
+            // Bookmark Sub-tab bar (38px)
             GameObject subGo = new GameObject("SubTabBar", typeof(RectTransform), typeof(Image), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
             subGo.transform.SetParent(winGo.transform, false);
             Image subBg = subGo.GetComponent<Image>();
             subBg.sprite = CK3WanguoTheme.SpriteWhite;
-            subBg.color = CK3WanguoTheme.ColPanel2;
+            subBg.color = CK3WanguoTheme.ColBookPaperAlt;
             LayoutElement subLe = subGo.GetComponent<LayoutElement>();
             subLe.minHeight = 38f;
             subLe.preferredHeight = 38f;
+            subLe.flexibleHeight = 0f;
             HorizontalLayoutGroup subHlg = subGo.GetComponent<HorizontalLayoutGroup>();
-            subHlg.padding = new RectOffset(14, 14, 4, 4);
+            subHlg.padding = new RectOffset(12, 12, 4, 4);
             subHlg.spacing = 6f;
             subHlg.childAlignment = TextAnchor.MiddleLeft;
             subHlg.childControlWidth = true;
@@ -482,14 +527,14 @@ namespace CK3TabletopMod
             subHlg.childForceExpandHeight = false;
             _subTabRow = subGo.GetComponent<RectTransform>();
 
-            CK3WanguoTheme.CreateFadingRule(winGo.transform);
+            CK3WanguoTheme.CreateBookRule(winGo.transform);
 
-            // Body Host (fills remaining height)
+            // Body Host (fills remaining height; hosts single parchment folio or Left Page | 26px Center Spine | Right Page spread)
             GameObject bodyGo = new GameObject("BodyHost", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
             bodyGo.transform.SetParent(winGo.transform, false);
             HorizontalLayoutGroup bHlg = bodyGo.GetComponent<HorizontalLayoutGroup>();
-            bHlg.padding = new RectOffset(12, 12, 10, 12);
-            bHlg.spacing = 12f;
+            bHlg.padding = new RectOffset(8, 8, 8, 10);
+            bHlg.spacing = 4f;
             bHlg.childControlWidth = true;
             bHlg.childControlHeight = true;
             bHlg.childForceExpandWidth = false;
@@ -498,6 +543,21 @@ namespace CK3TabletopMod
             bLe.flexibleHeight = 1f;
             bLe.flexibleWidth = 1f;
             _bodyHost = bodyGo.GetComponent<RectTransform>();
+
+            // Decorative crimson silk bookmark ribbon hanging from top cover rim (non-blocking, clear of buttons)
+            GameObject ribbonGo = new GameObject("BookBookmarkRibbon", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
+            ribbonGo.transform.SetParent(winGo.transform, false);
+            RectTransform ribRt = ribbonGo.GetComponent<RectTransform>();
+            ribRt.anchorMin = new Vector2(1f, 1f);
+            ribRt.anchorMax = new Vector2(1f, 1f);
+            ribRt.pivot = new Vector2(1f, 1f);
+            ribRt.anchoredPosition = new Vector2(-108f, -10f);
+            ribRt.sizeDelta = new Vector2(24f, 52f);
+            Image ribImg = ribbonGo.GetComponent<Image>();
+            ribImg.sprite = CK3WanguoTheme.SpriteBookBookmarkRibbon;
+            ribImg.color = Color.white;
+            ribImg.raycastTarget = false;
+            ribbonGo.GetComponent<LayoutElement>().ignoreLayout = true;
 
             ApplyResponsiveScale();
         }
@@ -509,7 +569,7 @@ namespace CK3TabletopMod
             _scaler.scaleFactor = sc;
             float maxW = Mathf.Max(820f, (Screen.width / sc) - 48f);
             float maxH = Mathf.Max(540f, (Screen.height / sc) - 48f);
-            _windowRect.sizeDelta = new Vector2(Mathf.Min(1160f, maxW), Mathf.Min(740f, maxH));
+            _windowRect.sizeDelta = new Vector2(Mathf.Min(1188f, maxW), Mathf.Min(756f, maxH));
         }
 
         private void RebuildModal(bool resetScroll = false)
@@ -575,18 +635,18 @@ namespace CK3TabletopMod
 
         private void BuildWikiModule()
         {
-            _headerTitle.text = "萬國百科 · 帝國史冊與國勢大典";
+            _headerTitle.text = "萬國史館 · 帝國通鑑大典";
 
-            CreateSubTab(_subTabRow, "百科首页", _subTab == WikiSubHome, () => { _subTab = WikiSubHome; RebuildModal(resetScroll: true); });
-            CreateSubTab(_subTabRow, "国家 Wiki", _subTab == WikiSubNation, () =>
+            CreateSubTab(_subTabRow, "百科首卷", _subTab == WikiSubHome, () => { _subTab = WikiSubHome; RebuildModal(resetScroll: true); });
+            CreateSubTab(_subTabRow, "國史本紀", _subTab == WikiSubNation, () =>
             {
                 if (_focusRealmId <= 0L) _focusRealmId = ResolveFallbackRealmId();
                 _subTab = WikiSubNation;
                 RebuildModal(resetScroll: true);
             });
-            CreateSubTab(_subTabRow, "国势曲线", _subTab == WikiSubStats, () => { _subTab = WikiSubStats; RebuildModal(resetScroll: true); });
-            CreateSubTab(_subTabRow, "世界编年", _subTab == WikiSubAnnals, () => { _subTab = WikiSubAnnals; RebuildModal(resetScroll: true); });
-            CreateSubTab(_subTabRow, "世家谱系", _subTab == WikiSubHouses, () => { _focusHouseId = -1L; _subTab = WikiSubHouses; RebuildModal(resetScroll: true); });
+            CreateSubTab(_subTabRow, "國勢圖表", _subTab == WikiSubStats, () => { _subTab = WikiSubStats; RebuildModal(resetScroll: true); });
+            CreateSubTab(_subTabRow, "編年大事", _subTab == WikiSubAnnals, () => { _subTab = WikiSubAnnals; RebuildModal(resetScroll: true); });
+            CreateSubTab(_subTabRow, "世家宗譜", _subTab == WikiSubHouses, () => { _focusHouseId = -1L; _subTab = WikiSubHouses; RebuildModal(resetScroll: true); });
 
             CreateFlexSpacer(_subTabRow);
 
@@ -637,19 +697,19 @@ namespace CK3TabletopMod
             kpiLe.minHeight = 72f;
             kpiLe.preferredHeight = 72f;
             kpiLe.flexibleHeight = 0f;
-            CreateKpiCard(kpiRow, "当前纪年", string.Format("第 {0} 年", home.CurrentYear), home.EraNameZh ?? "列国并立", CK3WanguoTheme.ColGold);
-            CreateKpiCard(kpiRow, "古今诸国", string.Format("存续 {0} · 古国 {1}", home.AliveRealmCount, home.FallenRealmCount), "一国一典 · 活国与亡国全录", CK3WanguoTheme.ColAzure);
-            CreateKpiCard(kpiRow, "天下总民数", home.TotalWorldPop.ToString("N0"), "点击世界地图或国旗墙直达专属 Wiki", CK3WanguoTheme.ColGood);
+            CreateKpiCard(kpiRow, "当前纪年", string.Format("第 {0} 年", home.CurrentYear), home.EraNameZh ?? "列国并立", CK3WanguoTheme.ColBookRubric);
+            CreateKpiCard(kpiRow, "古今诸国", string.Format("存续 {0} · 古国 {1}", home.AliveRealmCount, home.FallenRealmCount), "一国一典 · 活国与亡国全录", CK3WanguoTheme.ColBookAzureInk);
+            CreateKpiCard(kpiRow, "天下总民数", home.TotalWorldPop.ToString("N0"), "点击世界地图或国旗墙直达专属 Wiki", CK3WanguoTheme.ColBookJadeInk);
 
             // 2) 《萬國沙盤》「重要年代与世界历史地图」（交互世界版图 + 年代滑条 + 悬停高亮跳国 + 全图动态回放）
             List<WikiHistoryEpochEntry> epochs = CK3NationWikiSystem.GetWorldHistoryEpochs();
             int curEpochIdx = Math.Max(0, epochs.Count - 1);
-            RectTransform histSec = CreateSectionPanel(col, "■ 重要年代与世界历史地图（悬停高亮国家 · 左键直达 Wiki）");
+            RectTransform histSec = CreateSectionPanel(col, "■ 重要年代与世界历史舆图（悬停高亮国家 · 左键直达 Wiki）");
             RectTransform histTop = CreateHRow(histSec, 6f);
             Text epochLabel = CreateText(histTop, epochs.Count > 0
                 ? string.Format("当前版图：{0}  {1}", epochs[curEpochIdx].LabelZh, epochs[curEpochIdx].Headline)
                 : string.Format("当前版图：第 {0} 年", home.CurrentYear),
-                12, CK3WanguoTheme.ColGold, TextAnchor.MiddleLeft, bold: true);
+                12, CK3WanguoTheme.ColBookInk, TextAnchor.MiddleLeft, bold: true);
             epochLabel.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
             Button hmZoomIn = CreateBtn(histTop, "+", 24f, 22f, false, false, null);
@@ -671,11 +731,11 @@ namespace CK3TabletopMod
                 hvpGo.transform.SetParent(histSec, false);
                 Image hvpBg = hvpGo.GetComponent<Image>();
                 hvpBg.sprite = CK3WanguoTheme.SpriteWhite;
-                hvpBg.color = new Color(0.055f, 0.095f, 0.125f, 1f);
+                hvpBg.color = new Color(184f / 255f, 205f / 255f, 208f / 255f, 1f);
                 hvpBg.raycastTarget = true;
                 Outline hvpOl = hvpGo.GetComponent<Outline>();
-                hvpOl.effectColor = CK3WanguoTheme.ColLineBrass;
-                hvpOl.effectDistance = new Vector2(1f, -1f);
+                hvpOl.effectColor = CK3WanguoTheme.ColBookLineStrong;
+                hvpOl.effectDistance = new Vector2(1.2f, -1.2f);
                 LayoutElement hvpLe = hvpGo.GetComponent<LayoutElement>();
                 hvpLe.minHeight = 252f;
                 hvpLe.preferredHeight = 252f;
@@ -752,7 +812,7 @@ namespace CK3TabletopMod
                         WikiHomeRecordEntry r = home.WorldRecords[rIdx + k];
                         if (r == null) { CreateFlexSpacer(recRow); continue; }
                         long tid = r.TargetRealmId;
-                        RectTransform card = CreateClickableCard(recRow, CK3WanguoTheme.ColPanel2, () =>
+                        RectTransform card = CreateClickableCard(recRow, CK3WanguoTheme.ColBookPaperCard, () =>
                         {
                             if (tid > 0L) OpenNationWiki(tid);
                         }, flexW: 1f);
@@ -764,8 +824,8 @@ namespace CK3TabletopMod
                         Sprite recFlag = tid > 0L ? GetRealmFlagSprite(tid) : null;
                         if (recFlag != null) CreateFramedFlag(recInner, recFlag, 30f, 20f);
                         RectTransform recTxtCol = CreateVCol(recInner, 1f, flexW: 1f);
-                        CreateText(recTxtCol, r.LabelZh ?? string.Empty, 10, CK3WanguoTheme.ColMuted, TextAnchor.MiddleLeft);
-                        CreateText(recTxtCol, r.ValueZh ?? string.Empty, 12, CK3WanguoTheme.ColGold, TextAnchor.MiddleLeft, bold: true);
+                        CreateText(recTxtCol, r.LabelZh ?? string.Empty, 10, CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleLeft);
+                        CreateText(recTxtCol, r.ValueZh ?? string.Empty, 12, CK3WanguoTheme.ColBookRubric, TextAnchor.MiddleLeft, bold: true);
                     }
                 }
             }
@@ -790,14 +850,14 @@ namespace CK3TabletopMod
             // Dynamic matched Dynasty Houses strip (shown when searching on Wiki Home, clicking opens House Wiki!)
             CK3DynastySystem.EnsureLoaded();
             List<DynastyHouseRecord> allHousesForSearch = CK3DynastySystem.GetAllHouses(-1, 0, 0, null);
-            RectTransform houseMatchHost = CreateInnerCard(filterBox, CK3WanguoTheme.ColBgDeep);
-            Text houseMatchLbl = CreateText(houseMatchHost, "■ 匹配世家词条（点击直达家族 Wiki）：", 11, CK3WanguoTheme.ColGold, TextAnchor.MiddleLeft, bold: true);
+            RectTransform houseMatchHost = CreateInnerCard(filterBox, CK3WanguoTheme.ColBookPaperCard);
+            Text houseMatchLbl = CreateText(houseMatchHost, "■ 匹配世家词条（点击直达家族 Wiki）：", 11, CK3WanguoTheme.ColBookRubric, TextAnchor.MiddleLeft, bold: true);
             RectTransform houseMatchRow = CreateHRow(houseMatchHost, 6f);
             houseMatchHost.gameObject.SetActive(false);
 
             RectTransform wallBox = CreateSectionPanel(col, "■ 诸国国旗百科墙（点击任意卡进入专属 Wiki）");
             Text wallHdrTxt = wallBox.GetComponentInChildren<Text>();
-            Text emptyHint = CreateText(wallBox, "未检索到符合条件的国家记录。", 13, CK3WanguoTheme.ColMuted, TextAnchor.MiddleLeft);
+            Text emptyHint = CreateText(wallBox, "未检索到符合条件的国家记录。", 13, CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleLeft);
             emptyHint.gameObject.SetActive(false);
 
             // Build 3-column GridLayoutGroup host so in-place SetActive(matched) reflows cleanly with 0 Destroy / 0 RebuildModal!
@@ -901,7 +961,7 @@ namespace CK3TabletopMod
                 ? CK3NationalFlagSystem.GetFlagSprite(live)
                 : CK3NationalFlagSystem.GetFlagSpriteForRecord(rid, item.Name, item.ColorHex, item.ArchStyle, item.Tier);
 
-            RectTransform card = CreateClickableCard(parent, CK3WanguoTheme.ColPanel2, () => OpenNationWiki(rid), flexW: 1f);
+            RectTransform card = CreateClickableCard(parent, CK3WanguoTheme.ColBookPaperCard, () => OpenNationWiki(rid), flexW: 1f);
             LayoutElement cLe = card.GetComponent<LayoutElement>();
             cLe.minHeight = 66f;
             cLe.preferredHeight = 66f;
@@ -910,10 +970,10 @@ namespace CK3TabletopMod
             CreateFramedFlag(h, flagSp, 72f, 48f);
 
             RectTransform info = CreateVCol(h, 2f, flexW: 1f);
-            string badge = item.IsAlive ? "<color=#94C49A>[存续]</color>" : string.Format("<color=#E59A86>[灭于{0}年]</color>", item.FallenYear);
-            CreateText(info, string.Format("{0}  {1}", item.Name ?? "无名国", badge), 14, CK3WanguoTheme.ColGold, TextAnchor.MiddleLeft, useDisplayFont: true, bold: true);
-            CreateText(info, string.Format("{0} · {1} · {2}", item.TierLabelZh, item.GovLabelZh, item.CivCircleZh), 11, CK3WanguoTheme.ColFg, TextAnchor.MiddleLeft);
-            CreateText(info, string.Format("立国第{0}年 · 峰{1}城 · {2}人", item.FoundedYear, item.PeakCities, item.IsAlive ? item.CurrentPop : item.PeakPop), 11, CK3WanguoTheme.ColMuted, TextAnchor.MiddleLeft);
+            string badge = item.IsAlive ? "<color=#1E6040>[存续]</color>" : string.Format("<color=#982A1E>[灭于{0}年]</color>", item.FallenYear);
+            CreateText(info, string.Format("{0}  {1}", item.Name ?? "无名国", badge), 14, CK3WanguoTheme.ColBookInk, TextAnchor.MiddleLeft, useDisplayFont: true, bold: true);
+            CreateText(info, string.Format("{0} · {1} · {2}", item.TierLabelZh, item.GovLabelZh, item.CivCircleZh), 11, CK3WanguoTheme.ColBookInkBody, TextAnchor.MiddleLeft);
+            CreateText(info, string.Format("立国第{0}年 · 峰{1}城 · {2}人", item.FoundedYear, item.PeakCities, item.IsAlive ? item.CurrentPop : item.PeakPop), 11, CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleLeft);
             return card;
         }
 
@@ -932,21 +992,21 @@ namespace CK3TabletopMod
             if (w == null)
             {
                 RectTransform emptyCol = CreateScrollColumn(_bodyHost, 1f, 0f, 10f);
-                CreateText(emptyCol, "暂无可展示的国家百科条目，请先在地图上生成文明或选择已记录国家。", 14, CK3WanguoTheme.ColMuted, TextAnchor.MiddleCenter);
+                CreateText(emptyCol, "暂无可展示的国家百科条目，请先在地图上生成文明或选择已记录国家。", 14, CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleCenter);
                 return;
             }
             _focusRealmId = w.RealmId;
             Kingdom live = GetLiveKingdom(w.RealmId);
 
-            // LEFT COLUMN (~64% flex, airy encyclopedia reading flow!)
+            // LEFT PAGE (~64% flex, open-codex narrative folio)
             ScrollRect leftSr;
             RectTransform left = CreateScrollColumnWithRef(_bodyHost, 1f, 0f, 11f, out leftSr);
             _wikiLeftScroll = leftSr;
 
             // Top Breadcrumb & Quick-Switch Strip
             RectTransform crumbRow = CreateHRow(left, 6f);
-            CreateBtn(crumbRow, "‹ 百科首页", 82f, 24f, false, false, () => { _subTab = WikiSubHome; RebuildModal(resetScroll: true); });
-            if (_backStack.Count > 0) CreateBtn(crumbRow, "‹ 返回上页", 82f, 24f, false, false, GoBack);
+            CreateBtn(crumbRow, "‹ 百科首卷", 82f, 24f, false, false, () => { _subTab = WikiSubHome; RebuildModal(resetScroll: true); });
+            if (_backStack.Count > 0) CreateBtn(crumbRow, "‹ 翻回上页", 82f, 24f, false, false, GoBack);
             List<FallenRealmRecord> quickList = CK3KingdomArchive.GetAllNotableRealms();
             int qShown = 0;
             for (int i = 0; i < quickList.Count && qShown < 5; i++)
@@ -958,34 +1018,34 @@ namespace CK3TabletopMod
                 qShown++;
             }
 
-            // Wiki Big Title Block
+            // Wiki Big Title Block (pine-soot ink calligraphy + cinnabar/jade seal)
             RectTransform titleRow = CreateHRow(left, 10f);
-            CreateText(titleRow, w.Name ?? "无名古国", 26, CK3WanguoTheme.ColGold, TextAnchor.MiddleLeft, useDisplayFont: true, bold: true);
-            CreateStatusBadge(titleRow, w.IsAlive ? "存续中" : "已覆灭", w.IsAlive ? CK3WanguoTheme.ColGood : CK3WanguoTheme.ColBad);
+            CreateText(titleRow, w.Name ?? "无名古国", 26, CK3WanguoTheme.ColBookInk, TextAnchor.MiddleLeft, useDisplayFont: true, bold: true);
+            CreateStatusBadge(titleRow, w.IsAlive ? "存续中" : "已覆灭", w.IsAlive ? CK3WanguoTheme.ColBookJadeInk : CK3WanguoTheme.ColBookRubric);
             CreateFlexSpacer(titleRow);
-            CreateText(titleRow, w.CivCircleZh ?? "列国", 12, CK3WanguoTheme.ColMuted, TextAnchor.MiddleRight);
+            CreateText(titleRow, w.CivCircleZh ?? "列国", 12, CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleRight);
 
             string spanStr = w.IsAlive
                 ? string.Format("第 {0} 年 — 今（存续 {1} 载）", w.FoundedYear, w.LifespanYears)
                 : string.Format("第 {0} 年 — 第 {1} 年（享国 {2} 载）", w.FoundedYear, w.FallenYear, w.LifespanYears);
             CreateText(left, string.Format("出自萬國史館 · {0}國史 · {1}{2}",
                 w.CivCircleZh ?? "列国", spanStr, string.IsNullOrEmpty(w.SubtitleZh) ? string.Empty : (" · " + w.SubtitleZh)),
-                12, CK3WanguoTheme.ColMuted, TextAnchor.MiddleLeft);
-            CK3WanguoTheme.CreateFadingRule(left);
+                12, CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleLeft);
+            CK3WanguoTheme.CreateBookRule(left);
 
-            // Airy Multi-Paragraph Historical Lead (13.5px rounded -> 14px, lineSpacing = 1.32f)
+            // Airy Multi-Paragraph Historical Lead (dark ink on xuan paper)
             if (w.LeadParagraphs != null)
             {
                 for (int i = 0; i < w.LeadParagraphs.Count; i++)
                 {
                     if (!string.IsNullOrEmpty(w.LeadParagraphs[i]))
-                        CreateProseText(left, w.LeadParagraphs[i], 13, CK3WanguoTheme.ColFg);
+                        CreateProseText(left, w.LeadParagraphs[i], 13, CK3WanguoTheme.ColBookInkBody);
                 }
             }
 
-            // 2-Column Numbered 「目錄」 Wiki TOC Box with Left Gold Accent Bar
-            RectTransform tocOuter = CreateAccentedCard(left, CK3WanguoTheme.ColPanel2, CK3WanguoTheme.ColGold);
-            CreateText(tocOuter, "目 錄（点击章节速跳）", 13, CK3WanguoTheme.ColGold, TextAnchor.MiddleLeft, useDisplayFont: true, bold: true);
+            // 2-Column Numbered 「目錄」 Wiki TOC Box with Left Cinnabar Rubric Bar
+            RectTransform tocOuter = CreateAccentedCard(left, CK3WanguoTheme.ColBookPaperCard, CK3WanguoTheme.ColBookRubric);
+            CreateText(tocOuter, "目 錄（点击章节速跳）", 13, CK3WanguoTheme.ColBookRubric, TextAnchor.MiddleLeft, useDisplayFont: true, bold: true);
             string[,] tocPairs =
             {
                 { "1. 历史分期与国运走势", "sec_periods", "2. 重大战争与战史", "sec_wars" },
@@ -1012,16 +1072,16 @@ namespace CK3TabletopMod
                 {
                     WikiPeriodEntry pe = w.Periods[i];
                     if (pe == null) continue;
-                    RectTransform pc = CreateAccentedCard(pSec, CK3WanguoTheme.ColPanel2, PhaseRibbonColor(i));
-                    CreateText(pc, string.Format("◆ {0}（第{1}—{2}年）  <color=#A3AEA6>{3}</color>",
-                        pe.PhaseTitle, pe.StartYear, pe.EndYear, pe.Subtitle ?? string.Empty), 13, CK3WanguoTheme.ColGold, TextAnchor.MiddleLeft, bold: true);
-                    CreateProseText(pc, pe.BodyZh ?? string.Empty, 12, CK3WanguoTheme.ColFg);
+                    RectTransform pc = CreateAccentedCard(pSec, CK3WanguoTheme.ColBookPaperCard, PhaseRibbonColor(i));
+                    CreateText(pc, string.Format("◆ {0}（第{1}—{2}年）  <color=#614E37>{3}</color>",
+                        pe.PhaseTitle, pe.StartYear, pe.EndYear, pe.Subtitle ?? string.Empty), 13, CK3WanguoTheme.ColBookInk, TextAnchor.MiddleLeft, bold: true);
+                    CreateProseText(pc, pe.BodyZh ?? string.Empty, 12, CK3WanguoTheme.ColBookInkBody);
                 }
             }
 
-            // Inline Metric-Switchable Trend Chart (560x180 — Zero-Rebuild <1ms In-Place Swap!)
+            // Inline Metric-Switchable Trend Chart (560x180 Antique Paper Chart — Zero-Rebuild <1ms In-Place Swap!)
             RectTransform chHdr = CreateHRow(pSec, 5f);
-            CreateText(chHdr, "本国国势走势：", 12, CK3WanguoTheme.ColGold, TextAnchor.MiddleLeft, bold: true);
+            CreateText(chHdr, "本国国势走势：", 12, CK3WanguoTheme.ColBookRubric, TextAnchor.MiddleLeft, bold: true);
             int[] inlineMetrics = { CK3HistoryBookSystem.MetricCities, CK3HistoryBookSystem.MetricPop, CK3HistoryBookSystem.MetricWarriors, CK3HistoryBookSystem.MetricMandate, CK3HistoryBookSystem.MetricGold };
             Button[] inlineBtns = new Button[inlineMetrics.Length];
             for (int i = 0; i < inlineMetrics.Length; i++)
@@ -1030,7 +1090,7 @@ namespace CK3TabletopMod
                 inlineBtns[i] = CreateBtn(chHdr, CK3HistoryBookSystem.MetricLabel(im), 66f, 22f, _wikiInlineMetric == im, false, null);
             }
             CreateFlexSpacer(chHdr);
-            Sprite nationChart = CK3HistoryBookSystem.RenderSingleRealmChartSprite(w.RealmId, _wikiInlineMetric, 560, 180);
+            Sprite nationChart = CK3HistoryBookSystem.RenderSingleRealmChartSprite(w.RealmId, _wikiInlineMetric, 560, 180, paperBookStyle: true);
             Image inlineChartImg = nationChart != null ? CreateChartImage(pSec, nationChart, 184f) : null;
             long chartRid = w.RealmId;
             for (int i = 0; i < inlineMetrics.Length; i++)
@@ -1041,7 +1101,7 @@ namespace CK3TabletopMod
                     _wikiInlineMetric = capM;
                     if (inlineChartImg != null)
                     {
-                        Sprite nextSp = CK3HistoryBookSystem.RenderSingleRealmChartSprite(chartRid, capM, 560, 180);
+                        Sprite nextSp = CK3HistoryBookSystem.RenderSingleRealmChartSprite(chartRid, capM, 560, 180, paperBookStyle: true);
                         if (nextSp != null) inlineChartImg.sprite = nextSp;
                     }
                     for (int j = 0; j < inlineBtns.Length; j++) SetBtnActiveStyle(inlineBtns[j], inlineMetrics[j] == capM);
@@ -1052,16 +1112,16 @@ namespace CK3TabletopMod
             RectTransform wSec = CreateAnchoredSection(left, "sec_wars", string.Format("二、重大战争与战史（共 {0} 战 · {1} 胜 {2} 负 · 总阵亡 {3}）", w.WarsTotal, w.WarsWon, w.WarsLost, w.TotalCasualties));
             if (w.Wars == null || w.Wars.Count == 0)
             {
-                CreateText(wSec, "史册暂未录得大规模交战档案。", 12, CK3WanguoTheme.ColDim, TextAnchor.MiddleLeft);
+                CreateText(wSec, "史册暂未录得大规模交战档案。", 12, CK3WanguoTheme.ColBookInkDim, TextAnchor.MiddleLeft);
             }
             else
             {
-                RectTransform wh = CreateTableRow(wSec, 0, new Color(0.16f, 0.14f, 0.08f, 0.96f));
-                CreateFixedCell(wh, "纪年", 76f, CK3WanguoTheme.ColGold, TextAnchor.MiddleLeft, true);
-                CreateFlexCell(wh, "战役与缘由", CK3WanguoTheme.ColGold, TextAnchor.MiddleLeft, true);
-                CreateFixedCell(wh, "结局", 54f, CK3WanguoTheme.ColGold, TextAnchor.MiddleCenter, true);
-                CreateFixedCell(wh, "伤亡", 66f, CK3WanguoTheme.ColGold, TextAnchor.MiddleCenter, true);
-                CreateFixedCell(wh, "交战对手", 96f, CK3WanguoTheme.ColGold, TextAnchor.MiddleRight, true);
+                RectTransform wh = CreateTableRow(wSec, 0, CK3WanguoTheme.ColBookPaperDeep);
+                CreateFixedCell(wh, "纪年", 76f, CK3WanguoTheme.ColBookInk, TextAnchor.MiddleLeft, true);
+                CreateFlexCell(wh, "战役与缘由", CK3WanguoTheme.ColBookInk, TextAnchor.MiddleLeft, true);
+                CreateFixedCell(wh, "结局", 54f, CK3WanguoTheme.ColBookInk, TextAnchor.MiddleCenter, true);
+                CreateFixedCell(wh, "伤亡", 66f, CK3WanguoTheme.ColBookInk, TextAnchor.MiddleCenter, true);
+                CreateFixedCell(wh, "交战对手", 96f, CK3WanguoTheme.ColBookInk, TextAnchor.MiddleRight, true);
 
                 int wLim = Math.Min(w.Wars.Count, 16);
                 for (int i = 0; i < wLim; i++)
@@ -1073,13 +1133,13 @@ namespace CK3TabletopMod
                     string foeName = weAtk ? wr.DefenderName : wr.AttackerName;
                     bool won = wr.WinnerSide != 0 && (weAtk ? wr.WinnerSide > 0 : wr.WinnerSide < 0);
                     string resLbl = wr.WinnerSide == 0 ? "白和" : (won ? "大胜" : "战败");
-                    Color resCol = wr.WinnerSide == 0 ? CK3WanguoTheme.ColWarn : (won ? CK3WanguoTheme.ColGood : CK3WanguoTheme.ColBad);
+                    Color resCol = wr.WinnerSide == 0 ? CK3WanguoTheme.ColBookGoldInk : (won ? CK3WanguoTheme.ColBookJadeInk : CK3WanguoTheme.ColBookRubric);
 
                     RectTransform wrRow = CreateTableRow(wSec, i);
-                    CreateFixedCell(wrRow, string.Format("{0}-{1}", wr.StartYear, wr.EndYear > 0 ? wr.EndYear : Date.getCurrentYear()), 76f, CK3WanguoTheme.ColMuted, TextAnchor.MiddleLeft, false);
-                    CreateFlexCell(wrRow, string.Format("{0}  <color=#A3AEA6>{1}</color>", wr.WarName ?? "战事", wr.TermsSummaryZh ?? wr.ReasonZh ?? string.Empty), CK3WanguoTheme.ColFg, TextAnchor.MiddleLeft, false);
+                    CreateFixedCell(wrRow, string.Format("{0}-{1}", wr.StartYear, wr.EndYear > 0 ? wr.EndYear : Date.getCurrentYear()), 76f, CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleLeft, false);
+                    CreateFlexCell(wrRow, string.Format("{0}  <color=#614E37>{1}</color>", wr.WarName ?? "战事", wr.TermsSummaryZh ?? wr.ReasonZh ?? string.Empty), CK3WanguoTheme.ColBookInkBody, TextAnchor.MiddleLeft, false);
                     CreateFixedCell(wrRow, resLbl, 54f, resCol, TextAnchor.MiddleCenter, true);
-                    CreateFixedCell(wrRow, string.Format("{0}/{1}", wr.AttackerDeaths, wr.DefenderDeaths), 66f, CK3WanguoTheme.ColMuted, TextAnchor.MiddleCenter, false);
+                    CreateFixedCell(wrRow, string.Format("{0}/{1}", wr.AttackerDeaths, wr.DefenderDeaths), 66f, CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleCenter, false);
                     if (foeId > 0L)
                     {
                         long capFoe = foeId;
@@ -1089,7 +1149,7 @@ namespace CK3TabletopMod
                     }
                     else
                     {
-                        CreateFixedCell(wrRow, foeName ?? "-", 96f, CK3WanguoTheme.ColDim, TextAnchor.MiddleRight, false);
+                        CreateFixedCell(wrRow, foeName ?? "-", 96f, CK3WanguoTheme.ColBookInkDim, TextAnchor.MiddleRight, false);
                     }
                 }
             }
@@ -1098,19 +1158,19 @@ namespace CK3TabletopMod
             RectTransform rSec = CreateAnchoredSection(left, "sec_rulers", string.Format("三、历代君主世系全表（共 {0} 任）", w.Rulers != null ? w.Rulers.Count : 0));
             if (w.Rulers == null || w.Rulers.Count == 0)
             {
-                CreateText(rSec, "暂未录得历代君主世系。", 12, CK3WanguoTheme.ColDim, TextAnchor.MiddleLeft);
+                CreateText(rSec, "暂未录得历代君主世系。", 12, CK3WanguoTheme.ColBookInkDim, TextAnchor.MiddleLeft);
             }
             else
             {
-                RectTransform rh = CreateTableRow(rSec, 0, new Color(0.16f, 0.14f, 0.08f, 0.96f));
-                CreateFixedCell(rh, "像", 32f, CK3WanguoTheme.ColGold, TextAnchor.MiddleCenter, true);
-                CreateFixedCell(rh, "#", 26f, CK3WanguoTheme.ColGold, TextAnchor.MiddleCenter, true);
-                CreateFlexCell(rh, "君主名号", CK3WanguoTheme.ColGold, TextAnchor.MiddleLeft, true);
-                CreateFixedCell(rh, "氏族", 78f, CK3WanguoTheme.ColGold, TextAnchor.MiddleLeft, true);
-                CreateFixedCell(rh, "在位纪年", 84f, CK3WanguoTheme.ColGold, TextAnchor.MiddleCenter, true);
-                CreateFixedCell(rh, "年数", 42f, CK3WanguoTheme.ColGold, TextAnchor.MiddleCenter, true);
-                CreateFixedCell(rh, "斩敌", 44f, CK3WanguoTheme.ColGold, TextAnchor.MiddleCenter, true);
-                CreateFixedCell(rh, "结局", 50f, CK3WanguoTheme.ColGold, TextAnchor.MiddleRight, true);
+                RectTransform rh = CreateTableRow(rSec, 0, CK3WanguoTheme.ColBookPaperDeep);
+                CreateFixedCell(rh, "像", 32f, CK3WanguoTheme.ColBookInk, TextAnchor.MiddleCenter, true);
+                CreateFixedCell(rh, "#", 26f, CK3WanguoTheme.ColBookInk, TextAnchor.MiddleCenter, true);
+                CreateFlexCell(rh, "君主名号", CK3WanguoTheme.ColBookInk, TextAnchor.MiddleLeft, true);
+                CreateFixedCell(rh, "氏族", 78f, CK3WanguoTheme.ColBookInk, TextAnchor.MiddleLeft, true);
+                CreateFixedCell(rh, "在位纪年", 84f, CK3WanguoTheme.ColBookInk, TextAnchor.MiddleCenter, true);
+                CreateFixedCell(rh, "年数", 42f, CK3WanguoTheme.ColBookInk, TextAnchor.MiddleCenter, true);
+                CreateFixedCell(rh, "斩敌", 44f, CK3WanguoTheme.ColBookInk, TextAnchor.MiddleCenter, true);
+                CreateFixedCell(rh, "结局", 50f, CK3WanguoTheme.ColBookInk, TextAnchor.MiddleRight, true);
 
                 int curY = Date.getCurrentYear();
                 for (int i = 0; i < Math.Min(w.Rulers.Count, 24); i++)
@@ -1123,21 +1183,21 @@ namespace CK3TabletopMod
                     Actor liveRuler = rr.ActorId > 0L ? CK3DynastySystem.TryFindLiveActor(rr.ActorId) : null;
                     DynastyMemberRecord mRec = rr.ActorId > 0L ? CK3DynastySystem.GetMemberRecord(rr.ActorId) : null;
                     CreateActorPortraitBox(row, liveRuler, mRec, rr.ActorId, 30f, clickableInspect: true);
-                    CreateFixedCell(row, (i + 1).ToString(), 26f, CK3WanguoTheme.ColMuted, TextAnchor.MiddleCenter, false);
-                    CreateFlexCell(row, rr.RulerName ?? "君主", rr.EndYear == 0 ? CK3WanguoTheme.ColGold : CK3WanguoTheme.ColFg, TextAnchor.MiddleLeft, rr.EndYear == 0);
+                    CreateFixedCell(row, (i + 1).ToString(), 26f, CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleCenter, false);
+                    CreateFlexCell(row, rr.RulerName ?? "君主", rr.EndYear == 0 ? CK3WanguoTheme.ColBookRubric : CK3WanguoTheme.ColBookInk, TextAnchor.MiddleLeft, rr.EndYear == 0);
                     string clanDisp = string.IsNullOrEmpty(rr.ClanName) ? "-" : (rr.ClanName.EndsWith("氏", StringComparison.Ordinal) ? rr.ClanName : (rr.ClanName + "氏"));
-                    CreateFixedCell(row, clanDisp, 78f, CK3WanguoTheme.ColMuted, TextAnchor.MiddleLeft, false);
-                    CreateFixedCell(row, rr.EndYear > 0 ? string.Format("{0}-{1}", rr.StartYear, rr.EndYear) : string.Format("{0}-今", rr.StartYear), 84f, CK3WanguoTheme.ColFg, TextAnchor.MiddleCenter, false);
-                    CreateFixedCell(row, yrs + "年", 42f, CK3WanguoTheme.ColMuted, TextAnchor.MiddleCenter, false);
-                    CreateFixedCell(row, rr.Kills.ToString(), 44f, rr.Kills > 0 ? CK3WanguoTheme.ColWarn : CK3WanguoTheme.ColDim, TextAnchor.MiddleCenter, false);
-                    CreateFixedCell(row, rr.EndYear == 0 ? "在位" : "驾崩", 50f, rr.EndYear == 0 ? CK3WanguoTheme.ColGood : CK3WanguoTheme.ColDim, TextAnchor.MiddleRight, false);
+                    CreateFixedCell(row, clanDisp, 78f, CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleLeft, false);
+                    CreateFixedCell(row, rr.EndYear > 0 ? string.Format("{0}-{1}", rr.StartYear, rr.EndYear) : string.Format("{0}-今", rr.StartYear), 84f, CK3WanguoTheme.ColBookInkBody, TextAnchor.MiddleCenter, false);
+                    CreateFixedCell(row, yrs + "年", 42f, CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleCenter, false);
+                    CreateFixedCell(row, rr.Kills.ToString(), 44f, rr.Kills > 0 ? CK3WanguoTheme.ColBookGoldInk : CK3WanguoTheme.ColBookInkDim, TextAnchor.MiddleCenter, false);
+                    CreateFixedCell(row, rr.EndYear == 0 ? "在位" : "驾崩", 50f, rr.EndYear == 0 ? CK3WanguoTheme.ColBookJadeInk : CK3WanguoTheme.ColBookInkDim, TextAnchor.MiddleRight, false);
                 }
             }
 
-            // 4-9. 国情百科六大卷（每卷配铜金左饰线 + 百科正文 + 交互组件）
+            // 4-9. 国情百科六大卷（每卷配古铜左饰线 + 百科正文 + 交互组件）
             RectTransform tSec = CreateAnchoredSection(left, "sec_territory", "四、疆域与城邑区划");
-            RectTransform tCard = CreateAccentedCard(tSec, CK3WanguoTheme.ColPanel2, CK3WanguoTheme.ColBrass);
-            CreateProseText(tCard, w.TerritoryProseZh ?? string.Empty, 12, CK3WanguoTheme.ColFg);
+            RectTransform tCard = CreateAccentedCard(tSec, CK3WanguoTheme.ColBookPaperCard, CK3WanguoTheme.ColBookLineStrong);
+            CreateProseText(tCard, w.TerritoryProseZh ?? string.Empty, 12, CK3WanguoTheme.ColBookInkBody);
             if (w.TopCities != null && w.TopCities.Count > 0)
             {
                 for (int i = 0; i < Math.Min(w.TopCities.Count, 8); i++)
@@ -1145,33 +1205,33 @@ namespace CK3TabletopMod
                     WikiCityEntry ce = w.TopCities[i];
                     if (ce == null) continue;
                     RectTransform cr = CreateTableRow(tSec, i);
-                    CreateFlexCell(cr, string.Format("{0}{1}  <color=#A3AEA6>人口 {2} · 动荡 {3}%</color>",
+                    CreateFlexCell(cr, string.Format("{0}{1}  <color=#614E37>人口 {2} · 动荡 {3}%</color>",
                         ce.IsCapital ? "★ [都] " : string.Empty, ce.Name, ce.Pop, ce.Unrest),
-                        ce.IsCapital ? CK3WanguoTheme.ColGold : CK3WanguoTheme.ColFg, TextAnchor.MiddleLeft, ce.IsCapital);
+                        ce.IsCapital ? CK3WanguoTheme.ColBookRubric : CK3WanguoTheme.ColBookInk, TextAnchor.MiddleLeft, ce.IsCapital);
                     float cx = ce.WorldX, cy = ce.WorldY;
                     CreateBtn(cr, "定位", 52f, 22f, false, false, () => { FocusCameraAt(cx, cy); Close(); });
                 }
             }
 
             RectTransform polSec = CreateAnchoredSection(left, "sec_politics", "五、政治体制与朝廷法度");
-            RectTransform polCard = CreateAccentedCard(polSec, CK3WanguoTheme.ColPanel2, CK3WanguoTheme.ColBrass);
-            CreateProseText(polCard, w.PoliticsProseZh ?? string.Empty, 12, CK3WanguoTheme.ColFg);
+            RectTransform polCard = CreateAccentedCard(polSec, CK3WanguoTheme.ColBookPaperCard, CK3WanguoTheme.ColBookLineStrong);
+            CreateProseText(polCard, w.PoliticsProseZh ?? string.Empty, 12, CK3WanguoTheme.ColBookInkBody);
             if (w.ActiveDecreesZh != null && w.ActiveDecreesZh.Count > 0)
             {
                 RectTransform dr = CreateHRow(polSec, 6f);
                 for (int i = 0; i < w.ActiveDecreesZh.Count; i++)
-                    CreateStatusBadge(dr, "诏令 · " + w.ActiveDecreesZh[i], CK3WanguoTheme.ColGold);
+                    CreateStatusBadge(dr, "诏令 · " + w.ActiveDecreesZh[i], CK3WanguoTheme.ColBookGoldInk);
                 CreateFlexSpacer(dr);
             }
 
             RectTransform dipSec = CreateAnchoredSection(left, "sec_diplo", "六、外交格局与宗藩关系");
-            RectTransform dipCard = CreateAccentedCard(dipSec, CK3WanguoTheme.ColPanel2, CK3WanguoTheme.ColBrass);
-            CreateProseText(dipCard, w.DiplomacyProseZh ?? string.Empty, 12, CK3WanguoTheme.ColFg);
+            RectTransform dipCard = CreateAccentedCard(dipSec, CK3WanguoTheme.ColBookPaperCard, CK3WanguoTheme.ColBookLineStrong);
+            CreateProseText(dipCard, w.DiplomacyProseZh ?? string.Empty, 12, CK3WanguoTheme.ColBookInkBody);
             BuildWikiLinkChipStrip(dipSec, w.DiplomacyLinks);
 
             RectTransform milSec = CreateAnchoredSection(left, "sec_military", "七、军事武备与当世名将");
-            RectTransform milCard = CreateAccentedCard(milSec, CK3WanguoTheme.ColPanel2, CK3WanguoTheme.ColBrass);
-            CreateProseText(milCard, w.MilitaryProseZh ?? string.Empty, 12, CK3WanguoTheme.ColFg);
+            RectTransform milCard = CreateAccentedCard(milSec, CK3WanguoTheme.ColBookPaperCard, CK3WanguoTheme.ColBookLineStrong);
+            CreateProseText(milCard, w.MilitaryProseZh ?? string.Empty, 12, CK3WanguoTheme.ColBookInkBody);
             if (w.NotableGenerals != null && w.NotableGenerals.Count > 0)
             {
                 // 2-Column General Medal Cards
@@ -1186,37 +1246,37 @@ namespace CK3TabletopMod
             }
 
             RectTransform ecSec = CreateAnchoredSection(left, "sec_econ", "八、人口经济与商贸丝路");
-            RectTransform ecCard = CreateAccentedCard(ecSec, CK3WanguoTheme.ColPanel2, CK3WanguoTheme.ColBrass);
-            CreateProseText(ecCard, w.PopEconProseZh ?? string.Empty, 12, CK3WanguoTheme.ColFg);
+            RectTransform ecCard = CreateAccentedCard(ecSec, CK3WanguoTheme.ColBookPaperCard, CK3WanguoTheme.ColBookLineStrong);
+            CreateProseText(ecCard, w.PopEconProseZh ?? string.Empty, 12, CK3WanguoTheme.ColBookInkBody);
             if (w.SilkRoadNodesZh != null && w.SilkRoadNodesZh.Count > 0)
             {
                 RectTransform sr = CreateHRow(ecSec, 6f);
                 for (int i = 0; i < Math.Min(w.SilkRoadNodesZh.Count, 4); i++)
-                    CreateStatusBadge(sr, "丝路 · " + w.SilkRoadNodesZh[i], CK3WanguoTheme.ColGood);
+                    CreateStatusBadge(sr, "丝路 · " + w.SilkRoadNodesZh[i], CK3WanguoTheme.ColBookJadeInk);
                 CreateFlexSpacer(sr);
             }
 
             RectTransform culSec = CreateAnchoredSection(left, "sec_culture", "九、民族、文化宗教与世界奇观");
             RectTransform culBadges = CreateHRow(culSec, 6f);
-            if (!string.IsNullOrEmpty(w.EthnicityName)) CreateStatusBadge(culBadges, "主体民族 · " + w.EthnicityName, CK3WanguoTheme.ColGold);
-            if (!string.IsNullOrEmpty(w.CultureCircleZh)) CreateStatusBadge(culBadges, w.CultureCircleZh, CK3WanguoTheme.ColAzure);
-            if (!string.IsNullOrEmpty(w.CultureName)) CreateStatusBadge(culBadges, "文化 · " + w.CultureName, CK3WanguoTheme.ColGood);
-            if (!string.IsNullOrEmpty(w.ReligionName)) CreateStatusBadge(culBadges, "宗教 · " + w.ReligionName, CK3WanguoTheme.ColMuted);
+            if (!string.IsNullOrEmpty(w.EthnicityName)) CreateStatusBadge(culBadges, "主体民族 · " + w.EthnicityName, CK3WanguoTheme.ColBookGoldInk);
+            if (!string.IsNullOrEmpty(w.CultureCircleZh)) CreateStatusBadge(culBadges, w.CultureCircleZh, CK3WanguoTheme.ColBookAzureInk);
+            if (!string.IsNullOrEmpty(w.CultureName)) CreateStatusBadge(culBadges, "文化 · " + w.CultureName, CK3WanguoTheme.ColBookJadeInk);
+            if (!string.IsNullOrEmpty(w.ReligionName)) CreateStatusBadge(culBadges, "宗教 · " + w.ReligionName, CK3WanguoTheme.ColBookInkMuted);
             CreateFlexSpacer(culBadges);
-            RectTransform culCard = CreateAccentedCard(culSec, CK3WanguoTheme.ColPanel2, CK3WanguoTheme.ColBrass);
-            CreateProseText(culCard, w.CultureReligionProseZh ?? string.Empty, 12, CK3WanguoTheme.ColFg);
+            RectTransform culCard = CreateAccentedCard(culSec, CK3WanguoTheme.ColBookPaperCard, CK3WanguoTheme.ColBookLineStrong);
+            CreateProseText(culCard, w.CultureReligionProseZh ?? string.Empty, 12, CK3WanguoTheme.ColBookInkBody);
             if (w.ControlledWondersZh != null && w.ControlledWondersZh.Count > 0)
             {
                 RectTransform wr = CreateHRow(culSec, 6f);
                 for (int i = 0; i < Math.Min(w.ControlledWondersZh.Count, 4); i++)
-                    CreateStatusBadge(wr, "奇观 · " + w.ControlledWondersZh[i], CK3WanguoTheme.ColGold);
+                    CreateStatusBadge(wr, "奇观 · " + w.ControlledWondersZh[i], CK3WanguoTheme.ColBookRubric);
                 CreateFlexSpacer(wr);
             }
 
             // 10. 本国大事编年
             RectTransform anSec = CreateAnchoredSection(left, "sec_annals", "十、本国大事编年");
             if (w.Milestones == null || w.Milestones.Count == 0)
-                CreateText(anSec, "暂未录得编年大事。", 12, CK3WanguoTheme.ColDim, TextAnchor.MiddleLeft);
+                CreateText(anSec, "暂未录得编年大事。", 12, CK3WanguoTheme.ColBookInkDim, TextAnchor.MiddleLeft);
             else
             {
                 for (int i = 0; i < Math.Min(w.Milestones.Count, 24); i++)
@@ -1224,7 +1284,7 @@ namespace CK3TabletopMod
                     ChronicleMilestone m = w.Milestones[i];
                     if (m == null) continue;
                     RectTransform mr = CreateTableRow(anSec, i);
-                    CreateFlexCell(mr, string.Format("<color=#D3B26A>第{0}年</color> [{1}] {2}", m.Year, m.Kind, m.SummaryZh), CK3WanguoTheme.ColFg, TextAnchor.MiddleLeft, false);
+                    CreateFlexCell(mr, string.Format("<color=#8C2B1F>第{0}年</color> <color=#1E526E>[{1}]</color> {2}", m.Year, m.Kind, m.SummaryZh), CK3WanguoTheme.ColBookInkBody, TextAnchor.MiddleLeft, false);
                     if (m.RelatedRealmId > 0L && m.RelatedRealmId != w.RealmId)
                     {
                         long targetId = m.RelatedRealmId;
@@ -1244,20 +1304,20 @@ namespace CK3TabletopMod
             }
             if (w.HeldTitles != null && w.HeldTitles.Count > 0)
             {
-                CreateText(seeSec, "持有法理头衔：", 11, CK3WanguoTheme.ColMuted, TextAnchor.MiddleLeft);
+                CreateText(seeSec, "持有法理头衔：", 11, CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleLeft);
                 BuildWikiLinkChipStrip(seeSec, w.HeldTitles);
             }
             if (w.SeeAlsoLinks != null && w.SeeAlsoLinks.Count > 0)
             {
-                CreateText(seeSec, "相关列国与文明圈参见（点击直达专属 Wiki）：", 11, CK3WanguoTheme.ColMuted, TextAnchor.MiddleLeft);
+                CreateText(seeSec, "相关列国与文明圈参见（点击直达专属 Wiki）：", 11, CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleLeft);
                 BuildWikiLinkChipStrip(seeSec, w.SeeAlsoLinks);
             }
             else
             {
-                CreateText(seeSec, "暂无其他关联条目。", 12, CK3WanguoTheme.ColDim, TextAnchor.MiddleLeft);
+                CreateText(seeSec, "暂无其他关联条目。", 12, CK3WanguoTheme.ColBookInkDim, TextAnchor.MiddleLeft);
             }
 
-            // Classic 《萬國沙盤》 3-Column Succession Bar (.ewsb): [宗主/前驱/同期强邻] ← | [本国 · 文明圈 · 第X–Y年] | → [宿敌/封臣代表]
+            // Classic 《萬國沙盤》 3-Column Succession Bar (.ewsb)
             WikiLinkEntry leftPeer = null, rightPeer = null;
             if (w.SeeAlsoLinks != null)
             {
@@ -1276,7 +1336,7 @@ namespace CK3TabletopMod
                     else if (rightPeer == null && lk != leftPeer) rightPeer = lk;
                 }
             }
-            RectTransform ewsbCard = CreateInnerCard(left, new Color(0.11f, 0.14f, 0.13f, 0.96f));
+            RectTransform ewsbCard = CreateInnerCard(left, CK3WanguoTheme.ColBookPaperWarm);
             RectTransform ewsbRow = CreateHRow(ewsbCard, 8f);
             if (leftPeer != null)
             {
@@ -1287,14 +1347,14 @@ namespace CK3TabletopMod
             }
             else
             {
-                CreateText(ewsbRow, "‹ 源流初兴", 11, CK3WanguoTheme.ColDim, TextAnchor.MiddleLeft).gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+                CreateText(ewsbRow, "‹ 源流初兴", 11, CK3WanguoTheme.ColBookInkDim, TextAnchor.MiddleLeft).gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
             }
 
             RectTransform midCell = CreateVCol(ewsbRow, 1f, flexW: 1.15f);
-            CreateText(midCell, w.Name ?? "本国", 13, CK3WanguoTheme.ColGold, TextAnchor.MiddleCenter, useDisplayFont: true, bold: true);
+            CreateText(midCell, w.Name ?? "本国", 13, CK3WanguoTheme.ColBookRubric, TextAnchor.MiddleCenter, useDisplayFont: true, bold: true);
             CreateText(midCell, string.Format("{0} · {1}", w.CivCircleZh ?? "列国",
                 w.IsAlive ? string.Format("第{0}年—今", w.FoundedYear) : string.Format("第{0}—{1}年", w.FoundedYear, w.FallenYear)),
-                10, CK3WanguoTheme.ColMuted, TextAnchor.MiddleCenter);
+                10, CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleCenter);
 
             if (rightPeer != null)
             {
@@ -1305,33 +1365,36 @@ namespace CK3TabletopMod
             }
             else
             {
-                CreateText(ewsbRow, "薪火绵延 ›", 11, CK3WanguoTheme.ColDim, TextAnchor.MiddleRight).gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+                CreateText(ewsbRow, "薪火绵延 ›", 11, CK3WanguoTheme.ColBookInkDim, TextAnchor.MiddleRight).gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
             }
 
-            RectTransform footNav = CreateInnerCard(left, CK3WanguoTheme.ColBgDeep);
+            RectTransform footNav = CreateInnerCard(left, CK3WanguoTheme.ColBookPaperCard);
             RectTransform fnRow = CreateHRow(footNav, 6f);
-            CreateText(fnRow, "萬國史館系列：", 11, CK3WanguoTheme.ColMuted, TextAnchor.MiddleLeft);
-            CreateBtn(fnRow, "百科首页", 74f, 22f, false, false, () => { _subTab = WikiSubHome; RebuildModal(resetScroll: true); });
-            CreateBtn(fnRow, "国势曲线", 74f, 22f, false, false, () => OpenHistoryStats(w.RealmId));
-            CreateBtn(fnRow, "世界编年", 74f, 22f, false, false, () => OpenGlobalAnnals());
-            CreateBtn(fnRow, "世家谱系", 74f, 22f, false, false, () => OpenDynasties(w.RealmId));
+            CreateText(fnRow, "萬國史館典籍：", 11, CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleLeft);
+            CreateBtn(fnRow, "百科首卷", 74f, 22f, false, false, () => { _subTab = WikiSubHome; RebuildModal(resetScroll: true); });
+            CreateBtn(fnRow, "國勢圖表", 74f, 22f, false, false, () => OpenHistoryStats(w.RealmId));
+            CreateBtn(fnRow, "編年大事", 74f, 22f, false, false, () => OpenGlobalAnnals());
+            CreateBtn(fnRow, "世家宗譜", 74f, 22f, false, false, () => OpenDynasties(w.RealmId));
             CreateFlexSpacer(fnRow);
 
+            // Center Open-Book Spine Divider (26px stitched gutter + classical 魚尾)
+            CreateBookSpineDivider(_bodyHost, "本\n紀");
+
             // =================================================================
-            // RIGHT COLUMN (356px Refined Gold-Framed Wiki Infobox `ewbox`!)
+            // RIGHT PAGE (356px Antique Paper Infobox `ewbox`)
             // =================================================================
             RectTransform right = CreateScrollColumn(_bodyHost, 0f, 356f, 8f, goldBorder: true);
 
-            // Gold Centered Title Strip
-            RectTransform infHdr = CreateInnerCard(right, new Color(0.25f, 0.21f, 0.10f, 0.96f));
-            CreateText(infHdr, w.Name ?? "无名古国", 20, CK3WanguoTheme.ColGold, TextAnchor.MiddleCenter, useDisplayFont: true, bold: true);
-            CreateText(infHdr, string.Format("{0} · {1} · {2}", w.TierLabelZh, w.GovLabelZh, w.IsAlive ? "存续中" : "已覆灭"), 11, CK3WanguoTheme.ColFg, TextAnchor.MiddleCenter);
+            // Antique Centered Title Strip
+            RectTransform infHdr = CreateInnerCard(right, CK3WanguoTheme.ColBookPaperDeep);
+            CreateText(infHdr, w.Name ?? "无名古国", 20, CK3WanguoTheme.ColBookRubric, TextAnchor.MiddleCenter, useDisplayFont: true, bold: true);
+            CreateText(infHdr, string.Format("{0} · {1} · {2}", w.TierLabelZh, w.GovLabelZh, w.IsAlive ? "存续中" : "已覆灭"), 11, CK3WanguoTheme.ColBookInkBody, TextAnchor.MiddleCenter);
 
             // Side-by-side 「国旗 + 国徽」 Showcase Box (174x116 Flag + 90x90 Crest + Captions!)
             Sprite hdFlag = live != null
                 ? CK3NationalFlagSystem.GetFlagSprite(live)
                 : CK3NationalFlagSystem.GetFlagSpriteForRecord(w.RealmId, w.Name, w.ColorHex, w.ArchStyle, w.Tier);
-            RectTransform heraldBox = CreateInnerCard(right, CK3WanguoTheme.ColBgDeep);
+            RectTransform heraldBox = CreateInnerCard(right, CK3WanguoTheme.ColBookPaperCard);
             RectTransform heraldRow = CreateHRow(heraldBox, 12f);
             heraldRow.GetComponent<HorizontalLayoutGroup>().childAlignment = TextAnchor.MiddleCenter;
 
@@ -1339,7 +1402,7 @@ namespace CK3TabletopMod
             flCol.GetComponent<LayoutElement>().minWidth = 176f;
             flCol.GetComponent<LayoutElement>().preferredWidth = 176f;
             CreateFlagImage(flCol, hdFlag, 174f, 116f);
-            CreateText(flCol, "国 旗", 11, CK3WanguoTheme.ColMuted, TextAnchor.MiddleCenter);
+            CreateText(flCol, "国 旗", 11, CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleCenter);
 
             if (live != null)
             {
@@ -1350,12 +1413,12 @@ namespace CK3TabletopMod
                     crCol.GetComponent<LayoutElement>().minWidth = 94f;
                     crCol.GetComponent<LayoutElement>().preferredWidth = 94f;
                     CreateFlagImage(crCol, crestSp, 90f, 90f);
-                    CreateText(crCol, "国 徽", 11, CK3WanguoTheme.ColMuted, TextAnchor.MiddleCenter);
+                    CreateText(crCol, "国 徽", 11, CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleCenter);
                 }
                 string flagDescZh = CK3NationalFlagSystem.GetFlagDescriptionZh(live);
                 if (!string.IsNullOrEmpty(flagDescZh))
                 {
-                    CreateText(heraldBox, "旗制：" + flagDescZh, 10, CK3WanguoTheme.ColMuted, TextAnchor.MiddleCenter);
+                    CreateText(heraldBox, "旗制：" + flagDescZh, 10, CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleCenter);
                 }
             }
 
@@ -1363,8 +1426,8 @@ namespace CK3TabletopMod
             List<FlagHistoryEntry> flagHistory = CK3NationalFlagSystem.GetFlagHistory(w.RealmId);
             if (flagHistory != null && flagHistory.Count > 0)
             {
-                RectTransform flHistBox = CreateInnerCard(right, CK3WanguoTheme.ColBgDeep);
-                CreateText(flHistBox, string.Format("■ 历代国旗演变（共 {0} 帧）", flagHistory.Count), 11, CK3WanguoTheme.ColGold, TextAnchor.MiddleLeft, bold: true);
+                RectTransform flHistBox = CreateInnerCard(right, CK3WanguoTheme.ColBookPaperCard);
+                CreateText(flHistBox, string.Format("■ 历代国旗演变（共 {0} 帧）", flagHistory.Count), 11, CK3WanguoTheme.ColBookRubric, TextAnchor.MiddleLeft, bold: true);
                 int startIdx = Math.Max(0, flagHistory.Count - 6);
                 int countShow = flagHistory.Count - startIdx;
                 for (int r = 0; r < countShow; r += 3)
@@ -1385,14 +1448,14 @@ namespace CK3TabletopMod
                         cell.GetComponent<VerticalLayoutGroup>().childAlignment = TextAnchor.UpperCenter;
                         Sprite hSp = CK3NationalFlagSystem.GetFlagSpriteForHistoryEntry(w.RealmId, fe);
                         if (hSp != null) CreateFramedFlag(cell, hSp, 48f, 32f);
-                        CreateText(cell, string.Format("第 {0} 年", fe.Year), 10, CK3WanguoTheme.ColGold, TextAnchor.MiddleCenter, bold: true);
-                        CreateText(cell, string.IsNullOrEmpty(fe.ReasonZh) ? "国旗" : fe.ReasonZh, 9, CK3WanguoTheme.ColMuted, TextAnchor.MiddleCenter);
+                        CreateText(cell, string.Format("第 {0} 年", fe.Year), 10, CK3WanguoTheme.ColBookInk, TextAnchor.MiddleCenter, bold: true);
+                        CreateText(cell, string.IsNullOrEmpty(fe.ReasonZh) ? "国旗" : fe.ReasonZh, 9, CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleCenter);
                     }
                 }
             }
 
-            // Interactive Wiki Territory & World Locator Map Module (332x214 — 3 modes [现今/极盛/区划] + Zero-Rebuild <1ms Switch + Dual Hover Highlight!)
-            RectTransform mapBox = CreateInnerCard(right, CK3WanguoTheme.ColBgDeep);
+            // Interactive Wiki Territory & World Locator Map Module (332x214 Antique Parchment Atlas)
+            RectTransform mapBox = CreateInnerCard(right, CK3WanguoTheme.ColBookPaperCard);
             InteractiveWikiMapBundle mapBundle = CK3NationWikiSystem.GetOrBuildInteractiveMap(w.RealmId, _wikiMapMode);
 
             // Top Controls Row: [现今][极盛][区划] + [+][-][居中][全图]
@@ -1414,16 +1477,16 @@ namespace CK3TabletopMod
                 vpGo.transform.SetParent(mapBox, false);
                 Image vpBg = vpGo.GetComponent<Image>();
                 vpBg.sprite = CK3WanguoTheme.SpriteWhite;
-                vpBg.color = new Color(0.055f, 0.095f, 0.125f, 1f);
+                vpBg.color = new Color(184f / 255f, 205f / 255f, 208f / 255f, 1f);
                 vpBg.raycastTarget = true;
 
                 Outline vpOl = vpGo.GetComponent<Outline>();
-                vpOl.effectColor = CK3WanguoTheme.ColLineBrass;
-                vpOl.effectDistance = new Vector2(1f, -1f);
+                vpOl.effectColor = CK3WanguoTheme.ColBookLineStrong;
+                vpOl.effectDistance = new Vector2(1.2f, -1.2f);
 
                 LayoutElement vpLe = vpGo.GetComponent<LayoutElement>();
-                vpLe.minWidth = 320f;
-                vpLe.preferredWidth = 328f;
+                vpLe.minWidth = 316f;
+                vpLe.preferredWidth = 324f;
                 vpLe.minHeight = 214f;
                 vpLe.preferredHeight = 214f;
                 vpLe.flexibleWidth = 1f;
@@ -1456,8 +1519,8 @@ namespace CK3TabletopMod
             }
 
             Text mapLegend = CreateText(mapBox,
-                "<color=#5CC28C>■</color>本国  <color=#C0AE6C>■</color>附庸  <color=#78848A>■</color>他国  <color=#F2C94C>★</color>都城\n拖拽平移 · 滚轮缩放 · 悬停高亮 · 点击跳国",
-                10, CK3WanguoTheme.ColMuted, TextAnchor.MiddleCenter);
+                "<color=#1E6040>■</color>本国  <color=#8C6820>■</color>附庸  <color=#8E7A58>■</color>他国  <color=#B82E22>★</color>都城\n拖拽平移 · 滚轮缩放 · 悬停朱染 · 点击跳国",
+                10, CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleCenter);
             LayoutElement mlLe = mapLegend.gameObject.AddComponent<LayoutElement>();
             mlLe.minHeight = 28f;
             mlLe.preferredHeight = 28f;
@@ -1466,51 +1529,51 @@ namespace CK3TabletopMod
 
             // Zebra Basic Info Table
             CreateInfoboxSubHeader(right, "基本资料");
-            CreateKeyValueRow(right, 0, "文化圈", string.IsNullOrEmpty(w.CultureCircleZh) ? (w.CivCircleZh ?? "-") : w.CultureCircleZh, CK3WanguoTheme.ColAzure);
-            CreateKeyValueRow(right, 1, "主体民族", string.IsNullOrEmpty(w.EthnicityName) ? "-" : w.EthnicityName, CK3WanguoTheme.ColGold);
+            CreateKeyValueRow(right, 0, "文化圈", string.IsNullOrEmpty(w.CultureCircleZh) ? (w.CivCircleZh ?? "-") : w.CultureCircleZh, CK3WanguoTheme.ColBookAzureInk);
+            CreateKeyValueRow(right, 1, "主体民族", string.IsNullOrEmpty(w.EthnicityName) ? "-" : w.EthnicityName, CK3WanguoTheme.ColBookGoldInk);
             if (w.DynastyHouseId > 0L)
             {
                 long capHouseId = w.DynastyHouseId;
                 RectTransform dynRow = CreateTableRow(right, 0);
-                Text dk = CreateText(dynRow, "宗室王朝", 12, CK3WanguoTheme.ColMuted, TextAnchor.MiddleLeft);
+                Text dk = CreateText(dynRow, "宗室王朝", 12, CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleLeft);
                 LayoutElement dkle = dk.gameObject.AddComponent<LayoutElement>();
                 dkle.minWidth = 86f; dkle.flexibleWidth = 0.42f;
                 CreateBtn(dynRow, "▸ " + (string.IsNullOrEmpty(w.DynastyName) ? "查阅世家" : w.DynastyName), 0f, 22f, true, false, () => OpenHouseWiki(capHouseId), flexW: 0.58f);
             }
             else
             {
-                CreateKeyValueRow(right, 0, "宗室王朝", string.IsNullOrEmpty(w.DynastyName) ? "-" : w.DynastyName, CK3WanguoTheme.ColGold);
+                CreateKeyValueRow(right, 0, "宗室王朝", string.IsNullOrEmpty(w.DynastyName) ? "-" : w.DynastyName, CK3WanguoTheme.ColBookGoldInk);
             }
-            CreateKeyValueRow(right, 1, "首都", string.IsNullOrEmpty(w.CapitalName) ? "-" : w.CapitalName, CK3WanguoTheme.ColFg);
-            CreateKeyValueRow(right, 0, "政体 / 继承", string.Format("{0} · {1}", w.GovLabelZh, w.SuccessionZh), CK3WanguoTheme.ColFg);
-            CreateKeyValueRow(right, 1, "治安律法", w.PolicingLawZh ?? "-", CK3WanguoTheme.ColMuted);
-            CreateKeyValueRow(right, 0, "文化 / 宗教", string.Format("{0} / {1}", w.CultureName ?? "-", w.ReligionName ?? "-"), CK3WanguoTheme.ColFg);
-            CreateKeyValueRow(right, 1, "国祚纪年", w.IsAlive ? string.Format("第{0}年—今（{1}载）", w.FoundedYear, w.LifespanYears) : string.Format("第{0}—{1}年（{2}载）", w.FoundedYear, w.FallenYear, w.LifespanYears), CK3WanguoTheme.ColAzure);
+            CreateKeyValueRow(right, 1, "首都", string.IsNullOrEmpty(w.CapitalName) ? "-" : w.CapitalName, CK3WanguoTheme.ColBookInk);
+            CreateKeyValueRow(right, 0, "政体 / 继承", string.Format("{0} · {1}", w.GovLabelZh, w.SuccessionZh), CK3WanguoTheme.ColBookInkBody);
+            CreateKeyValueRow(right, 1, "治安律法", w.PolicingLawZh ?? "-", CK3WanguoTheme.ColBookInkMuted);
+            CreateKeyValueRow(right, 0, "文化 / 宗教", string.Format("{0} / {1}", w.CultureName ?? "-", w.ReligionName ?? "-"), CK3WanguoTheme.ColBookInkBody);
+            CreateKeyValueRow(right, 1, "国祚纪年", w.IsAlive ? string.Format("第{0}年—今（{1}载）", w.FoundedYear, w.LifespanYears) : string.Format("第{0}—{1}年（{2}载）", w.FoundedYear, w.FallenYear, w.LifespanYears), CK3WanguoTheme.ColBookAzureInk);
 
-            // Brass Sub-Header: 历代君主
+            // Antique Sub-Header: 历代君主
             CreateInfoboxSubHeader(right, "历代君主");
-            if (!string.IsNullOrEmpty(w.FirstRulerSummary)) CreateKeyValueRow(right, 0, "开国君主", w.FirstRulerSummary, CK3WanguoTheme.ColFg);
-            if (!string.IsNullOrEmpty(w.PeakRulerSummary)) CreateKeyValueRow(right, 1, "鼎盛名主", w.PeakRulerSummary, CK3WanguoTheme.ColGold);
-            if (!string.IsNullOrEmpty(w.CurrentOrLastRulerSummary)) CreateKeyValueRow(right, 0, w.IsAlive ? "现任君主" : "末代君主", w.CurrentOrLastRulerSummary, CK3WanguoTheme.ColFg);
+            if (!string.IsNullOrEmpty(w.FirstRulerSummary)) CreateKeyValueRow(right, 0, "开国君主", w.FirstRulerSummary, CK3WanguoTheme.ColBookInkBody);
+            if (!string.IsNullOrEmpty(w.PeakRulerSummary)) CreateKeyValueRow(right, 1, "鼎盛名主", w.PeakRulerSummary, CK3WanguoTheme.ColBookGoldInk);
+            if (!string.IsNullOrEmpty(w.CurrentOrLastRulerSummary)) CreateKeyValueRow(right, 0, w.IsAlive ? "现任君主" : "末代君主", w.CurrentOrLastRulerSummary, CK3WanguoTheme.ColBookInk);
 
-            // Brass Sub-Header: 历史关键节点
+            // Antique Sub-Header: 历史关键节点
             if (w.KeyDates != null && w.KeyDates.Count > 0)
             {
                 CreateInfoboxSubHeader(right, "历史关键节点");
                 for (int i = 0; i < Math.Min(w.KeyDates.Count, 6); i++)
-                    CreateKeyValueRow(right, i, string.Format("第{0}年", w.KeyDates[i].Key), w.KeyDates[i].Value, CK3WanguoTheme.ColFg);
+                    CreateKeyValueRow(right, i, string.Format("第{0}年", w.KeyDates[i].Key), w.KeyDates[i].Value, CK3WanguoTheme.ColBookInkBody);
             }
 
-            // Brass Sub-Header: 国力统计
+            // Antique Sub-Header: 国力统计
             CreateInfoboxSubHeader(right, "国力统计");
-            CreateKeyValueRow(right, 0, "城邑（现/峰）", string.Format("{0}/{1} 城（上限 {2}）", w.CurrentCities, w.PeakCities, w.MaxCities), CK3WanguoTheme.ColGold);
-            CreateKeyValueRow(right, 1, "人口（现/峰）", string.Format("{0} / {1}", w.CurrentPop, w.PeakPop), CK3WanguoTheme.ColGood);
-            CreateKeyValueRow(right, 0, "常备军 / 国库", string.Format("{0} 兵 · {1} 金", w.CurrentArmy, w.TreasuryGold), CK3WanguoTheme.ColFg);
-            CreateKeyValueRow(right, 1, "天命 / 王权", string.Format("{0}/100 · Lv.{1}", w.Mandate, w.CrownAuth), CK3WanguoTheme.ColAzure);
-            CreateKeyValueRow(right, 0, "战绩", string.Format("{0} 战（{1}胜 {2}负）", w.WarsTotal, w.WarsWon, w.WarsLost), CK3WanguoTheme.ColFg);
+            CreateKeyValueRow(right, 0, "城邑（现/峰）", string.Format("{0}/{1} 城（上限 {2}）", w.CurrentCities, w.PeakCities, w.MaxCities), CK3WanguoTheme.ColBookGoldInk);
+            CreateKeyValueRow(right, 1, "人口（现/峰）", string.Format("{0} / {1}", w.CurrentPop, w.PeakPop), CK3WanguoTheme.ColBookJadeInk);
+            CreateKeyValueRow(right, 0, "常备军 / 国库", string.Format("{0} 兵 · {1} 金", w.CurrentArmy, w.TreasuryGold), CK3WanguoTheme.ColBookInkBody);
+            CreateKeyValueRow(right, 1, "天命 / 王权", string.Format("{0}/100 · Lv.{1}", w.Mandate, w.CrownAuth), CK3WanguoTheme.ColBookAzureInk);
+            CreateKeyValueRow(right, 0, "战绩", string.Format("{0} 战（{1}胜 {2}负）", w.WarsTotal, w.WarsWon, w.WarsLost), CK3WanguoTheme.ColBookInkBody);
 
             // Bottom Explicit Actions (NEVER auto-assume control on view!)
-            CK3WanguoTheme.CreateFadingRule(right);
+            CK3WanguoTheme.CreateBookRule(right);
             RectTransform actRow = CreateHRow(right, 5f);
             if (w.HasCapitalPos)
             {
@@ -1539,12 +1602,13 @@ namespace CK3TabletopMod
         {
             CK3HistoryBookSystem.SampleCurrentYear(false);
             RectTransform left = CreateScrollColumn(_bodyHost, 1f, 0f, 10f);
+            CreateBookSpineDivider(_bodyHost, "圖\n表");
             RectTransform right = CreateScrollColumn(_bodyHost, 0f, 320f, 6f, goldBorder: true);
 
             int minY, maxY;
             CK3HistoryBookSystem.GetSampledYearSpan(out minY, out maxY);
             Text statsTitle = CreateText(left, string.Format("国势兴衰曲线 · {0}（第 {1} — {2} 年）", CK3HistoryBookSystem.MetricLabel(_chartMetric), minY, maxY),
-                17, CK3WanguoTheme.ColGold, TextAnchor.MiddleLeft, useDisplayFont: true, bold: true);
+                17, CK3WanguoTheme.ColBookRubric, TextAnchor.MiddleLeft, useDisplayFont: true, bold: true);
 
             RectTransform mRow = CreateHRow(left, 6f);
             int[] metrics = { CK3HistoryBookSystem.MetricCities, CK3HistoryBookSystem.MetricPop, CK3HistoryBookSystem.MetricWarriors, CK3HistoryBookSystem.MetricMandate, CK3HistoryBookSystem.MetricGold };
@@ -1555,13 +1619,13 @@ namespace CK3TabletopMod
                 metricBtns[i] = CreateBtn(mRow, CK3HistoryBookSystem.MetricLabel(m), 92f, 28f, _chartMetric == m, false, null);
             }
 
-            Sprite bigChart = CK3HistoryBookSystem.RenderChartSprite(_chartMetric, _chartHighlightId, _focusRealmId, 760, 320);
+            Sprite bigChart = CK3HistoryBookSystem.RenderChartSprite(_chartMetric, _chartHighlightId, _focusRealmId, 760, 320, paperBookStyle: true);
             Image chartImg = CreateChartImage(left, bigChart, 340f);
-            CreateText(left, "点击右侧列强图例可原地高亮单国曲线（零重建秒切）；点击「Wiki」直达该国专属历史百科。", 12, CK3WanguoTheme.ColMuted, TextAnchor.MiddleCenter);
+            CreateText(left, "点击右侧列强图例可原地高亮单国曲线（零重建秒切）；点击「Wiki」直达该国专属历史百科。", 12, CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleCenter);
 
             // Right Legend Table (in-place highlight update without RebuildModal!)
-            CreateText(right, "■ 列强图例（点击高亮曲线）", 13, CK3WanguoTheme.ColGold, TextAnchor.MiddleLeft, bold: true);
-            CK3WanguoTheme.CreateFadingRule(right);
+            CreateText(right, "■ 列强图例（点击高亮曲线）", 13, CK3WanguoTheme.ColBookRubric, TextAnchor.MiddleLeft, bold: true);
+            CK3WanguoTheme.CreateBookRule(right);
 
             List<long> topIds = CK3HistoryBookSystem.GetTopRealmIdsForMetric(_chartMetric, 12);
             if (_focusRealmId > 0L && !topIds.Contains(_focusRealmId)) topIds.Add(_focusRealmId);
@@ -1573,7 +1637,7 @@ namespace CK3TabletopMod
             Action refreshStatsInPlace = () =>
             {
                 statsTitle.text = string.Format("国势兴衰曲线 · {0}（第 {1} — {2} 年）", CK3HistoryBookSystem.MetricLabel(_chartMetric), minY, maxY);
-                Sprite sp = CK3HistoryBookSystem.RenderChartSprite(_chartMetric, _chartHighlightId, _focusRealmId, 760, 320);
+                Sprite sp = CK3HistoryBookSystem.RenderChartSprite(_chartMetric, _chartHighlightId, _focusRealmId, 760, 320, paperBookStyle: true);
                 if (chartImg != null && sp != null) chartImg.sprite = sp;
                 for (int mi = 0; mi < metrics.Length; mi++) SetBtnActiveStyle(metricBtns[mi], metrics[mi] == _chartMetric);
                 for (int li = 0; li < topIds.Count; li++)
@@ -1583,7 +1647,7 @@ namespace CK3TabletopMod
                     Text bt = legendBtns[li].GetComponentInChildren<Text>();
                     if (bt != null) bt.text = (hl ? "★ " : string.Empty) + legendBaseNames[li];
                     if (legendRowBgs[li] != null)
-                        legendRowBgs[li].color = hl ? new Color(0.24f, 0.20f, 0.10f, 0.96f) : (li % 2 == 0 ? CK3WanguoTheme.ColPanel2 : CK3WanguoTheme.ColBgDeep);
+                        legendRowBgs[li].color = hl ? CK3WanguoTheme.ColBookPaperDeep : (li % 2 == 0 ? CK3WanguoTheme.ColBookPaperLight : CK3WanguoTheme.ColBookPaperAlt);
                 }
             };
 
@@ -1600,7 +1664,7 @@ namespace CK3TabletopMod
                 string dispName = CK3HistoryBookSystem.GetRealmDisplayName(rid);
                 Sprite fSp = GetRealmFlagSprite(rid);
 
-                RectTransform row = CreateTableRow(right, i, isHl ? new Color(0.24f, 0.20f, 0.10f, 0.96f) : (Color?)null);
+                RectTransform row = CreateTableRow(right, i, isHl ? CK3WanguoTheme.ColBookPaperDeep : (Color?)null);
                 CreateColorBar(row, CK3HistoryBookSystem.GetRealmChartColor(rid), 4f, 20f);
                 CreateFramedFlag(row, fSp, 30f, 20f);
 
@@ -1645,7 +1709,7 @@ namespace CK3TabletopMod
                     Sprite mf = GetRealmFlagSprite(m.RelatedRealmId);
                     if (mf != null) CreateFramedFlag(r, mf, 24f, 16f);
                 }
-                CreateText(r, string.Format("<color=#D3B26A>第 {0} 年</color>  <color=#8DBCCB>[{1}]</color>  {2}", m.Year, m.Kind, m.SummaryZh), 13, CK3WanguoTheme.ColFg, TextAnchor.MiddleLeft)
+                CreateText(r, string.Format("<color=#8C2B1F>第 {0} 年</color>  <color=#1E526E>[{1}]</color>  {2}", m.Year, m.Kind, m.SummaryZh), 13, CK3WanguoTheme.ColBookInkBody, TextAnchor.MiddleLeft)
                     .gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
                 if (m.RelatedRealmId > 0L)
                 {
@@ -1654,7 +1718,7 @@ namespace CK3TabletopMod
                 }
                 shown++;
             }
-            if (shown == 0) CreateText(col, "该筛选条件下暂无编年大事记录。", 13, CK3WanguoTheme.ColDim, TextAnchor.MiddleLeft);
+            if (shown == 0) CreateText(col, "该筛选条件下暂无编年大事记录。", 13, CK3WanguoTheme.ColBookInkDim, TextAnchor.MiddleLeft);
         }
 
         private void BuildWikiHousesBody()
@@ -1679,11 +1743,11 @@ namespace CK3TabletopMod
             List<DynastyHouseRecord> houses = CK3DynastySystem.GetAllHouses(_houseStyleFilter, _houseStatusFilter, _houseSortMode, _houseSearchQuery);
 
             CreateText(col, string.Format("■ 萬國世家譜系與王室宗譜（匹配 {0} 氏 · 活人彩色 / 故人黑白像素小人像）", houses != null ? houses.Count : 0),
-                16, CK3WanguoTheme.ColGold, TextAnchor.MiddleLeft, useDisplayFont: true, bold: true);
-            CK3WanguoTheme.CreateFadingRule(col);
+                16, CK3WanguoTheme.ColBookRubric, TextAnchor.MiddleLeft, useDisplayFont: true, bold: true);
+            CK3WanguoTheme.CreateBookRule(col);
 
             // Filter & Sort Bar (uses RebuildModal(resetScroll: false) so scroll never jumps!)
-            RectTransform fBox = CreateInnerCard(col, CK3WanguoTheme.ColBgDeep);
+            RectTransform fBox = CreateInnerCard(col, CK3WanguoTheme.ColBookPaperCard);
             RectTransform row1 = CreateHRow(fBox, 6f);
             InputField hSearch = CreateSearchInput(row1, _houseSearchQuery, "输入氏族名、始祖或统治国名检索（回车确认）...", (val) =>
             {
@@ -1725,7 +1789,7 @@ namespace CK3TabletopMod
 
             if (houses == null || houses.Count == 0)
             {
-                CreateText(col, "当前筛选条件下暂无录得世家大族。", 13, CK3WanguoTheme.ColDim, TextAnchor.MiddleLeft);
+                CreateText(col, "当前筛选条件下暂无录得世家大族。", 13, CK3WanguoTheme.ColBookInkDim, TextAnchor.MiddleLeft);
                 return;
             }
 
@@ -1736,11 +1800,11 @@ namespace CK3TabletopMod
                 DynastyHouseRecord h = houses[i];
                 if (h == null) continue;
                 long capHid = h.HouseId;
-                Color hCol = ParseHexColorOrFallback(h.ColorHex, CK3WanguoTheme.ColGold);
+                Color hCol = ParseHexColorOrFallback(h.ColorHex, CK3WanguoTheme.ColBookRubric);
                 string styleLbl = CK3DynastySystem.GetNamingStyleLabelZh(h.NamingStyle);
                 string renownTier = CK3DynastySystem.GetRenownTierZh(h.Renown, h.IsRoyal);
 
-                RectTransform card = CreateAccentedCard(col, i % 2 == 0 ? CK3WanguoTheme.ColPanel2 : CK3WanguoTheme.ColBgDeep, h.IsAlive ? hCol : CK3WanguoTheme.ColDim);
+                RectTransform card = CreateAccentedCard(col, i % 2 == 0 ? CK3WanguoTheme.ColBookPaperLight : CK3WanguoTheme.ColBookPaperAlt, h.IsAlive ? hCol : CK3WanguoTheme.ColBookInkDim);
                 RectTransform hRow = CreateHRow(card, 8f);
 
                 // Lead Representative 38x38 WorldBox Pixel Actor Portrait Frame (Color if alive, Grayscale + 殁 if dead!)
@@ -1753,10 +1817,10 @@ namespace CK3TabletopMod
                 // Middle Info Column
                 RectTransform meta = CreateVCol(hRow, 2f, flexW: 1f);
                 RectTransform topLine = CreateHRow(meta, 6f);
-                CreateText(topLine, string.Format("{0}. {1}", i + 1, h.Name ?? "世家"), 15, h.IsAlive ? CK3WanguoTheme.ColGold : CK3WanguoTheme.ColMuted, TextAnchor.MiddleLeft, useDisplayFont: true, bold: true);
-                CreateStatusBadge(topLine, styleLbl, CK3WanguoTheme.ColAzure);
-                CreateStatusBadge(topLine, renownTier, h.IsRoyal ? CK3WanguoTheme.ColGold : CK3WanguoTheme.ColGood);
-                if (!h.IsAlive) CreateStatusBadge(topLine, "已绝嗣", CK3WanguoTheme.ColBad);
+                CreateText(topLine, string.Format("{0}. {1}", i + 1, h.Name ?? "世家"), 15, h.IsAlive ? CK3WanguoTheme.ColBookInk : CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleLeft, useDisplayFont: true, bold: true);
+                CreateStatusBadge(topLine, styleLbl, CK3WanguoTheme.ColBookAzureInk);
+                CreateStatusBadge(topLine, renownTier, h.IsRoyal ? CK3WanguoTheme.ColBookGoldInk : CK3WanguoTheme.ColBookJadeInk);
+                if (!h.IsAlive) CreateStatusBadge(topLine, "已绝嗣", CK3WanguoTheme.ColBookRubric);
                 CreateFlexSpacer(topLine);
 
                 string spanStr = h.IsAlive
@@ -1766,7 +1830,7 @@ namespace CK3TabletopMod
                     spanStr, string.IsNullOrEmpty(h.FounderName) ? "-" : h.FounderName,
                     h.AliveMemberCount, h.TotalRecordedMembers, h.Renown,
                     string.IsNullOrEmpty(h.MottoZh) ? string.Empty : ("  ·  「" + h.MottoZh + "」")),
-                    11, CK3WanguoTheme.ColFg, TextAnchor.MiddleLeft);
+                    11, CK3WanguoTheme.ColBookInkBody, TextAnchor.MiddleLeft);
 
                 // Right Realm Flag + Open House Wiki CTA
                 if (h.CurrentRealmId > 0L)
@@ -1781,23 +1845,24 @@ namespace CK3TabletopMod
         }
 
         /// <summary>
-        /// 《萬國沙盤》hhPage2 风格家族历史百科详情页（左 68% 人物与族谱 · 右 32% 统治国/联姻/大事记）。
-        /// 全部人物头像均为真实 WorldBox 像素小人框（活人彩色可点入 UnitWindow、故人黑白带「殁」角标）。
+        /// 《萬國沙盤》古籍双页式家族历史百科详情页（左页 68% 人物与族谱 | 中缝书脊 | 右页 32% 统治国/联姻/大事记）。
+        /// 全部人物头像均为真实 WorldBox 像素小人框（活人彩色可点入 UnitWindow、故人黑白带朱砂「殁」印）。
         /// </summary>
         private void BuildHouseWikiDetailBody(DynastyHouseRecord h)
         {
             int curYear = Date.getCurrentYear();
-            Color hCol = ParseHexColorOrFallback(h.ColorHex, CK3WanguoTheme.ColGold);
+            Color hCol = ParseHexColorOrFallback(h.ColorHex, CK3WanguoTheme.ColBookRubric);
             string styleLbl = CK3DynastySystem.GetNamingStyleLabelZh(h.NamingStyle);
             string renownTier = CK3DynastySystem.GetRenownTierZh(h.Renown, h.IsRoyal);
 
             RectTransform left = CreateScrollColumn(_bodyHost, 0.68f, 0f, 10f);
+            CreateBookSpineDivider(_bodyHost, "宗\n譜");
             RectTransform right = CreateScrollColumn(_bodyHost, 0.32f, 0f, 10f, goldBorder: true);
 
             // Top Breadcrumb Row
             RectTransform crumb = CreateHRow(left, 6f);
-            CreateBtn(crumb, "‹ 返回世家谱系", 104f, 24f, false, false, () => { _focusHouseId = -1L; RebuildModal(resetScroll: true); });
-            if (_backStack.Count > 0) CreateBtn(crumb, "‹ 返回上页", 82f, 24f, false, false, GoBack);
+            CreateBtn(crumb, "‹ 返回世家宗谱", 104f, 24f, false, false, () => { _focusHouseId = -1L; RebuildModal(resetScroll: true); });
+            if (_backStack.Count > 0) CreateBtn(crumb, "‹ 翻回上页", 82f, 24f, false, false, GoBack);
             CreateFlexSpacer(crumb);
             if (h.CurrentRealmId > 0L)
             {
@@ -1807,8 +1872,8 @@ namespace CK3TabletopMod
                 CreateBtn(crumb, "统治国：" + (h.CurrentRealmName ?? "查阅 Wiki") + " ▸", 148f, 24f, true, false, () => OpenNationWiki(capRid));
             }
 
-            // House Hero Banner (Crest Bar + 56x56 Lead Actor Portrait + Big Calligraphy Name + Motto)
-            RectTransform hero = CreateAccentedCard(left, new Color(0.14f, 0.13f, 0.08f, 0.96f), h.IsAlive ? hCol : CK3WanguoTheme.ColDim);
+            // House Hero Banner (Antique parchment hero box + 56x56 Lead Actor Portrait + Calligraphy Name + Motto)
+            RectTransform hero = CreateAccentedCard(left, CK3WanguoTheme.ColBookPaperWarm, h.IsAlive ? hCol : CK3WanguoTheme.ColBookInkDim);
             RectTransform heroRow = CreateHRow(hero, 12f);
             bool leadDead;
             Sprite leadSp = CK3PixelPortraitHelper.GetHouseLeadPortraitSprite(h, out leadDead);
@@ -1818,10 +1883,10 @@ namespace CK3TabletopMod
 
             RectTransform hMeta = CreateVCol(heroRow, 3f, flexW: 1f);
             RectTransform hNameRow = CreateHRow(hMeta, 8f);
-            CreateText(hNameRow, h.Name ?? "名门世家", 24, CK3WanguoTheme.ColGold, TextAnchor.MiddleLeft, useDisplayFont: true, bold: true);
-            CreateStatusBadge(hNameRow, styleLbl + (string.IsNullOrEmpty(h.CultureName) ? string.Empty : (" · " + h.CultureName)), CK3WanguoTheme.ColAzure);
-            CreateStatusBadge(hNameRow, renownTier, h.IsRoyal ? CK3WanguoTheme.ColGold : CK3WanguoTheme.ColGood);
-            CreateStatusBadge(hNameRow, h.IsAlive ? "存续中" : "已绝嗣", h.IsAlive ? CK3WanguoTheme.ColGood : CK3WanguoTheme.ColBad);
+            CreateText(hNameRow, h.Name ?? "名门世家", 24, CK3WanguoTheme.ColBookInk, TextAnchor.MiddleLeft, useDisplayFont: true, bold: true);
+            CreateStatusBadge(hNameRow, styleLbl + (string.IsNullOrEmpty(h.CultureName) ? string.Empty : (" · " + h.CultureName)), CK3WanguoTheme.ColBookAzureInk);
+            CreateStatusBadge(hNameRow, renownTier, h.IsRoyal ? CK3WanguoTheme.ColBookGoldInk : CK3WanguoTheme.ColBookJadeInk);
+            CreateStatusBadge(hNameRow, h.IsAlive ? "存续中" : "已绝嗣", h.IsAlive ? CK3WanguoTheme.ColBookJadeInk : CK3WanguoTheme.ColBookRubric);
             CreateFlexSpacer(hNameRow);
 
             string lifeSpan = h.IsAlive
@@ -1829,10 +1894,10 @@ namespace CK3TabletopMod
                 : string.Format("第 {0} 年 — 第 {1} 年（绝嗣 · 享祚 {2} 载）", h.FoundedYear, h.ExtinctYear > 0 ? h.ExtinctYear : curYear, Math.Max(0, (h.ExtinctYear > 0 ? h.ExtinctYear : curYear) - h.FoundedYear));
             CreateText(hMeta, string.Format("{0}  ·  始祖：{1}  ·  声望 {2}  ·  在世 {3} / 史载 {4} 人",
                 lifeSpan, string.IsNullOrEmpty(h.FounderName) ? "-" : h.FounderName, h.Renown, h.AliveMemberCount, h.TotalRecordedMembers),
-                12, CK3WanguoTheme.ColFg, TextAnchor.MiddleLeft);
+                12, CK3WanguoTheme.ColBookInkBody, TextAnchor.MiddleLeft);
             if (!string.IsNullOrEmpty(h.MottoZh))
             {
-                CreateProseText(hMeta, "家训：「" + h.MottoZh + "」", 12, CK3WanguoTheme.ColGold);
+                CreateProseText(hMeta, "家训：「" + h.MottoZh + "」", 12, CK3WanguoTheme.ColBookRubric);
             }
 
             // Partition members into Monarchs / Living / Deceased
@@ -1872,11 +1937,11 @@ namespace CK3TabletopMod
                 RectTransform treeSec = CreateSectionPanel(left, string.Format("■ 世系族谱（共 {0} 人 · 拖拽平移 / 滚轮缩放 / 点击在世卡片定位本人）", members.Count));
                 if (members.Count == 0)
                 {
-                    CreateText(treeSec, "暂未录得族谱脉络。", 12, CK3WanguoTheme.ColDim, TextAnchor.MiddleLeft);
+                    CreateText(treeSec, "暂未录得族谱脉络。", 12, CK3WanguoTheme.ColBookInkDim, TextAnchor.MiddleLeft);
                 }
                 else
                 {
-                    CK3FamilyTreeGraphBuilder.BuildFamilyTreeSection(treeSec, h, 660f, 388f, nativeStoneStyle: false, InspectActorFromWiki);
+                    CK3FamilyTreeGraphBuilder.BuildFamilyTreeSection(treeSec, h, 660f, 388f, nativeStoneStyle: false, InspectActorFromWiki, paperBookStyle: true);
                 }
             }
             else if (_houseDetailTab == 1)
@@ -1884,7 +1949,7 @@ namespace CK3TabletopMod
                 RectTransform lSec = CreateSectionPanel(left, string.Format("■ 在世族人（共 {0} 位 · 点击头像直跳游戏内观察）", living.Count));
                 if (living.Count == 0)
                 {
-                    CreateText(lSec, "本族当前已无在世族人。", 12, CK3WanguoTheme.ColDim, TextAnchor.MiddleLeft);
+                    CreateText(lSec, "本族当前已无在世族人。", 12, CK3WanguoTheme.ColBookInkDim, TextAnchor.MiddleLeft);
                 }
                 else
                 {
@@ -1914,7 +1979,7 @@ namespace CK3TabletopMod
                 RectTransform dSec = CreateSectionPanel(left, string.Format("■ 已故先祖（共 {0} 位 · 黑白留影）", deceased.Count));
                 if (deceased.Count == 0)
                 {
-                    CreateText(dSec, "本族尚无已故先祖记录。", 12, CK3WanguoTheme.ColDim, TextAnchor.MiddleLeft);
+                    CreateText(dSec, "本族尚无已故先祖记录。", 12, CK3WanguoTheme.ColBookInkDim, TextAnchor.MiddleLeft);
                 }
                 else
                 {
@@ -1930,12 +1995,12 @@ namespace CK3TabletopMod
             }
 
             // =================================================================
-            // RIGHT COLUMN (32%): 统治过的国家 / 家族联姻 / 家族大事记
+            // RIGHT PAGE (32%): 统治过的国家 / 家族联姻 / 家族大事记
             // =================================================================
             RectTransform rRealms = CreateSectionPanel(right, string.Format("■ 统治过的国家（{0} 国）", h.RuledRealms != null ? h.RuledRealms.Count : 0));
             if (h.RuledRealms == null || h.RuledRealms.Count == 0)
             {
-                CreateText(rRealms, "本族暂未入主国祚。", 12, CK3WanguoTheme.ColDim, TextAnchor.MiddleLeft);
+                CreateText(rRealms, "本族暂未入主国祚。", 12, CK3WanguoTheme.ColBookInkDim, TextAnchor.MiddleLeft);
             }
             else
             {
@@ -1948,9 +2013,9 @@ namespace CK3TabletopMod
                     Sprite rf = GetRealmFlagSprite(rt.RealmId);
                     if (rf != null) CreateFramedFlag(rr, rf, 28f, 18f);
                     string rSpan = rt.ToYear > 0 ? string.Format("第{0}—{1}年", rt.FromYear, rt.ToYear) : string.Format("第{0}年—今", rt.FromYear);
-                    CreateText(rr, string.Format("{0}\n<color=#A3AEA6>{1} · {2} · 峰{3}城</color>",
+                    CreateText(rr, string.Format("{0}\n<color=#614E37>{1} · {2} · 峰{3}城</color>",
                         rt.RealmName ?? "王国", CK3InstitutionSystem.TierLabel(rt.MaxTier), rSpan, rt.PeakCities),
-                        11, rt.ToYear == 0 ? CK3WanguoTheme.ColGold : CK3WanguoTheme.ColFg, TextAnchor.MiddleLeft)
+                        11, rt.ToYear == 0 ? CK3WanguoTheme.ColBookRubric : CK3WanguoTheme.ColBookInk, TextAnchor.MiddleLeft)
                         .gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
                     if (capRid > 0L) CreateBtn(rr, "Wiki", 42f, 22f, false, false, () => OpenNationWiki(capRid));
                 }
@@ -1959,7 +2024,7 @@ namespace CK3TabletopMod
             RectTransform rMar = CreateSectionPanel(right, string.Format("■ 家族联姻（{0} 宗）", h.Marriages != null ? h.Marriages.Count : 0));
             if (h.Marriages == null || h.Marriages.Count == 0)
             {
-                CreateText(rMar, "暂未录得跨族联姻记录。", 12, CK3WanguoTheme.ColDim, TextAnchor.MiddleLeft);
+                CreateText(rMar, "暂未录得跨族联姻记录。", 12, CK3WanguoTheme.ColBookInkDim, TextAnchor.MiddleLeft);
             }
             else
             {
@@ -1968,7 +2033,7 @@ namespace CK3TabletopMod
                     DynastyMarriageRecord mr = h.Marriages[i];
                     if (mr == null) continue;
                     RectTransform row = CreateTableRow(rMar, i);
-                    CreateText(row, string.Format("<color=#D3B26A>第{0}年</color> {1}", mr.Year, mr.SummaryZh ?? string.Empty), 11, CK3WanguoTheme.ColFg, TextAnchor.MiddleLeft)
+                    CreateText(row, string.Format("<color=#8C2B1F>第{0}年</color> {1}", mr.Year, mr.SummaryZh ?? string.Empty), 11, CK3WanguoTheme.ColBookInkBody, TextAnchor.MiddleLeft)
                         .gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
                     if (mr.OtherHouseId > 0L)
                     {
@@ -1981,7 +2046,7 @@ namespace CK3TabletopMod
             RectTransform rEv = CreateSectionPanel(right, string.Format("■ 家族大事记（{0} 条）", h.Events != null ? h.Events.Count : 0));
             if (h.Events == null || h.Events.Count == 0)
             {
-                CreateText(rEv, "暂未录得家族大事。", 12, CK3WanguoTheme.ColDim, TextAnchor.MiddleLeft);
+                CreateText(rEv, "暂未录得家族大事。", 12, CK3WanguoTheme.ColBookInkDim, TextAnchor.MiddleLeft);
             }
             else
             {
@@ -1991,8 +2056,8 @@ namespace CK3TabletopMod
                     DynastyEventRecord ev = h.Events[i];
                     if (ev == null) continue;
                     RectTransform er = CreateTableRow(rEv, evShown);
-                    CreateText(er, string.Format("<color=#D3B26A>第{0}年</color> <color=#8DBCCB>[{1}]</color> {2}", ev.Year, ev.Kind ?? "记事", ev.SummaryZh ?? string.Empty),
-                        11, CK3WanguoTheme.ColFg, TextAnchor.MiddleLeft).gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+                    CreateText(er, string.Format("<color=#8C2B1F>第{0}年</color> <color=#1E526E>[{1}]</color> {2}", ev.Year, ev.Kind ?? "记事", ev.SummaryZh ?? string.Empty),
+                        11, CK3WanguoTheme.ColBookInkBody, TextAnchor.MiddleLeft).gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
                     if (ev.RelatedRealmId > 0L)
                     {
                         long capRid = ev.RelatedRealmId;
@@ -2011,16 +2076,16 @@ namespace CK3TabletopMod
             string roleLbl = FormatDynastyRoleLabel(m.RoleFlags, isHead);
 
             Color accent = dead
-                ? new Color(0.353f, 0.376f, 0.392f, 1f)
-                : (((m.RoleFlags & CK3DynastySystem.RoleKing) != 0) ? CK3WanguoTheme.ColGold : CK3WanguoTheme.ColGood);
-            RectTransform card = CreateAccentedCard(parent, dead ? new Color(0.08f, 0.095f, 0.10f, 0.94f) : CK3WanguoTheme.ColPanel2, accent, flexW: 1f);
+                ? CK3WanguoTheme.ColBookInkDim
+                : (((m.RoleFlags & CK3DynastySystem.RoleKing) != 0) ? CK3WanguoTheme.ColBookRubric : CK3WanguoTheme.ColBookJadeInk);
+            RectTransform card = CreateAccentedCard(parent, dead ? CK3WanguoTheme.ColBookPaperAlt : CK3WanguoTheme.ColBookPaperLight, accent, flexW: 1f);
             RectTransform row = CreateHRow(card, 8f);
             CreateActorPortraitBox(row, live, m, m.ActorId, portraitSize, clickableInspect: true);
 
             RectTransform info = CreateVCol(row, 2f, flexW: 1f);
             RectTransform nameRow = CreateHRow(info, 5f);
-            CreateText(nameRow, m.Name ?? "族人", 13, dead ? CK3WanguoTheme.ColMuted : CK3WanguoTheme.ColGold, TextAnchor.MiddleLeft, bold: true);
-            if (!string.IsNullOrEmpty(roleLbl)) CreateStatusBadge(nameRow, roleLbl, dead ? CK3WanguoTheme.ColDim : CK3WanguoTheme.ColGold);
+            CreateText(nameRow, m.Name ?? "族人", 13, dead ? CK3WanguoTheme.ColBookInkMuted : CK3WanguoTheme.ColBookInk, TextAnchor.MiddleLeft, bold: true);
+            if (!string.IsNullOrEmpty(roleLbl)) CreateStatusBadge(nameRow, roleLbl, dead ? CK3WanguoTheme.ColBookInkDim : CK3WanguoTheme.ColBookRubric);
             CreateFlexSpacer(nameRow);
 
             if (showReign && m.ReignFromYear > 0)
@@ -2029,7 +2094,7 @@ namespace CK3TabletopMod
                     ? string.Format("在位：第{0}—{1}年", m.ReignFromYear, m.ReignToYear)
                     : string.Format("在位：第{0}年—今", m.ReignFromYear);
                 CreateText(info, string.Format("{0} · {1}", string.IsNullOrEmpty(m.RealmName) ? "领国" : m.RealmName, reignStr),
-                    11, CK3WanguoTheme.ColFg, TextAnchor.MiddleLeft);
+                    11, CK3WanguoTheme.ColBookInkBody, TextAnchor.MiddleLeft);
             }
 
             if (dead)
@@ -2038,7 +2103,7 @@ namespace CK3TabletopMod
                 CreateText(info, string.Format("第{0}—{1}年 · 享年 {2} 岁 · {3}{4}",
                     m.BirthYear, m.DeathYear > 0 ? m.DeathYear : Date.getCurrentYear(), m.FinalAge, dCause,
                     m.Kills > 0 ? (" · 斩敌 " + m.Kills) : string.Empty),
-                    10, CK3WanguoTheme.ColDim, TextAnchor.MiddleLeft);
+                    10, CK3WanguoTheme.ColBookInkDim, TextAnchor.MiddleLeft);
             }
             else
             {
@@ -2046,7 +2111,7 @@ namespace CK3TabletopMod
                 int kills = live != null ? live.data.kills : m.Kills;
                 CreateText(info, string.Format("龄 {0} 岁{1} · 点击头像可游戏内定位观察",
                     age, kills > 0 ? (" · 斩敌 " + kills) : string.Empty),
-                    10, CK3WanguoTheme.ColMuted, TextAnchor.MiddleLeft);
+                    10, CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleLeft);
             }
 
             if (showReign && m.RealmId > 0L)
@@ -2130,23 +2195,23 @@ namespace CK3TabletopMod
             Color rimCol;
             if (isDead)
             {
-                bgCol = new Color(0.090f, 0.102f, 0.110f, 0.98f);  // #171A1C dark ash
-                rimCol = new Color(0.353f, 0.376f, 0.392f, 1f);    // #5A6064 cool stone border
+                bgCol = new Color(0.84f, 0.80f, 0.71f, 0.98f);  // aged sepia paper
+                rimCol = new Color(0.48f, 0.43f, 0.36f, 1f);    // weathered stone-brown border
             }
             else if ((roleFlags & CK3DynastySystem.RoleKing) != 0)
             {
-                bgCol = new Color(0.18f, 0.15f, 0.08f, 0.96f);
-                rimCol = CK3WanguoTheme.ColGold;
+                bgCol = CK3WanguoTheme.ColBookPaperWarm;
+                rimCol = CK3WanguoTheme.ColBookGoldInk;
             }
             else if ((roleFlags & (CK3DynastySystem.RoleLeader | CK3DynastySystem.RoleWarrior | CK3DynastySystem.RoleChief)) != 0)
             {
-                bgCol = new Color(0.08f, 0.14f, 0.12f, 0.96f);
-                rimCol = CK3WanguoTheme.ColGood;
+                bgCol = CK3WanguoTheme.ColBookPaperLight;
+                rimCol = CK3WanguoTheme.ColBookJadeInk;
             }
             else
             {
-                bgCol = CK3WanguoTheme.ColBgDeep;
-                rimCol = CK3WanguoTheme.ColLineBrass;
+                bgCol = CK3WanguoTheme.ColBookPaperLight;
+                rimCol = CK3WanguoTheme.ColBookLineStrong;
             }
 
             Image bg = go.GetComponent<Image>();
@@ -2172,19 +2237,19 @@ namespace CK3TabletopMod
                 irt.offsetMin = new Vector2(2f, 2f); irt.offsetMax = new Vector2(-2f, -2f);
                 Image pImg = imgGo.GetComponent<Image>();
                 pImg.sprite = portraitSp;
-                pImg.color = isDead ? new Color(0.86f, 0.88f, 0.90f, 0.95f) : Color.white;
+                pImg.color = isDead ? new Color(0.82f, 0.78f, 0.72f, 0.94f) : Color.white;
                 pImg.preserveAspect = true;
                 pImg.raycastTarget = false;
             }
             else
             {
-                Text ph = CreateText(go.transform, isDead ? "故" : "像", size >= 40f ? 12 : 10, isDead ? CK3WanguoTheme.ColDim : CK3WanguoTheme.ColMuted, TextAnchor.MiddleCenter);
+                Text ph = CreateText(go.transform, isDead ? "故" : "像", size >= 40f ? 12 : 10, isDead ? CK3WanguoTheme.ColBookInkDim : CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleCenter);
                 RectTransform prt = ph.GetComponent<RectTransform>();
                 prt.anchorMin = Vector2.zero; prt.anchorMax = Vector2.one;
                 prt.offsetMin = Vector2.zero; prt.offsetMax = Vector2.zero;
             }
 
-            // Dead corner tag 「殁」
+            // Dead corner cinnabar seal 「殁」
             if (isDead)
             {
                 GameObject tagGo = new GameObject("DeadTag", typeof(RectTransform), typeof(Image));
@@ -2193,14 +2258,15 @@ namespace CK3TabletopMod
                 trt.anchorMin = new Vector2(1f, 0f);
                 trt.anchorMax = new Vector2(1f, 0f);
                 trt.pivot = new Vector2(1f, 0f);
-                float tagSz = size >= 40f ? 14f : 12f;
+                float tagSz = size >= 40f ? 15f : 13f;
                 trt.anchoredPosition = new Vector2(-1f, 1f);
                 trt.sizeDelta = new Vector2(tagSz, tagSz);
                 Image tBg = tagGo.GetComponent<Image>();
-                tBg.sprite = CK3WanguoTheme.SpriteWhite;
-                tBg.color = new Color(0.14f, 0.16f, 0.17f, 0.95f);
+                tBg.sprite = CK3WanguoTheme.SpriteBookSeal;
+                tBg.type = Image.Type.Sliced;
+                tBg.color = Color.white;
                 tBg.raycastTarget = false;
-                Text tt = CreateText(tagGo.transform, "殁", size >= 40f ? 9 : 8, new Color(0.66f, 0.70f, 0.72f, 1f), TextAnchor.MiddleCenter, bold: true);
+                Text tt = CreateText(tagGo.transform, "殁", size >= 40f ? 9 : 8, CK3WanguoTheme.ColBookSealInk, TextAnchor.MiddleCenter, bold: true);
                 RectTransform ttRt = tt.GetComponent<RectTransform>();
                 ttRt.anchorMin = Vector2.zero; ttRt.anchorMax = Vector2.one;
                 ttRt.offsetMin = Vector2.zero; ttRt.offsetMax = Vector2.zero;
@@ -2213,8 +2279,8 @@ namespace CK3TabletopMod
                 btn.targetGraphic = bg;
                 ColorBlock cb = btn.colors;
                 cb.normalColor = Color.white;
-                cb.highlightedColor = new Color(1.24f, 1.20f, 1.06f, 1f);
-                cb.pressedColor = new Color(0.86f, 0.82f, 0.72f, 1f);
+                cb.highlightedColor = new Color(1.07f, 1.05f, 1.01f, 1f);
+                cb.pressedColor = new Color(0.88f, 0.85f, 0.78f, 1f);
                 btn.colors = cb;
                 btn.onClick.AddListener(() =>
                 {
@@ -3889,11 +3955,11 @@ namespace CK3TabletopMod
         {
             switch (idx % 5)
             {
-                case 0: return CK3WanguoTheme.ColGood;
-                case 1: return CK3WanguoTheme.ColAzure;
-                case 2: return CK3WanguoTheme.ColGold;
-                case 3: return CK3WanguoTheme.ColWarn;
-                default: return CK3WanguoTheme.ColBad;
+                case 0: return CK3WanguoTheme.ColBookJadeInk;
+                case 1: return CK3WanguoTheme.ColBookAzureInk;
+                case 2: return CK3WanguoTheme.ColBookGoldInk;
+                case 3: return new Color(0.55f, 0.31f, 0.14f, 1f);
+                default: return CK3WanguoTheme.ColBookRubric;
             }
         }
 
@@ -3916,7 +3982,7 @@ namespace CK3TabletopMod
                 Image img = seg.GetComponent<Image>();
                 img.sprite = CK3WanguoTheme.SpriteWhite;
                 Color baseC = PhaseRibbonColor(i);
-                img.color = new Color(baseC.r * 0.45f, baseC.g * 0.45f, baseC.b * 0.45f, 0.95f);
+                img.color = Color.Lerp(baseC, CK3WanguoTheme.ColBookInk, 0.12f);
                 img.raycastTarget = false;
                 LayoutElement sle = seg.GetComponent<LayoutElement>();
                 sle.flexibleWidth = weight;
@@ -3924,7 +3990,7 @@ namespace CK3TabletopMod
                 sle.minHeight = 22f;
                 sle.preferredHeight = 22f;
 
-                Text t = CreateText(seg.transform, p.PhaseTitle ?? string.Empty, 11, CK3WanguoTheme.ColFg, TextAnchor.MiddleCenter, bold: true);
+                Text t = CreateText(seg.transform, p.PhaseTitle ?? string.Empty, 11, CK3WanguoTheme.ColBookBtnActiveFg, TextAnchor.MiddleCenter, bold: true);
                 RectTransform tRt = t.GetComponent<RectTransform>();
                 tRt.anchorMin = Vector2.zero; tRt.anchorMax = Vector2.one;
                 tRt.offsetMin = new Vector2(2f, 1f); tRt.offsetMax = new Vector2(-2f, -1f);
@@ -3934,19 +4000,23 @@ namespace CK3TabletopMod
         private static void BuildGeneralMedalCard(Transform parent, WikiGeneralEntry g)
         {
             if (g == null) return;
-            RectTransform card = CreateAccentedCard(parent, CK3WanguoTheme.ColPanel2, g.Alive ? CK3WanguoTheme.ColGold : CK3WanguoTheme.ColDim, flexW: 1f);
-            CreateText(card, string.Format("★ {0}（{1}）", g.Name ?? "名将", g.Role ?? "统帅"), 12, g.Alive ? CK3WanguoTheme.ColGold : CK3WanguoTheme.ColMuted, TextAnchor.MiddleLeft, bold: true);
-            CreateText(card, string.Format("龄 {0} · 战功斩敌 {1} · {2}", g.Age, g.Kills, g.Alive ? "在世效力" : "留名青史"), 11, CK3WanguoTheme.ColFg, TextAnchor.MiddleLeft);
+            RectTransform card = CreateAccentedCard(parent, CK3WanguoTheme.ColBookPaperLight, g.Alive ? CK3WanguoTheme.ColBookRubric : CK3WanguoTheme.ColBookInkDim, flexW: 1f);
+            CreateText(card, string.Format("★ {0}（{1}）", g.Name ?? "名将", g.Role ?? "统帅"), 12, g.Alive ? CK3WanguoTheme.ColBookInk : CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleLeft, bold: true);
+            CreateText(card, string.Format("龄 {0} · 战功斩敌 {1} · {2}", g.Age, g.Kills, g.Alive ? "在世效力" : "留名青史"), 11, CK3WanguoTheme.ColBookInkBody, TextAnchor.MiddleLeft);
         }
 
         private static RectTransform CreateAccentedCard(Transform parent, Color bgCol, Color accentCol, float flexW = 1f)
         {
-            GameObject wrap = new GameObject("AccentCard", typeof(RectTransform), typeof(Image), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
+            GameObject wrap = new GameObject("AccentCard", typeof(RectTransform), typeof(Image), typeof(Outline), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
             wrap.transform.SetParent(parent, false);
             Image bg = wrap.GetComponent<Image>();
             bg.sprite = CK3WanguoTheme.SpriteWhite;
             bg.color = bgCol;
             bg.raycastTarget = false;
+
+            Outline ol = wrap.GetComponent<Outline>();
+            ol.effectColor = CK3WanguoTheme.ColBookLine;
+            ol.effectDistance = new Vector2(1f, -1f);
 
             HorizontalLayoutGroup hlg = wrap.GetComponent<HorizontalLayoutGroup>();
             hlg.padding = new RectOffset(0, 8, 6, 6);
@@ -3982,19 +4052,22 @@ namespace CK3TabletopMod
 
         private static void CreateInfoboxSubHeader(Transform parent, string title)
         {
-            GameObject go = new GameObject("InfSubHdr", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
+            GameObject go = new GameObject("InfSubHdr", typeof(RectTransform), typeof(Image), typeof(Outline), typeof(LayoutElement));
             go.transform.SetParent(parent, false);
             Image img = go.GetComponent<Image>();
             img.sprite = CK3WanguoTheme.SpriteWhite;
-            img.color = new Color(0.20f, 0.17f, 0.09f, 0.96f);
+            img.color = CK3WanguoTheme.ColBookPaperDeep;
             img.raycastTarget = false;
+            Outline ol = go.GetComponent<Outline>();
+            ol.effectColor = CK3WanguoTheme.ColBookLineStrong;
+            ol.effectDistance = new Vector2(1f, -1f);
             LayoutElement le = go.GetComponent<LayoutElement>();
             le.minHeight = 24f;
             le.preferredHeight = 24f;
             le.flexibleWidth = 1f;
             le.flexibleHeight = 0f;
 
-            Text t = CreateText(go.transform, "■ " + title, 12, CK3WanguoTheme.ColGold, TextAnchor.MiddleCenter, useDisplayFont: true, bold: true);
+            Text t = CreateText(go.transform, "■ " + title, 12, CK3WanguoTheme.ColBookRubric, TextAnchor.MiddleCenter, useDisplayFont: true, bold: true);
             RectTransform rt = t.GetComponent<RectTransform>();
             rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
             rt.offsetMin = new Vector2(6f, 2f); rt.offsetMax = new Vector2(-6f, -2f);
@@ -4006,10 +4079,10 @@ namespace CK3TabletopMod
             go.transform.SetParent(parent, false);
             Image img = go.GetComponent<Image>();
             img.sprite = CK3WanguoTheme.SpriteWhite;
-            img.color = new Color(col.r * 0.22f, col.g * 0.22f, col.b * 0.22f, 0.92f);
+            img.color = Color.Lerp(CK3WanguoTheme.ColBookPaperLight, col, 0.14f);
             img.raycastTarget = false;
             Outline ol = go.GetComponent<Outline>();
-            ol.effectColor = new Color(col.r, col.g, col.b, 0.72f);
+            ol.effectColor = new Color(col.r, col.g, col.b, 0.75f);
             ol.effectDistance = new Vector2(1f, -1f);
             LayoutElement le = go.GetComponent<LayoutElement>();
             le.minHeight = 22f;
@@ -4063,13 +4136,21 @@ namespace CK3TabletopMod
             go.transform.SetParent(parent, false);
             Image bg = go.GetComponent<Image>();
             bg.sprite = CK3WanguoTheme.SpriteWhite;
-            bg.color = goldBorder ? new Color(0.06f, 0.10f, 0.11f, 0.96f) : new Color(0.05f, 0.09f, 0.10f, 0.78f);
-            if (goldBorder)
-            {
-                Outline ol = go.AddComponent<Outline>();
-                ol.effectColor = CK3WanguoTheme.ColLineBrass;
-                ol.effectDistance = new Vector2(1f, -1f);
-            }
+            bg.color = goldBorder ? CK3WanguoTheme.ColBookPaperWarm : CK3WanguoTheme.ColBookPaper;
+
+            // Song/Ming woodblock double-line black ink rule border (双边乌丝栏)
+            GameObject frameGo = new GameObject("BookDoubleFrame", typeof(RectTransform), typeof(Image));
+            frameGo.transform.SetParent(go.transform, false);
+            RectTransform fRt = frameGo.GetComponent<RectTransform>();
+            fRt.anchorMin = Vector2.zero;
+            fRt.anchorMax = Vector2.one;
+            fRt.offsetMin = Vector2.zero;
+            fRt.offsetMax = Vector2.zero;
+            Image fImg = frameGo.GetComponent<Image>();
+            fImg.sprite = CK3WanguoTheme.SpriteBookDoubleFrame;
+            fImg.type = Image.Type.Sliced;
+            fImg.color = Color.white;
+            fImg.raycastTarget = false;
 
             LayoutElement le = go.GetComponent<LayoutElement>();
             if (fixedW > 0f) { le.minWidth = fixedW; le.preferredWidth = fixedW; le.flexibleWidth = 0f; }
@@ -4081,8 +4162,8 @@ namespace CK3TabletopMod
             RectTransform vpRt = vp.GetComponent<RectTransform>();
             vpRt.anchorMin = Vector2.zero;
             vpRt.anchorMax = Vector2.one;
-            vpRt.offsetMin = new Vector2(6f, 6f);
-            vpRt.offsetMax = new Vector2(-6f, -6f);
+            vpRt.offsetMin = new Vector2(9f, 9f);
+            vpRt.offsetMax = new Vector2(-9f, -9f);
 
             GameObject content = new GameObject("Content", typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(ContentSizeFitter));
             content.transform.SetParent(vp.transform, false);
@@ -4115,6 +4196,33 @@ namespace CK3TabletopMod
             _activeScrolls.Add(sr);
             outSr = sr;
             return cRt;
+        }
+
+        private static void CreateBookSpineDivider(Transform parent, string volLabel)
+        {
+            GameObject go = new GameObject("BookSpineDivider", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
+            go.transform.SetParent(parent, false);
+            Image img = go.GetComponent<Image>();
+            img.sprite = CK3WanguoTheme.SpriteBookSpine;
+            img.color = Color.white;
+            img.raycastTarget = false;
+
+            LayoutElement le = go.GetComponent<LayoutElement>();
+            le.minWidth = 26f;
+            le.preferredWidth = 26f;
+            le.flexibleWidth = 0f;
+            le.flexibleHeight = 1f;
+
+            if (!string.IsNullOrEmpty(volLabel))
+            {
+                Text t = CreateText(go.transform, "魚\n尾\n·\n" + volLabel, 10, CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleCenter, useDisplayFont: true, bold: false);
+                t.lineSpacing = 1.15f;
+                RectTransform tRt = t.GetComponent<RectTransform>();
+                tRt.anchorMin = Vector2.zero;
+                tRt.anchorMax = Vector2.one;
+                tRt.offsetMin = new Vector2(2f, 20f);
+                tRt.offsetMax = new Vector2(-2f, -20f);
+            }
         }
 
         private RectTransform CreateAnchoredSection(Transform parent, string key, string heading)
@@ -4161,7 +4269,7 @@ namespace CK3TabletopMod
                     bool isRealmJump = trid > 0L && tt < 0;
                     if (isRealmJump)
                     {
-                        RectTransform chip = CreateTableRow(row, i + k, CK3WanguoTheme.ColPanel2);
+                        RectTransform chip = CreateTableRow(row, i + k, CK3WanguoTheme.ColBookPaperCard);
                         chip.GetComponent<LayoutElement>().flexibleWidth = 1f;
                         Sprite rf = GetRealmFlagSprite(trid);
                         if (rf != null) CreateFramedFlag(chip, rf, 24f, 16f);
@@ -4183,12 +4291,12 @@ namespace CK3TabletopMod
         {
             if (mods == null || mods.Count == 0)
             {
-                CreateText(parent, "无额外修正项。", 11, CK3WanguoTheme.ColDim, TextAnchor.MiddleLeft);
+                CreateText(parent, "无额外修正项。", 11, CK3WanguoTheme.ColBookInkDim, TextAnchor.MiddleLeft);
                 return;
             }
             for (int i = 0; i < mods.Count; i++)
             {
-                Color c = mods[i].Value > 0 ? CK3WanguoTheme.ColGood : (mods[i].Value < 0 ? CK3WanguoTheme.ColBad : CK3WanguoTheme.ColMuted);
+                Color c = mods[i].Value > 0 ? CK3WanguoTheme.ColBookJadeInk : (mods[i].Value < 0 ? CK3WanguoTheme.ColBookRubric : CK3WanguoTheme.ColBookInkMuted);
                 CreateKeyValueRow(parent, i, mods[i].Label, mods[i].Value.ToString("+#;-#;0"), c);
             }
         }
@@ -4209,19 +4317,23 @@ namespace CK3TabletopMod
             le.flexibleWidth = 1f;
             le.flexibleHeight = 0f;
 
-            CreateText(go.transform, title, 14, CK3WanguoTheme.ColGold, TextAnchor.MiddleLeft, useDisplayFont: true, bold: true);
-            CK3WanguoTheme.CreateFadingRule(go.transform);
+            CreateText(go.transform, title, 14, CK3WanguoTheme.ColBookRubric, TextAnchor.MiddleLeft, useDisplayFont: true, bold: true);
+            CK3WanguoTheme.CreateBookRule(go.transform);
             return go.GetComponent<RectTransform>();
         }
 
         private static RectTransform CreateInnerCard(Transform parent, Color bgCol, float flexW = 0f)
         {
-            GameObject go = new GameObject("InnerCard", typeof(RectTransform), typeof(Image), typeof(VerticalLayoutGroup), typeof(LayoutElement));
+            GameObject go = new GameObject("InnerCard", typeof(RectTransform), typeof(Image), typeof(Outline), typeof(VerticalLayoutGroup), typeof(LayoutElement));
             go.transform.SetParent(parent, false);
             Image img = go.GetComponent<Image>();
             img.sprite = CK3WanguoTheme.SpriteWhite;
             img.color = bgCol;
             img.raycastTarget = false;
+
+            Outline ol = go.GetComponent<Outline>();
+            ol.effectColor = CK3WanguoTheme.ColBookLine;
+            ol.effectDistance = new Vector2(1f, -1f);
 
             VerticalLayoutGroup vlg = go.GetComponent<VerticalLayoutGroup>();
             vlg.padding = new RectOffset(8, 8, 6, 6);
@@ -4248,15 +4360,15 @@ namespace CK3TabletopMod
             img.color = bgCol;
 
             Outline ol = go.GetComponent<Outline>();
-            ol.effectColor = CK3WanguoTheme.ColLineBrass;
+            ol.effectColor = CK3WanguoTheme.ColBookLineStrong;
             ol.effectDistance = new Vector2(1f, -1f);
 
             Button btn = go.GetComponent<Button>();
             btn.targetGraphic = img;
             ColorBlock cb = btn.colors;
             cb.normalColor = Color.white;
-            cb.highlightedColor = new Color(1.22f, 1.18f, 1.05f, 1f);
-            cb.pressedColor = new Color(0.86f, 0.82f, 0.72f, 1f);
+            cb.highlightedColor = new Color(1.07f, 1.05f, 1.01f, 1f);
+            cb.pressedColor = new Color(0.88f, 0.85f, 0.78f, 1f);
             btn.colors = cb;
             if (onClick != null) btn.onClick.AddListener(onClick);
 
@@ -4278,15 +4390,29 @@ namespace CK3TabletopMod
 
         private static void CreateKpiCard(Transform parent, string label, string val, string sub, Color valCol)
         {
-            RectTransform c = CreateInnerCard(parent, CK3WanguoTheme.ColPanel2, flexW: 1f);
+            RectTransform c = CreateInnerCard(parent, CK3WanguoTheme.ColBookPaperCard, flexW: 1f);
             LayoutElement le = c.GetComponent<LayoutElement>();
             le.minWidth = 180f;
             le.minHeight = 74f;
             le.preferredHeight = 74f;
             le.flexibleHeight = 0f;
-            CreateText(c, label, 11, CK3WanguoTheme.ColMuted, TextAnchor.MiddleLeft);
+
+            // Classic double-line book border around KPI card
+            GameObject frGo = new GameObject("KpiDoubleFrame", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
+            frGo.transform.SetParent(c, false);
+            RectTransform fRt = frGo.GetComponent<RectTransform>();
+            fRt.anchorMin = Vector2.zero; fRt.anchorMax = Vector2.one;
+            fRt.offsetMin = Vector2.zero; fRt.offsetMax = Vector2.zero;
+            Image fImg = frGo.GetComponent<Image>();
+            fImg.sprite = CK3WanguoTheme.SpriteBookDoubleFrame;
+            fImg.type = Image.Type.Sliced;
+            fImg.color = Color.white;
+            fImg.raycastTarget = false;
+            frGo.GetComponent<LayoutElement>().ignoreLayout = true;
+
+            CreateText(c, label, 11, CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleLeft);
             CreateText(c, val, 18, valCol, TextAnchor.MiddleLeft, useDisplayFont: true, bold: true);
-            CreateText(c, sub, 11, CK3WanguoTheme.ColDim, TextAnchor.MiddleLeft);
+            CreateText(c, sub, 11, CK3WanguoTheme.ColBookInkDim, TextAnchor.MiddleLeft);
         }
 
         private static InputField CreateSearchInput(Transform parent, string curVal, string placeholder, Action<string> onEndEdit)
@@ -4295,9 +4421,9 @@ namespace CK3TabletopMod
             go.transform.SetParent(parent, false);
             Image bg = go.GetComponent<Image>();
             bg.sprite = CK3WanguoTheme.SpriteWhite;
-            bg.color = CK3WanguoTheme.ColBgDeep;
+            bg.color = CK3WanguoTheme.ColBookPaperLight;
             Outline ol = go.GetComponent<Outline>();
-            ol.effectColor = CK3WanguoTheme.ColLineBrass;
+            ol.effectColor = CK3WanguoTheme.ColBookLineStrong;
             ol.effectDistance = new Vector2(1f, -1f);
 
             LayoutElement le = go.GetComponent<LayoutElement>();
@@ -4305,12 +4431,12 @@ namespace CK3TabletopMod
             le.minHeight = 28f;
             le.preferredHeight = 28f;
 
-            Text ph = CreateText(go.transform, placeholder, 12, CK3WanguoTheme.ColDim, TextAnchor.MiddleLeft);
+            Text ph = CreateText(go.transform, placeholder, 12, CK3WanguoTheme.ColBookInkDim, TextAnchor.MiddleLeft);
             RectTransform phRt = ph.GetComponent<RectTransform>();
             phRt.anchorMin = Vector2.zero; phRt.anchorMax = Vector2.one;
             phRt.offsetMin = new Vector2(8f, 2f); phRt.offsetMax = new Vector2(-8f, -2f);
 
-            Text txt = CreateText(go.transform, curVal ?? string.Empty, 12, CK3WanguoTheme.ColFg, TextAnchor.MiddleLeft);
+            Text txt = CreateText(go.transform, curVal ?? string.Empty, 12, CK3WanguoTheme.ColBookInk, TextAnchor.MiddleLeft);
             txt.supportRichText = false;
             RectTransform tRt = txt.GetComponent<RectTransform>();
             tRt.anchorMin = Vector2.zero; tRt.anchorMax = Vector2.one;
@@ -4320,7 +4446,7 @@ namespace CK3TabletopMod
             inp.textComponent = txt;
             inp.placeholder = ph;
             inp.text = curVal ?? string.Empty;
-            inp.caretColor = CK3WanguoTheme.ColGold;
+            inp.caretColor = CK3WanguoTheme.ColBookRubric;
             if (onEndEdit != null) inp.onEndEdit.AddListener((s) => onEndEdit(s));
             return inp;
         }
@@ -4345,7 +4471,7 @@ namespace CK3TabletopMod
             bgRt.sizeDelta = new Vector2(0f, 6f);
             Image bgImg = bgGo.GetComponent<Image>();
             bgImg.sprite = CK3WanguoTheme.SpriteWhite;
-            bgImg.color = CK3WanguoTheme.ColBgDeep;
+            bgImg.color = CK3WanguoTheme.ColBookPaperDeep;
 
             // Fill area
             GameObject fillArea = new GameObject("FillArea", typeof(RectTransform));
@@ -4361,7 +4487,7 @@ namespace CK3TabletopMod
             fRt.offsetMin = Vector2.zero; fRt.offsetMax = Vector2.zero;
             Image fImg = fillGo.GetComponent<Image>();
             fImg.sprite = CK3WanguoTheme.SpriteWhite;
-            fImg.color = CK3WanguoTheme.ColGold;
+            fImg.color = CK3WanguoTheme.ColBookRubric;
 
             // Handle slide area
             GameObject handleArea = new GameObject("HandleArea", typeof(RectTransform));
@@ -4375,9 +4501,9 @@ namespace CK3TabletopMod
             hRt.sizeDelta = new Vector2(12f, 18f);
             Image hImg = handleGo.GetComponent<Image>();
             hImg.sprite = CK3WanguoTheme.SpriteWhite;
-            hImg.color = CK3WanguoTheme.ColGold;
+            hImg.color = CK3WanguoTheme.ColBookSealBg;
             Outline hOl = handleGo.GetComponent<Outline>();
-            hOl.effectColor = CK3WanguoTheme.ColBgDeep;
+            hOl.effectColor = CK3WanguoTheme.ColBookInk;
             hOl.effectDistance = new Vector2(1f, -1f);
 
             Slider sl = go.GetComponent<Slider>();
@@ -4397,14 +4523,14 @@ namespace CK3TabletopMod
             if (btn == null) return;
             Image bg = btn.GetComponent<Image>();
             if (bg != null)
-                bg.color = active ? new Color(0.24f, 0.20f, 0.10f, 0.98f) : new Color(0.08f, 0.13f, 0.14f, 0.92f);
+                bg.color = active ? CK3WanguoTheme.ColBookBtnActiveBg : CK3WanguoTheme.ColBookBtnBg;
             Outline ol = btn.GetComponent<Outline>();
             if (ol != null)
-                ol.effectColor = active ? CK3WanguoTheme.ColGold : CK3WanguoTheme.ColLineBrass;
+                ol.effectColor = active ? CK3WanguoTheme.ColBookRubric : CK3WanguoTheme.ColBookLineStrong;
             Text t = btn.GetComponentInChildren<Text>();
             if (t != null)
             {
-                t.color = active ? CK3WanguoTheme.ColGold : CK3WanguoTheme.ColFg;
+                t.color = active ? CK3WanguoTheme.ColBookBtnActiveFg : CK3WanguoTheme.ColBookInk;
                 t.fontStyle = active ? FontStyle.Bold : FontStyle.Normal;
             }
         }
@@ -4450,7 +4576,7 @@ namespace CK3TabletopMod
             go.transform.SetParent(parent, false);
             Image bg = go.GetComponent<Image>();
             bg.sprite = CK3WanguoTheme.SpriteWhite;
-            bg.color = overrideBg.HasValue ? overrideBg.Value : (idx % 2 == 0 ? CK3WanguoTheme.ColPanel2 : CK3WanguoTheme.ColBgDeep);
+            bg.color = overrideBg.HasValue ? overrideBg.Value : (idx % 2 == 0 ? CK3WanguoTheme.ColBookPaperLight : CK3WanguoTheme.ColBookPaperAlt);
             bg.raycastTarget = false;
 
             HorizontalLayoutGroup hlg = go.GetComponent<HorizontalLayoutGroup>();
@@ -4472,7 +4598,7 @@ namespace CK3TabletopMod
         private static void CreateKeyValueRow(Transform parent, int idx, string k, string v, Color vCol)
         {
             RectTransform r = CreateTableRow(parent, idx);
-            Text kt = CreateText(r, k, 12, CK3WanguoTheme.ColMuted, TextAnchor.MiddleLeft);
+            Text kt = CreateText(r, k, 12, CK3WanguoTheme.ColBookInkMuted, TextAnchor.MiddleLeft);
             LayoutElement kle = kt.gameObject.AddComponent<LayoutElement>();
             kle.minWidth = 86f;
             kle.flexibleWidth = 0.42f;
@@ -4491,21 +4617,28 @@ namespace CK3TabletopMod
             go.transform.SetParent(parent, false);
 
             Image bg = go.GetComponent<Image>();
-            bg.sprite = CK3WanguoTheme.SpriteWhite;
-            bg.color = danger
-                ? new Color(0.24f, 0.09f, 0.06f, 0.96f)
-                : (active ? new Color(0.24f, 0.20f, 0.10f, 0.98f) : new Color(0.08f, 0.13f, 0.14f, 0.92f));
+            if (danger)
+            {
+                bg.sprite = CK3WanguoTheme.SpriteBookSeal;
+                bg.type = Image.Type.Sliced;
+                bg.color = Color.white;
+            }
+            else
+            {
+                bg.sprite = CK3WanguoTheme.SpriteWhite;
+                bg.color = active ? CK3WanguoTheme.ColBookBtnActiveBg : CK3WanguoTheme.ColBookBtnBg;
+            }
 
             Outline ol = go.GetComponent<Outline>();
-            ol.effectColor = danger ? CK3WanguoTheme.ColCinnabarBright : (active ? CK3WanguoTheme.ColGold : CK3WanguoTheme.ColLineBrass);
+            ol.effectColor = danger ? CK3WanguoTheme.ColBookRubric : (active ? CK3WanguoTheme.ColBookRubric : CK3WanguoTheme.ColBookLineStrong);
             ol.effectDistance = new Vector2(1f, -1f);
 
             Button btn = go.GetComponent<Button>();
             btn.targetGraphic = bg;
             ColorBlock cb = btn.colors;
             cb.normalColor = Color.white;
-            cb.highlightedColor = new Color(1.26f, 1.22f, 1.08f, 1f);
-            cb.pressedColor = new Color(0.84f, 0.80f, 0.72f, 1f);
+            cb.highlightedColor = (active || danger) ? new Color(1.14f, 1.08f, 1.02f, 1f) : new Color(1.07f, 1.05f, 1.01f, 1f);
+            cb.pressedColor = new Color(0.86f, 0.82f, 0.74f, 1f);
             btn.colors = cb;
             if (onClick != null) btn.onClick.AddListener(onClick);
 
@@ -4515,7 +4648,7 @@ namespace CK3TabletopMod
             le.minHeight = height;
             le.preferredHeight = height;
 
-            Text t = CreateText(go.transform, label, 12, danger ? new Color(0.95f, 0.80f, 0.69f, 1f) : (active ? CK3WanguoTheme.ColGold : CK3WanguoTheme.ColFg), TextAnchor.MiddleCenter, bold: active);
+            Text t = CreateText(go.transform, label, 12, danger ? CK3WanguoTheme.ColBookSealInk : (active ? CK3WanguoTheme.ColBookBtnActiveFg : CK3WanguoTheme.ColBookInk), TextAnchor.MiddleCenter, bold: active || danger);
             RectTransform tRt = t.GetComponent<RectTransform>();
             tRt.anchorMin = Vector2.zero; tRt.anchorMax = Vector2.one;
             tRt.offsetMin = new Vector2(4f, 1f); tRt.offsetMax = new Vector2(-4f, -1f);
@@ -4546,7 +4679,7 @@ namespace CK3TabletopMod
             go.transform.SetParent(parent, false);
             Image img = go.GetComponent<Image>();
             img.sprite = flagSp != null ? flagSp : CK3WanguoTheme.SpriteWhite;
-            img.color = flagSp != null ? Color.white : CK3WanguoTheme.ColPanel3;
+            img.color = flagSp != null ? Color.white : CK3WanguoTheme.ColBookPaperDeep;
             img.preserveAspect = true;
             img.raycastTarget = false;
             LayoutElement le = go.GetComponent<LayoutElement>();
@@ -4561,11 +4694,11 @@ namespace CK3TabletopMod
             go.transform.SetParent(parent, false);
             Image img = go.GetComponent<Image>();
             img.sprite = flagSp != null ? flagSp : CK3WanguoTheme.SpriteWhite;
-            img.color = flagSp != null ? Color.white : CK3WanguoTheme.ColPanel3;
+            img.color = flagSp != null ? Color.white : CK3WanguoTheme.ColBookPaperDeep;
             img.preserveAspect = true;
             img.raycastTarget = false;
             Outline ol = go.GetComponent<Outline>();
-            ol.effectColor = CK3WanguoTheme.ColLineBrass;
+            ol.effectColor = CK3WanguoTheme.ColBookLineStrong;
             ol.effectDistance = new Vector2(1f, -1f);
             LayoutElement le = go.GetComponent<LayoutElement>();
             le.minWidth = width; le.preferredWidth = width;
@@ -4579,16 +4712,16 @@ namespace CK3TabletopMod
             go.transform.SetParent(parent, false);
             Image img = go.GetComponent<Image>();
             img.sprite = CK3WanguoTheme.SpriteWhite;
-            img.color = new Color(0.11f, 0.14f, 0.14f, 0.90f);
+            img.color = CK3WanguoTheme.ColBookPaperAlt;
             img.raycastTarget = false;
             Outline ol = go.GetComponent<Outline>();
-            ol.effectColor = CK3WanguoTheme.ColDim;
+            ol.effectColor = CK3WanguoTheme.ColBookLineStrong;
             ol.effectDistance = new Vector2(1f, -1f);
             LayoutElement le = go.GetComponent<LayoutElement>();
             le.minWidth = width; le.preferredWidth = width;
             le.minHeight = height; le.preferredHeight = height;
             le.flexibleWidth = 0f; le.flexibleHeight = 0f;
-            Text t = CreateText(go.transform, label, width >= 36f ? 10 : 9, CK3WanguoTheme.ColDim, TextAnchor.MiddleCenter);
+            Text t = CreateText(go.transform, label, width >= 36f ? 10 : 9, CK3WanguoTheme.ColBookInkDim, TextAnchor.MiddleCenter);
             RectTransform rt = t.GetComponent<RectTransform>();
             rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
             rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
@@ -4614,12 +4747,7 @@ namespace CK3TabletopMod
                 Button b = _moduleBtns[i];
                 if (b == null) continue;
                 bool active = (_module == i);
-                Image bg = b.GetComponent<Image>();
-                if (bg != null) bg.color = active ? new Color(0.24f, 0.20f, 0.10f, 0.98f) : new Color(0.08f, 0.13f, 0.14f, 0.92f);
-                Outline ol = b.GetComponent<Outline>();
-                if (ol != null) ol.effectColor = active ? CK3WanguoTheme.ColGold : CK3WanguoTheme.ColLineBrass;
-                Text bt = b.GetComponentInChildren<Text>();
-                if (bt != null) { bt.color = active ? CK3WanguoTheme.ColGold : CK3WanguoTheme.ColFg; bt.fontStyle = active ? FontStyle.Bold : FontStyle.Normal; }
+                SetBtnActiveStyle(b, active);
             }
 
             if (_module == ModWiki && _subTab == WikiSubHouses && _focusHouseId > 0L)
@@ -4627,14 +4755,14 @@ namespace CK3TabletopMod
                 DynastyHouseRecord fh = CK3DynastySystem.GetHouse(_focusHouseId);
                 if (fh != null)
                 {
-                    if (_headerTitle != null) _headerTitle.text = "世家譜系 · " + (fh.Name ?? "名门世家");
+                    if (_headerTitle != null) _headerTitle.text = "世家宗譜 · " + (fh.Name ?? "名门世家");
                     bool hasRealmFlag = fh.CurrentRealmId > 0L;
                     if (_headerFlagGo != null) _headerFlagGo.SetActive(hasRealmFlag);
                     if (hasRealmFlag && _headerFlagImg != null) _headerFlagImg.sprite = GetRealmFlagSprite(fh.CurrentRealmId);
                     if (_headerTierGo != null) _headerTierGo.SetActive(true);
-                    Color hc = ParseHexColorOrFallback(fh.ColorHex, CK3WanguoTheme.ColGold);
-                    if (_headerTierBg != null) _headerTierBg.color = new Color(hc.r * 0.24f, hc.g * 0.24f, hc.b * 0.24f, 0.96f);
-                    if (_headerTierTxt != null) { _headerTierTxt.text = CK3DynastySystem.GetNamingStyleLabelZh(fh.NamingStyle); _headerTierTxt.color = CK3WanguoTheme.ColGold; }
+                    Color hc = CK3WanguoTheme.ColBookRubric;
+                    if (_headerTierBg != null) _headerTierBg.color = Color.Lerp(CK3WanguoTheme.ColBookPaperLight, hc, 0.16f);
+                    if (_headerTierTxt != null) { _headerTierTxt.text = CK3DynastySystem.GetNamingStyleLabelZh(fh.NamingStyle); _headerTierTxt.color = hc; }
                     if (_headerSubtitle != null)
                     {
                         _headerSubtitle.gameObject.SetActive(true);
@@ -4658,7 +4786,7 @@ namespace CK3TabletopMod
                     if (_headerFlagImg != null) _headerFlagImg.sprite = GetRealmFlagSprite(_focusRealmId);
                     if (_headerTierGo != null) _headerTierGo.SetActive(true);
                     Color tc = TierBadgeColor(rec.Tier);
-                    if (_headerTierBg != null) _headerTierBg.color = new Color(tc.r * 0.22f, tc.g * 0.22f, tc.b * 0.22f, 0.95f);
+                    if (_headerTierBg != null) _headerTierBg.color = Color.Lerp(CK3WanguoTheme.ColBookPaperLight, tc, 0.16f);
                     if (_headerTierTxt != null) { _headerTierTxt.text = CK3InstitutionSystem.TierLabel(rec.Tier); _headerTierTxt.color = tc; }
                     if (_headerSubtitle != null)
                     {
@@ -4678,7 +4806,7 @@ namespace CK3TabletopMod
                     _headerSubtitle.gameObject.SetActive(true);
                     _headerSubtitle.text = _module == ModScenarios
                         ? "7 大万国地貌版型与 7 大经典历史剧本 · 启动一律保持纯观察模式"
-                        : string.Format("第 {0} 年 · 万国史册与大战略全览", Date.getCurrentYear());
+                        : string.Format("第 {0} 年 · 万国史册与帝国通鉴全览", Date.getCurrentYear());
                 }
                 return;
             }
@@ -4692,7 +4820,7 @@ namespace CK3TabletopMod
 
             if (_headerFlagImg != null) _headerFlagImg.sprite = CK3NationalFlagSystem.GetFlagSprite(focus);
             Color tierCol = TierBadgeColor(tier);
-            if (_headerTierBg != null) _headerTierBg.color = new Color(tierCol.r * 0.24f, tierCol.g * 0.24f, tierCol.b * 0.24f, 0.96f);
+            if (_headerTierBg != null) _headerTierBg.color = Color.Lerp(CK3WanguoTheme.ColBookPaperLight, tierCol, 0.16f);
             if (_headerTierTxt != null) { _headerTierTxt.text = CK3InstitutionSystem.TierLabel(tier); _headerTierTxt.color = tierCol; }
             if (_headerSubtitle != null)
             {
@@ -4707,12 +4835,12 @@ namespace CK3TabletopMod
         {
             switch (tier)
             {
-                case CK3InstitutionSystem.TierHegemony: return new Color(0.98f, 0.84f, 0.34f, 1f);
-                case CK3InstitutionSystem.TierEmpire: return new Color(0.86f, 0.56f, 0.92f, 1f);
-                case CK3InstitutionSystem.TierKingdom: return CK3WanguoTheme.ColGold;
-                case CK3InstitutionSystem.TierDuchy: return CK3WanguoTheme.ColAzure;
-                case CK3InstitutionSystem.TierMarquessate: return new Color(0.45f, 0.78f, 0.62f, 1f);
-                default: return CK3WanguoTheme.ColMuted;
+                case CK3InstitutionSystem.TierHegemony: return CK3WanguoTheme.ColBookRubric;
+                case CK3InstitutionSystem.TierEmpire: return new Color(0.46f, 0.18f, 0.44f, 1f);
+                case CK3InstitutionSystem.TierKingdom: return CK3WanguoTheme.ColBookGoldInk;
+                case CK3InstitutionSystem.TierDuchy: return CK3WanguoTheme.ColBookAzureInk;
+                case CK3InstitutionSystem.TierMarquessate: return CK3WanguoTheme.ColBookJadeInk;
+                default: return CK3WanguoTheme.ColBookInkMuted;
             }
         }
 
@@ -4782,7 +4910,7 @@ namespace CK3TabletopMod
             bgGo.transform.SetParent(parent, false);
             Image bg = bgGo.GetComponent<Image>();
             bg.sprite = CK3WanguoTheme.SpriteWhite;
-            bg.color = CK3WanguoTheme.ColBgDeep;
+            bg.color = CK3WanguoTheme.ColBookPaperDeep;
             bg.raycastTarget = false;
             LayoutElement le = bgGo.GetComponent<LayoutElement>();
             le.minHeight = height; le.preferredHeight = height; le.flexibleWidth = 1f;
@@ -5015,8 +5143,8 @@ namespace CK3TabletopMod
             _mainHlRaw.raycastTarget = false;
             _mainHlRaw.enabled = false;
 
-            // Bottom-left subtle zoom indicator badge (non-blocking)
-            GameObject zbGo = new GameObject("ZoomBadge", typeof(RectTransform), typeof(Image));
+            // Bottom-left subtle parchment zoom indicator badge (non-blocking)
+            GameObject zbGo = new GameObject("ZoomBadge", typeof(RectTransform), typeof(Image), typeof(Outline));
             zbGo.transform.SetParent(transform, false);
             RectTransform zbRt = zbGo.GetComponent<RectTransform>();
             zbRt.anchorMin = new Vector2(0f, 0f);
@@ -5026,9 +5154,12 @@ namespace CK3TabletopMod
             zbRt.sizeDelta = new Vector2(40f, 18f);
             Image zbBg = zbGo.GetComponent<Image>();
             zbBg.sprite = CK3WanguoTheme.SpriteWhite;
-            zbBg.color = new Color(0.03f, 0.06f, 0.07f, 0.80f);
+            zbBg.color = new Color(CK3WanguoTheme.ColBookPaperLight.r, CK3WanguoTheme.ColBookPaperLight.g, CK3WanguoTheme.ColBookPaperLight.b, 0.92f);
             zbBg.raycastTarget = false;
-            _zoomLabel = CreateOverlayText(zbGo.transform, "1.0x", 10, CK3WanguoTheme.ColGold, TextAnchor.MiddleCenter, false);
+            Outline zbOl = zbGo.GetComponent<Outline>();
+            zbOl.effectColor = CK3WanguoTheme.ColBookLineStrong;
+            zbOl.effectDistance = new Vector2(1f, -1f);
+            _zoomLabel = CreateOverlayText(zbGo.transform, "1.0x", 10, CK3WanguoTheme.ColBookInk, TextAnchor.MiddleCenter, true);
             StretchFull(_zoomLabel.GetComponent<RectTransform>(), 2f, 1f);
 
             // Top-right proportional live locator inset
@@ -5106,8 +5237,8 @@ namespace CK3TabletopMod
             _locatorImg.raycastTarget = true;
 
             Outline locOl = locGo.GetComponent<Outline>();
-            locOl.effectColor = CK3WanguoTheme.ColGold;
-            locOl.effectDistance = new Vector2(1f, -1f);
+            locOl.effectColor = CK3WanguoTheme.ColBookLineStrong;
+            locOl.effectDistance = new Vector2(1.2f, -1.2f);
 
             // Synced hover highlight overlay on locator inset (shares the exact same tiny _highlightTex!)
             GameObject lhGo = new GameObject("LocHoverHighlight", typeof(RectTransform), typeof(RawImage));
@@ -5122,7 +5253,7 @@ namespace CK3TabletopMod
             WikiLocatorClickCatcher catcher = locGo.GetComponent<WikiLocatorClickCatcher>();
             catcher.Bind(this, _locatorRect);
 
-            // 2px Vermilion (#FF6A5C) hollow viewport rectangle overlay
+            // 2px Cinnabar (#B33225) hollow viewport rectangle overlay
             _redBoxRoot = new GameObject("ViewportRedBox", typeof(RectTransform));
             _redBoxRoot.transform.SetParent(locGo.transform, false);
             RectTransform rbRt = _redBoxRoot.GetComponent<RectTransform>();
@@ -5131,7 +5262,7 @@ namespace CK3TabletopMod
             rbRt.offsetMin = Vector2.zero;
             rbRt.offsetMax = Vector2.zero;
 
-            Color redCol = new Color(1f, 106f / 255f, 92f / 255f, 0.96f);
+            Color redCol = CK3WanguoTheme.ColBookSealBg;
             _redTop = CreateRedEdge(_redBoxRoot.transform, "Top", redCol);
             _redBot = CreateRedEdge(_redBoxRoot.transform, "Bot", redCol);
             _redLeft = CreateRedEdge(_redBoxRoot.transform, "Left", redCol);
@@ -5170,11 +5301,11 @@ namespace CK3TabletopMod
 
             Image bg = _tooltipGo.GetComponent<Image>();
             bg.sprite = CK3WanguoTheme.SpriteWhite;
-            bg.color = new Color(0.045f, 0.082f, 0.092f, 0.96f);
+            bg.color = new Color(CK3WanguoTheme.ColBookPaperLight.r, CK3WanguoTheme.ColBookPaperLight.g, CK3WanguoTheme.ColBookPaperLight.b, 0.98f);
             bg.raycastTarget = false;
 
             Outline ol = _tooltipGo.GetComponent<Outline>();
-            ol.effectColor = CK3WanguoTheme.ColGold;
+            ol.effectColor = CK3WanguoTheme.ColBookLineStrong;
             ol.effectDistance = new Vector2(1.2f, -1.2f);
 
             HorizontalLayoutGroup hlg = _tooltipGo.GetComponent<HorizontalLayoutGroup>();
@@ -5190,7 +5321,7 @@ namespace CK3TabletopMod
             csf.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
             csf.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
-            // Left: 28x18 Gold-Framed HD Flag
+            // Left: 28x18 Antique-Framed HD Flag
             _tipFlagGo = new GameObject("TipFlag", typeof(RectTransform), typeof(Image), typeof(Outline), typeof(LayoutElement));
             _tipFlagGo.transform.SetParent(_tooltipGo.transform, false);
             _tipFlagImg = _tipFlagGo.GetComponent<Image>();
@@ -5199,14 +5330,14 @@ namespace CK3TabletopMod
             _tipFlagImg.preserveAspect = true;
             _tipFlagImg.raycastTarget = false;
             Outline flOl = _tipFlagGo.GetComponent<Outline>();
-            flOl.effectColor = CK3WanguoTheme.ColLineBrass;
+            flOl.effectColor = CK3WanguoTheme.ColBookLineStrong;
             flOl.effectDistance = new Vector2(1f, -1f);
             LayoutElement flLe = _tipFlagGo.GetComponent<LayoutElement>();
             flLe.minWidth = 28f; flLe.preferredWidth = 28f;
             flLe.minHeight = 18f; flLe.preferredHeight = 18f;
             flLe.flexibleWidth = 0f; flLe.flexibleHeight = 0f;
 
-            // Right: 3-line Text Stack
+            // Right: 3-line Text Stack (pine-soot ink & cinnabar rubric on parchment note)
             GameObject colGo = new GameObject("TipTexts", typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(LayoutElement));
             colGo.transform.SetParent(_tooltipGo.transform, false);
             VerticalLayoutGroup vlg = colGo.GetComponent<VerticalLayoutGroup>();
@@ -5219,9 +5350,9 @@ namespace CK3TabletopMod
             LayoutElement colLe = colGo.GetComponent<LayoutElement>();
             colLe.flexibleHeight = 0f;
 
-            _tipTitle = CreateOverlayText(colGo.transform, string.Empty, 12, CK3WanguoTheme.ColGold, TextAnchor.MiddleLeft, true);
-            _tipSub = CreateOverlayText(colGo.transform, string.Empty, 10, CK3WanguoTheme.ColFg, TextAnchor.MiddleLeft, false);
-            _tipHint = CreateOverlayText(colGo.transform, string.Empty, 10, CK3WanguoTheme.ColGold, TextAnchor.MiddleLeft, false);
+            _tipTitle = CreateOverlayText(colGo.transform, string.Empty, 12, CK3WanguoTheme.ColBookInk, TextAnchor.MiddleLeft, true);
+            _tipSub = CreateOverlayText(colGo.transform, string.Empty, 10, CK3WanguoTheme.ColBookInkBody, TextAnchor.MiddleLeft, false);
+            _tipHint = CreateOverlayText(colGo.transform, string.Empty, 10, CK3WanguoTheme.ColBookRubric, TextAnchor.MiddleLeft, true);
 
             _tooltipGo.SetActive(false);
         }
@@ -5549,8 +5680,8 @@ namespace CK3TabletopMod
             bool cityHighlightMode = (_bundle.MapMode == CK3NationWikiSystem.MapModeDistricts && cityId > 0L && cities != null);
 
             Color32 transparent = new Color32(0, 0, 0, 0);
-            Color32 fillGold = new Color32(242, 201, 76, 112);   // rgba(242, 201, 76, 0.44)
-            Color32 edgeGold = new Color32(255, 224, 130, 240);  // #FFE082 solid bright rim
+            Color32 fillCinnabar = new Color32(186, 56, 36, 86);    // translucent cinnabar watercolor wash
+            Color32 edgeCinnabar = new Color32(152, 42, 30, 238);   // crisp #982A1E vermilion ink border
 
             for (int zy = 0; zy < zh; zy++)
             {
@@ -5580,7 +5711,7 @@ namespace CK3TabletopMod
                                  (zy == 0 || owners[i - zw] != realmId) ||
                                  (zy + 1 >= zh || owners[i + zw] != realmId);
                     }
-                    _hlBuf[i] = isEdge ? edgeGold : fillGold;
+                    _hlBuf[i] = isEdge ? edgeCinnabar : fillCinnabar;
                 }
             }
 
@@ -5618,7 +5749,7 @@ namespace CK3TabletopMod
                         int army = (city.army != null && city.army.isAlive() && city.army.units != null) ? city.army.units.Count : 0;
                         int unrest = CK3UprisingEventSystem.GetCityUnrest(city);
 
-                        _tipTitle.text = string.Format("{0}{1}  <color=#5CC28C>[{2}]</color>",
+                        _tipTitle.text = string.Format("{0}{1}  <color=#1E6040>[{2}]</color>",
                             city.isCapitalCity() ? "★ " : string.Empty, city.name, city.isCapitalCity() ? "都城" : "直辖城邑");
                         _tipSub.text = string.Format("人口 {0} · 驻军 {1} · 动荡 {2}% · {3}", city.getPopulationPeople(), army, unrest, duchyNm);
                         _tipHint.gameObject.SetActive(false);
@@ -5639,10 +5770,10 @@ namespace CK3TabletopMod
 
                 string roleTag;
                 string roleHex;
-                if (st == 4 || oid == _bundle.FocusRealmId) { roleTag = "本国"; roleHex = "#5CC28C"; }
-                else if (st == 3) { roleTag = "附庸"; roleHex = "#D3B26A"; }
-                else if (live == null) { roleTag = "已灭亡古国"; roleHex = "#E59A86"; }
-                else { roleTag = "他国"; roleHex = "#9EB4B8"; }
+                if (st == 4 || oid == _bundle.FocusRealmId) { roleTag = "本国"; roleHex = "#1E6040"; }
+                else if (st == 3) { roleTag = "附庸"; roleHex = "#7C5616"; }
+                else if (live == null) { roleTag = "已灭亡古国"; roleHex = "#982A1E"; }
+                else { roleTag = "他国"; roleHex = "#614E37"; }
 
                 _tipTitle.text = string.Format("{0}  <color={1}>[{2}]</color>", rName, roleHex, roleTag);
 

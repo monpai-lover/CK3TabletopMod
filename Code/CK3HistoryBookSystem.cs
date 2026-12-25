@@ -66,6 +66,7 @@ namespace CK3TabletopMod
             public int Height;
             public int DataVersion;
             public bool SingleRealmOnly;
+            public bool PaperBookStyle;
 
             public bool Equals(ChartCacheKey other)
             {
@@ -75,7 +76,8 @@ namespace CK3TabletopMod
                        Width == other.Width &&
                        Height == other.Height &&
                        DataVersion == other.DataVersion &&
-                       SingleRealmOnly == other.SingleRealmOnly;
+                       SingleRealmOnly == other.SingleRealmOnly &&
+                       PaperBookStyle == other.PaperBookStyle;
             }
 
             public override bool Equals(object obj)
@@ -94,6 +96,7 @@ namespace CK3TabletopMod
                     h = (h * 397) ^ Height;
                     h = (h * 397) ^ DataVersion;
                     h = (h * 397) ^ (SingleRealmOnly ? 1 : 0);
+                    h = (h * 397) ^ (PaperBookStyle ? 2 : 0);
                     return h;
                 }
             }
@@ -617,25 +620,25 @@ namespace CK3TabletopMod
         // 24-Slot LRU Zero-GC Anti-Aliased Multi-Line Chart Renderer
         // =====================================================================
 
-        public static Texture2D RenderChartTexture(int metric, long highlightRealmId, long focusRealmId, int width = 460, int height = 210)
+        public static Texture2D RenderChartTexture(int metric, long highlightRealmId, long focusRealmId, int width = 460, int height = 210, bool paperBookStyle = false)
         {
-            ChartCacheEntry entry = GetOrBuildChartEntry(metric, highlightRealmId, focusRealmId, width, height, singleRealmOnly: false);
+            ChartCacheEntry entry = GetOrBuildChartEntry(metric, highlightRealmId, focusRealmId, width, height, singleRealmOnly: false, paperBookStyle: paperBookStyle);
             return entry != null ? entry.Tex : null;
         }
 
-        public static Sprite RenderChartSprite(int metric, long highlightRealmId, long focusRealmId, int width = 460, int height = 210)
+        public static Sprite RenderChartSprite(int metric, long highlightRealmId, long focusRealmId, int width = 620, int height = 270, bool paperBookStyle = false)
         {
-            ChartCacheEntry entry = GetOrBuildChartEntry(metric, highlightRealmId, focusRealmId, width, height, singleRealmOnly: false);
+            ChartCacheEntry entry = GetOrBuildChartEntry(metric, highlightRealmId, focusRealmId, width, height, singleRealmOnly: false, paperBookStyle: paperBookStyle);
             return entry != null ? entry.Sprite : null;
         }
 
-        public static Sprite RenderSingleRealmChartSprite(long realmId, int metric, int width = 560, int height = 180)
+        public static Sprite RenderSingleRealmChartSprite(long realmId, int metric, int width = 560, int height = 180, bool paperBookStyle = false)
         {
-            ChartCacheEntry entry = GetOrBuildChartEntry(metric, realmId, realmId, width, height, singleRealmOnly: true);
+            ChartCacheEntry entry = GetOrBuildChartEntry(metric, realmId, realmId, width, height, singleRealmOnly: true, paperBookStyle: paperBookStyle);
             return entry != null ? entry.Sprite : null;
         }
 
-        private static ChartCacheEntry GetOrBuildChartEntry(int metric, long highlightRealmId, long focusRealmId, int width, int height, bool singleRealmOnly)
+        private static ChartCacheEntry GetOrBuildChartEntry(int metric, long highlightRealmId, long focusRealmId, int width, int height, bool singleRealmOnly, bool paperBookStyle)
         {
             EnsureLoaded();
             if (SampledYears.Count == 0) SampleCurrentYear(true);
@@ -651,7 +654,8 @@ namespace CK3TabletopMod
                 Width = w,
                 Height = h,
                 DataVersion = _dataVersion,
-                SingleRealmOnly = singleRealmOnly
+                SingleRealmOnly = singleRealmOnly,
+                PaperBookStyle = paperBookStyle
             };
 
             ChartCacheEntry existing;
@@ -669,8 +673,23 @@ namespace CK3TabletopMod
             tex.wrapMode = TextureWrapMode.Clamp;
 
             Color32[] pixels = RentPixelBuffer(w * h);
-            Color32 bg = (Color32)CK3WanguoTheme.ColBgDeep;
-            for (int i = 0; i < pixels.Length; i++) pixels[i] = bg;
+            if (paperBookStyle)
+            {
+                // 古籍宣纸账册底面（#EFE4CA + 微弱横帘纹）
+                Color32 paperMain = new Color32(0xEF, 0xE4, 0xCA, 255);
+                Color32 paperLaid = new Color32(0xEA, 0xDD, 0xBF, 255);
+                for (int y = 0; y < h; y++)
+                {
+                    Color32 rowCol = (y & 3) == 0 ? paperLaid : paperMain;
+                    int row = y * w;
+                    for (int x = 0; x < w; x++) pixels[row + x] = rowCol;
+                }
+            }
+            else
+            {
+                Color32 bg = (Color32)CK3WanguoTheme.ColBgDeep;
+                for (int i = 0; i < pixels.Length; i++) pixels[i] = bg;
+            }
 
             const int padL = 16;
             const int padR = 14;
@@ -679,22 +698,33 @@ namespace CK3TabletopMod
             int plotW = Math.Max(10, w - padL - padR);
             int plotH = Math.Max(10, h - padB - padT);
 
-            // Outer 1px brass border & subtle gridlines
-            Color32 borderCol = new Color32(138, 118, 71, 210);
-            Color32 gridCol = new Color32(42, 55, 54, 175);
+            // Border & subtle gridlines
+            Color32 borderCol = paperBookStyle ? new Color32(0x8E, 0x72, 0x46, 255) : new Color32(138, 118, 71, 210);
+            Color32 innerBorderCol = new Color32(0xBE, 0xA7, 0x7E, 255);
+            Color32 gridCol = paperBookStyle ? new Color32(0xC6, 0xB2, 0x8A, 255) : new Color32(42, 55, 54, 175);
             int topRow = (h - 1) * w;
             for (int x = 0; x < w; x++) { pixels[x] = borderCol; pixels[topRow + x] = borderCol; }
             for (int y = 0; y < h; y++) { pixels[y * w] = borderCol; pixels[y * w + (w - 1)] = borderCol; }
+            if (paperBookStyle && w > 8 && h > 8)
+            {
+                // 古书双细框（距外 3px 内细乌丝栏）
+                int innerTop = (h - 4) * w;
+                int innerBot = 3 * w;
+                for (int x = 3; x <= w - 4; x++) { pixels[innerBot + x] = innerBorderCol; pixels[innerTop + x] = innerBorderCol; }
+                for (int y = 3; y <= h - 4; y++) { pixels[y * w + 3] = innerBorderCol; pixels[y * w + (w - 4)] = innerBorderCol; }
+            }
 
+            float hGridAlpha = paperBookStyle ? 0.70f : 0.55f;
+            float vGridAlpha = paperBookStyle ? 0.48f : 0.40f;
             for (int g = 0; g <= 4; g++)
             {
                 int gy = padB + Mathf.RoundToInt(plotH * (g / 4f));
-                for (int x = padL; x <= padL + plotW; x++) BlendPixel(pixels, w, h, x, gy, gridCol, 0.55f);
+                for (int x = padL; x <= padL + plotW; x++) BlendPixel(pixels, w, h, x, gy, gridCol, hGridAlpha);
             }
             for (int g = 0; g <= 5; g++)
             {
                 int gx = padL + Mathf.RoundToInt(plotW * (g / 5f));
-                for (int y = padB; y <= padB + plotH; y++) BlendPixel(pixels, w, h, gx, y, gridCol, 0.40f);
+                for (int y = padB; y <= padB + plotH; y++) BlendPixel(pixels, w, h, gx, y, gridCol, vGridAlpha);
             }
 
             // Collect displayed realms (Top 10 + highlight + focus, or single realm only)
@@ -735,9 +765,10 @@ namespace CK3TabletopMod
                 if (metric == MetricMandate) maxVal = Math.Max(100, maxVal);
 
                 bool hasHighlight = highlightRealmId > 0L;
-                Color32 goldCol = (Color32)CK3WanguoTheme.ColGold;
+                Color32 haloCol = paperBookStyle ? new Color32(0xC0, 0x6C, 0x28, 255) : (Color32)CK3WanguoTheme.ColGold;
+                Color32 hlDotCol = paperBookStyle ? (Color32)CK3WanguoTheme.ColBookRubric : (Color32)CK3WanguoTheme.ColGold;
 
-                // Draw non-highlighted lines first, then highlighted line on top with gold halo!
+                // Draw non-highlighted lines first, then highlighted line on top with halo!
                 for (int pass = 0; pass < 2; pass++)
                 {
                     for (int r = 0; r < realmIds.Count; r++)
@@ -746,9 +777,10 @@ namespace CK3TabletopMod
                         bool isHl = (rid == highlightRealmId);
                         if ((pass == 0 && isHl) || (pass == 1 && !isHl)) continue;
 
-                        Color32 baseCol = (Color32)GetRealmChartColor(rid);
-                        float alpha = isHl ? 1.0f : (hasHighlight ? 0.42f : 0.88f);
-                        float thickness = isHl ? 2.8f : (rid == focusRealmId ? 2.2f : 1.7f);
+                        Color rawCol = GetRealmChartColor(rid);
+                        Color32 baseCol = (Color32)(paperBookStyle ? DarkenForPaperChart(rawCol) : rawCol);
+                        float alpha = isHl ? 1.0f : (hasHighlight ? (paperBookStyle ? 0.45f : 0.42f) : (paperBookStyle ? 0.92f : 0.88f));
+                        float thickness = isHl ? 2.8f : (rid == focusRealmId ? 2.2f : 1.75f);
 
                         int prevX = -1, prevY = -1;
                         int pointsDrawn = 0;
@@ -773,7 +805,7 @@ namespace CK3TabletopMod
                             if (prevX >= 0)
                             {
                                 if (isHl)
-                                    DrawThickLine(pixels, w, h, prevX, prevY, px, py, goldCol, 4.4f, 0.32f);
+                                    DrawThickLine(pixels, w, h, prevX, prevY, px, py, haloCol, 4.6f, paperBookStyle ? 0.36f : 0.32f);
                                 DrawThickLine(pixels, w, h, prevX, prevY, px, py, baseCol, thickness, alpha);
                             }
                             else
@@ -788,7 +820,7 @@ namespace CK3TabletopMod
 
                         if (pointsDrawn > 0 && prevX >= 0)
                         {
-                            DrawDot(pixels, w, h, prevX, prevY, isHl ? goldCol : baseCol, isHl ? 3.5f : 2.2f, 1.0f);
+                            DrawDot(pixels, w, h, prevX, prevY, isHl ? hlDotCol : baseCol, isHl ? 3.5f : 2.3f, 1.0f);
                         }
                     }
                 }
@@ -831,6 +863,25 @@ namespace CK3TabletopMod
             Color.RGBToHSV(c, out h, out s, out v);
             v = Mathf.Max(0.68f, v);
             s = Mathf.Clamp(s, 0.35f, 0.92f);
+            return Color.HSVToRGB(h, s, v);
+        }
+
+        /// <summary>
+        /// 将浅色或高亮度国色压深为古画矿物颜料深度，确保在米黄宣纸（#EFE4CA）上每条曲线均清晰锐利。
+        /// </summary>
+        private static Color DarkenForPaperChart(Color c)
+        {
+            float h, s, v;
+            Color.RGBToHSV(c, out h, out s, out v);
+            float lum = 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
+            if (v > 0.60f || lum > 0.52f)
+            {
+                // 黄/浅青色相肉眼偏亮，进一步压低明度至泥金/石绿/花青深度
+                bool brightHue = (h >= 0.10f && h <= 0.52f);
+                v = Mathf.Min(v * 0.68f, brightHue ? 0.48f : 0.56f);
+            }
+            v = Mathf.Clamp(v, 0.24f, 0.58f);
+            s = Mathf.Clamp(Mathf.Max(s, 0.52f), 0.48f, 0.92f);
             return Color.HSVToRGB(h, s, v);
         }
 

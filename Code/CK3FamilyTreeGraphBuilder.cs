@@ -50,6 +50,19 @@ namespace CK3TabletopMod
         private static readonly Color ColSubMuted = new Color(0.66f, 0.69f, 0.65f, 1.0f);
         private static readonly Color ColSpouseTag = new Color(0.84f, 0.62f, 0.72f, 1.0f);
 
+        // 古籍宣纸谱系色板（仅 paperBookStyle == true 时启用，完全不影响暗底石框树图）
+        private static readonly Color ColPaperCanvasBg = new Color(0xEB / 255f, 0xDF / 255f, 0xC3 / 255f, 1.0f);         // #EBDFC3
+        private static readonly Color ColPaperLineUmber = new Color(0x6D / 255f, 0x51 / 255f, 0x32 / 255f, 0.92f);        // #6D5132
+        private static readonly Color ColPaperLineRoyal = new Color(0x98 / 255f, 0x2A / 255f, 0x1E / 255f, 0.96f);        // #982A1E
+        private static readonly Color ColPaperCardBg = new Color(0xF5 / 255f, 0xEC / 255f, 0xD7 / 255f, 1.0f);            // #F5ECD7
+        private static readonly Color ColPaperCardDeadBg = new Color(0xDD / 255f, 0xD0 / 255f, 0xB6 / 255f, 1.0f);        // #DDD0B6
+        private static readonly Color ColPaperCardMonarchDeadBg = new Color(0xE6 / 255f, 0xDA / 255f, 0xBE / 255f, 1.0f); // #E6DABE
+        private static readonly Color ColPaperPortraitAlive = new Color(0xEE / 255f, 0xE2 / 255f, 0xC8 / 255f, 1.0f);
+        private static readonly Color ColPaperPortraitDead = new Color(0xD2 / 255f, 0xC4 / 255f, 0xA8 / 255f, 1.0f);
+        private static readonly Color ColPaperNameKing = new Color(0x8A / 255f, 0x28 / 255f, 0x1D / 255f, 1.0f);          // #8A281D
+        private static readonly Color ColPaperNameFemale = new Color(0x8A / 255f, 0x35 / 255f, 0x55 / 255f, 1.0f);        // #8A3555
+        private static readonly Color ColPaperNameDead = new Color(0x52 / 255f, 0x44 / 255f, 0x36 / 255f, 1.0f);
+
         private sealed class TreeNode
         {
             public DynastyMemberRecord Rec;
@@ -69,6 +82,7 @@ namespace CK3TabletopMod
             public DynastyHouseRecord House;
             public List<DynastyMemberRecord> AllMembers;
             public bool NativeStoneStyle;
+            public bool PaperBookStyle;
             public bool TrunkOnly;
             public float ViewportW;
             public float ViewportH;
@@ -333,7 +347,9 @@ namespace CK3TabletopMod
                         if (cx > maxCx) maxCx = cx;
                         if (ch.IsCurrentRoyalOrHead || ch.IsHistoricalMonarch || ch.IsAlive) highlightBranch = true;
                     }
-                    Color lineCol = highlightBranch ? ColLineGold : ColLineBronze;
+                    Color lineCol = PaperBookStyle
+                        ? (highlightBranch ? ColPaperLineRoyal : ColPaperLineUmber)
+                        : (highlightBranch ? ColLineGold : ColLineBronze);
 
                     // Vertical stem from parent bottom to mid-bar
                     DrawLineSegment(LinesLayer, whiteSp, px - lineThick * 0.5f, py, lineThick, gapY * 0.5f + lineThick * 0.5f, lineCol);
@@ -347,7 +363,8 @@ namespace CK3TabletopMod
                     {
                         TreeNode ch = p.Children[c];
                         float cx = ch.CardX + cardW * 0.5f;
-                        Color cCol = (ch.IsCurrentRoyalOrHead || ch.IsHistoricalMonarch || ch.IsAlive) ? ColLineGold : lineCol;
+                        bool chHi = ch.IsCurrentRoyalOrHead || ch.IsHistoricalMonarch || ch.IsAlive;
+                        Color cCol = chHi ? (PaperBookStyle ? ColPaperLineRoyal : ColLineGold) : lineCol;
                         DrawLineSegment(LinesLayer, whiteSp, cx - lineThick * 0.5f, my + lineThick * 0.5f, lineThick, gapY * 0.5f + lineThick * 0.5f, cCol);
                     }
                 }
@@ -355,7 +372,7 @@ namespace CK3TabletopMod
                 // 2. Draw Actor Portrait Node Cards on NodesLayer (with drag-zoom forwarder on every card!)
                 for (int i = 0; i < flatNodes.Count; i++)
                 {
-                    BuildTreeNodeCard(NodesLayer, this, flatNodes[i], cardW, cardH, NativeStoneStyle, OnJumpLiveActor);
+                    BuildTreeNodeCard(NodesLayer, this, flatNodes[i], cardW, cardH, NativeStoneStyle, PaperBookStyle, OnJumpLiveActor);
                 }
 
                 ScaleLayer.sizeDelta = new Vector2(UnscaledGraphW, UnscaledGraphH);
@@ -467,14 +484,16 @@ namespace CK3TabletopMod
         public static void BuildFamilyTreeSection(
             Transform parent,
             DynastyHouseRecord house,
-            float viewportWidth,
-            float viewportHeight,
+            float width,
+            float height,
             bool nativeStoneStyle,
             Action<Actor> onJumpLiveActor,
+            bool paperBookStyle = false,
             Action onRequestRebuild = null)
         {
             if (parent == null) return;
             if (nativeStoneStyle) CK3DeJureNativeWindow.EnsureSharedNativeAssets(null);
+            if (paperBookStyle) CK3WanguoTheme.EnsureTextures();
 
             List<DynastyMemberRecord> allMembers = CollectHouseMembers(house);
 
@@ -494,7 +513,8 @@ namespace CK3TabletopMod
 
             if (allMembers.Count == 0)
             {
-                BuildSimpleLabel(sectionGo.transform, "暂未录得族谱脉络。", nativeStoneStyle ? 7 : 12, ColSubMuted, TextAnchor.MiddleCenter, nativeStoneStyle, false);
+                BuildSimpleLabel(sectionGo.transform, "暂未录得族谱脉络。", nativeStoneStyle ? 7 : 12,
+                    paperBookStyle ? CK3WanguoTheme.ColBookInkMuted : ColSubMuted, TextAnchor.MiddleCenter, nativeStoneStyle, false);
                 return;
             }
 
@@ -502,9 +522,10 @@ namespace CK3TabletopMod
             ctrl.House = house;
             ctrl.AllMembers = allMembers;
             ctrl.NativeStoneStyle = nativeStoneStyle;
+            ctrl.PaperBookStyle = paperBookStyle;
             ctrl.TrunkOnly = allMembers.Count > 24;
-            ctrl.ViewportW = viewportWidth;
-            ctrl.ViewportH = viewportHeight;
+            ctrl.ViewportW = width;
+            ctrl.ViewportH = height;
             ctrl.OnJumpLiveActor = onJumpLiveActor;
             ctrl.OnRequestRebuild = onRequestRebuild;
 
@@ -514,7 +535,7 @@ namespace CK3TabletopMod
             gbar.transform.SetParent(sectionGo.transform, false);
             Image gbarImg = gbar.GetComponent<Image>();
             gbarImg.sprite = GetWhiteSprite(nativeStoneStyle);
-            gbarImg.color = new Color(0.085f, 0.132f, 0.142f, 0.96f);
+            gbarImg.color = paperBookStyle ? CK3WanguoTheme.ColBookPaperDeep : new Color(0.085f, 0.132f, 0.142f, 0.96f);
             LayoutElement gbarLe = gbar.GetComponent<LayoutElement>();
             gbarLe.minHeight = barH;
             gbarLe.preferredHeight = barH;
@@ -532,37 +553,49 @@ namespace CK3TabletopMod
             float btnH = nativeStoneStyle ? 13f : 19f;
             if (allMembers.Count > 12)
             {
-                Button modeBtn = BuildControlBtn(gbar.transform, "主干/全族", nativeStoneStyle ? 54f : 86f, btnH, nativeStoneStyle, true, () => ctrl.ToggleTrunkMode());
+                Button modeBtn = BuildControlBtn(gbar.transform, "主干/全族", nativeStoneStyle ? 54f : 86f, btnH, nativeStoneStyle, paperBookStyle, true, () => ctrl.ToggleTrunkMode());
                 ctrl.ModeToggleLabel = modeBtn.GetComponentInChildren<Text>(true);
             }
 
-            string miniHint = "<color=#F2CF6B>■君主</color> · <color=#74AB94>■在世(点定位)</color> · <color=#9FA5A8>殁=已故</color>";
-            Text hintLbl = BuildSimpleLabel(gbar.transform, miniHint, nativeStoneStyle ? 6 : 10, ColSubMuted, TextAnchor.MiddleLeft, nativeStoneStyle, false);
+            string miniHint = paperBookStyle
+                ? "<color=#982A1E>■君主</color> · <color=#1E6040>■在世(点定位)</color> · <color=#614E37>殁=已故</color>"
+                : "<color=#F2CF6B>■君主</color> · <color=#74AB94>■在世(点定位)</color> · <color=#9FA5A8>殁=已故</color>";
+            Text hintLbl = BuildSimpleLabel(gbar.transform, miniHint, nativeStoneStyle ? 6 : 10,
+                paperBookStyle ? CK3WanguoTheme.ColBookInkMuted : ColSubMuted, TextAnchor.MiddleLeft, nativeStoneStyle, false);
             hintLbl.resizeTextForBestFit = true;
             hintLbl.resizeTextMinSize = nativeStoneStyle ? 5 : 8;
             hintLbl.resizeTextMaxSize = nativeStoneStyle ? 6 : 10;
             LayoutElement hintLe = hintLbl.gameObject.AddComponent<LayoutElement>();
             hintLe.flexibleWidth = 1f;
 
-            BuildControlBtn(gbar.transform, "－", nativeStoneStyle ? 16f : 24f, btnH, nativeStoneStyle, false, () => ctrl.StepZoom(-0.15f));
-            Button zBtn = BuildControlBtn(gbar.transform, "100%", nativeStoneStyle ? 28f : 42f, btnH, nativeStoneStyle, false, () => ctrl.ResetZoom100());
+            BuildControlBtn(gbar.transform, "－", nativeStoneStyle ? 16f : 24f, btnH, nativeStoneStyle, paperBookStyle, false, () => ctrl.StepZoom(-0.15f));
+            Button zBtn = BuildControlBtn(gbar.transform, "100%", nativeStoneStyle ? 28f : 42f, btnH, nativeStoneStyle, paperBookStyle, false, () => ctrl.ResetZoom100());
             ctrl.ZoomLabel = zBtn.GetComponentInChildren<Text>(true);
-            BuildControlBtn(gbar.transform, "＋", nativeStoneStyle ? 16f : 24f, btnH, nativeStoneStyle, false, () => ctrl.StepZoom(0.15f));
-            BuildControlBtn(gbar.transform, "全览", nativeStoneStyle ? 26f : 40f, btnH, nativeStoneStyle, false, () => ctrl.FitAll());
+            BuildControlBtn(gbar.transform, "＋", nativeStoneStyle ? 16f : 24f, btnH, nativeStoneStyle, paperBookStyle, false, () => ctrl.StepZoom(0.15f));
+            BuildControlBtn(gbar.transform, "全览", nativeStoneStyle ? 26f : 40f, btnH, nativeStoneStyle, paperBookStyle, false, () => ctrl.FitAll());
             if (allMembers.Count > 6)
             {
-                BuildControlBtn(gbar.transform, "家主", nativeStoneStyle ? 28f : 44f, btnH, nativeStoneStyle, true, () => ctrl.FocusMonarchOrHead());
+                BuildControlBtn(gbar.transform, "家主", nativeStoneStyle ? 28f : 44f, btnH, nativeStoneStyle, paperBookStyle, true, () => ctrl.FocusMonarchOrHead());
             }
 
             // 2. 2D Pannable / Cursor-Zoomable Viewport (RectMask2D + TreeDragZoomForwarder)
             GameObject vpOuter = new GameObject("TreeViewportFrame", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
             vpOuter.transform.SetParent(sectionGo.transform, false);
             Image vpBorderImg = vpOuter.GetComponent<Image>();
-            vpBorderImg.sprite = GetWhiteSprite(nativeStoneStyle);
-            vpBorderImg.color = ColViewportBorder;
+            if (paperBookStyle)
+            {
+                vpBorderImg.sprite = CK3WanguoTheme.SpriteBookDoubleFrame;
+                vpBorderImg.type = Image.Type.Sliced;
+                vpBorderImg.color = Color.white;
+            }
+            else
+            {
+                vpBorderImg.sprite = GetWhiteSprite(nativeStoneStyle);
+                vpBorderImg.color = ColViewportBorder;
+            }
             LayoutElement vpLe = vpOuter.GetComponent<LayoutElement>();
-            vpLe.minHeight = viewportHeight;
-            vpLe.preferredHeight = viewportHeight;
+            vpLe.minHeight = height;
+            vpLe.preferredHeight = height;
             vpLe.flexibleHeight = 0f;
 
             GameObject vpGo = new GameObject("TreeViewport", typeof(RectTransform), typeof(Image), typeof(RectMask2D), typeof(TreeDragZoomForwarder));
@@ -571,11 +604,12 @@ namespace CK3TabletopMod
             vpRt.anchorMin = Vector2.zero;
             vpRt.anchorMax = Vector2.one;
             vpRt.pivot = new Vector2(0f, 1f);
-            vpRt.offsetMin = new Vector2(1.5f, 1.5f);
-            vpRt.offsetMax = new Vector2(-1.5f, -1.5f);
+            float padInset = paperBookStyle ? 5f : 1.5f;
+            vpRt.offsetMin = new Vector2(padInset, padInset);
+            vpRt.offsetMax = new Vector2(-padInset, -padInset);
             Image vpBg = vpGo.GetComponent<Image>();
             vpBg.sprite = GetWhiteSprite(nativeStoneStyle);
-            vpBg.color = ColViewportBg;
+            vpBg.color = paperBookStyle ? ColPaperCanvasBg : ColViewportBg;
             vpBg.raycastTarget = true;
 
             TreeDragZoomForwarder bgFwd = vpGo.GetComponent<TreeDragZoomForwarder>();
@@ -902,6 +936,7 @@ namespace CK3TabletopMod
             float cardW,
             float cardH,
             bool nativeStoneStyle,
+            bool paperBookStyle,
             Action<Actor> onJumpLiveActor)
         {
             DynastyMemberRecord rec = node.Rec;
@@ -909,7 +944,30 @@ namespace CK3TabletopMod
 
             Color borderCol;
             Color bgCol;
-            if (node.IsCurrentRoyalOrHead)
+            if (paperBookStyle)
+            {
+                if (node.IsCurrentRoyalOrHead)
+                {
+                    borderCol = CK3WanguoTheme.ColBookRubric;
+                    bgCol = ColPaperCardBg;
+                }
+                else if (!node.IsAlive && node.IsHistoricalMonarch)
+                {
+                    borderCol = CK3WanguoTheme.ColBookLineStrong;
+                    bgCol = ColPaperCardMonarchDeadBg;
+                }
+                else if (node.IsAlive)
+                {
+                    borderCol = CK3WanguoTheme.ColBookJadeInk;
+                    bgCol = ColPaperCardBg;
+                }
+                else
+                {
+                    borderCol = CK3WanguoTheme.ColBookLineStrong;
+                    bgCol = ColPaperCardDeadBg;
+                }
+            }
+            else if (node.IsCurrentRoyalOrHead)
             {
                 borderCol = ColCardRoyalBorder;
                 bgCol = ColCardRoyalBg;
@@ -954,7 +1012,7 @@ namespace CK3TabletopMod
                 btn.targetGraphic = borderImg;
                 ColorBlock cb = btn.colors;
                 cb.normalColor = Color.white;
-                cb.highlightedColor = new Color(1.25f, 1.22f, 1.05f, 1f);
+                cb.highlightedColor = paperBookStyle ? new Color(1.12f, 1.06f, 0.96f, 1f) : new Color(1.25f, 1.22f, 1.05f, 1f);
                 cb.pressedColor = new Color(0.84f, 0.84f, 0.78f, 1f);
                 btn.colors = cb;
                 Actor capLive = node.LiveActor;
@@ -966,8 +1024,8 @@ namespace CK3TabletopMod
                 });
             }
 
-            // Inner fill
-            float bw = node.IsCurrentRoyalOrHead ? 1.8f : 1.2f;
+            // Inner fill (for paper royal cards, draw subtle gold double-rim inside rubric border!)
+            float bw = node.IsCurrentRoyalOrHead ? (paperBookStyle ? 2.0f : 1.8f) : 1.2f;
             GameObject innerGo = new GameObject("Inner", typeof(RectTransform), typeof(Image));
             innerGo.transform.SetParent(cardGo.transform, false);
             RectTransform irt = innerGo.GetComponent<RectTransform>();
@@ -998,7 +1056,9 @@ namespace CK3TabletopMod
             prt.sizeDelta = new Vector2(pSize, pSize);
             Image pBorder = pBox.GetComponent<Image>();
             pBorder.sprite = whiteSp;
-            pBorder.color = isDead ? ColCardDeadBorder : (node.IsCurrentRoyalOrHead ? ColCardRoyalBorder : ColCardAliveBorder);
+            pBorder.color = paperBookStyle
+                ? (isDead ? CK3WanguoTheme.ColBookLineStrong : (node.IsCurrentRoyalOrHead ? CK3WanguoTheme.ColBookRubric : CK3WanguoTheme.ColBookJadeInk))
+                : (isDead ? ColCardDeadBorder : (node.IsCurrentRoyalOrHead ? ColCardRoyalBorder : ColCardAliveBorder));
             pBorder.raycastTarget = false;
 
             GameObject pBgGo = new GameObject("PBg", typeof(RectTransform), typeof(Image));
@@ -1010,7 +1070,9 @@ namespace CK3TabletopMod
             pBgRt.offsetMax = new Vector2(-1.2f, -1.2f);
             Image pBgImg = pBgGo.GetComponent<Image>();
             pBgImg.sprite = whiteSp;
-            pBgImg.color = isDead ? ColPortraitInnerDead : ColPortraitInnerAlive;
+            pBgImg.color = paperBookStyle
+                ? (isDead ? ColPaperPortraitDead : ColPaperPortraitAlive)
+                : (isDead ? ColPortraitInnerDead : ColPortraitInnerAlive);
             pBgImg.raycastTarget = false;
 
             GameObject picGo = new GameObject("Pic", typeof(RectTransform), typeof(Image));
@@ -1046,11 +1108,13 @@ namespace CK3TabletopMod
                 bdrt.anchoredPosition = new Vector2(-1f, 1f);
                 bdrt.sizeDelta = new Vector2(badgeSz, badgeSz);
                 Image bdImg = bd.GetComponent<Image>();
-                bdImg.sprite = whiteSp;
-                bdImg.color = ColDeadBadgeBg;
+                bdImg.sprite = paperBookStyle ? CK3WanguoTheme.SpriteBookSeal : whiteSp;
+                bdImg.type = paperBookStyle ? Image.Type.Sliced : Image.Type.Simple;
+                bdImg.color = paperBookStyle ? Color.white : ColDeadBadgeBg;
                 bdImg.raycastTarget = false;
 
-                Text bdTxt = BuildSimpleLabel(bd.transform, "殁", nativeStoneStyle ? 6 : 8, ColNameAlive, TextAnchor.MiddleCenter, nativeStoneStyle, true);
+                Text bdTxt = BuildSimpleLabel(bd.transform, "殁", nativeStoneStyle ? 6 : 8,
+                    paperBookStyle ? CK3WanguoTheme.ColBookSealInk : ColNameAlive, TextAnchor.MiddleCenter, nativeStoneStyle, true);
                 RectTransform btrt = bdTxt.GetComponent<RectTransform>();
                 btrt.anchorMin = Vector2.zero;
                 btrt.anchorMax = Vector2.one;
@@ -1065,29 +1129,41 @@ namespace CK3TabletopMod
             float lineH3 = nativeStoneStyle ? 11f : 12f;
 
             string nameStr = node.IsAlive ? node.LiveActor.getName() : (string.IsNullOrEmpty(rec.Name) ? "先祖" : rec.Name);
-            Color nameCol = rec.IsFemale ? ColNameFemale
-                : ((node.IsCurrentRoyalOrHead || node.IsHistoricalMonarch) ? ColNameKing
-                : (node.IsAlive ? ColNameAlive : ColNameDead));
+            Color nameCol;
+            if (paperBookStyle)
+            {
+                nameCol = rec.IsFemale ? ColPaperNameFemale
+                    : ((node.IsCurrentRoyalOrHead || node.IsHistoricalMonarch) ? ColPaperNameKing
+                    : (node.IsAlive ? CK3WanguoTheme.ColBookInk : ColPaperNameDead));
+            }
+            else
+            {
+                nameCol = rec.IsFemale ? ColNameFemale
+                    : ((node.IsCurrentRoyalOrHead || node.IsHistoricalMonarch) ? ColNameKing
+                    : (node.IsAlive ? ColNameAlive : ColNameDead));
+            }
             Text nameTxt = CreateFixedCardLine(innerGo.transform, nameStr, textTop, innerW, lineH1,
                 nativeStoneStyle ? 7 : 11, nativeStoneStyle ? 5 : 8, nameCol, nativeStoneStyle, bold: true);
             nameTxt.raycastTarget = false;
 
             string roleLine = FormatNodeRoleLine(node);
-            Color roleCol = (node.IsCurrentRoyalOrHead || node.IsHistoricalMonarch) ? ColSubGold : ColSubMuted;
+            Color roleCol = paperBookStyle
+                ? ((node.IsCurrentRoyalOrHead || node.IsHistoricalMonarch) ? CK3WanguoTheme.ColBookGoldInk : CK3WanguoTheme.ColBookInkMuted)
+                : ((node.IsCurrentRoyalOrHead || node.IsHistoricalMonarch) ? ColSubGold : ColSubMuted);
             Text roleTxt = CreateFixedCardLine(innerGo.transform, roleLine, textTop - lineH1, innerW, lineH2,
                 nativeStoneStyle ? 6 : 9, nativeStoneStyle ? 5 : 7, roleCol, nativeStoneStyle, bold: false);
             roleTxt.raycastTarget = false;
 
             string lifeLine = FormatNodeLifeLine(node);
             Text lifeTxt = CreateFixedCardLine(innerGo.transform, lifeLine, textTop - lineH1 - lineH2, innerW, lineH3,
-                nativeStoneStyle ? 6 : 9, nativeStoneStyle ? 5 : 7, ColSubMuted, nativeStoneStyle, bold: false);
+                nativeStoneStyle ? 6 : 9, nativeStoneStyle ? 5 : 7, paperBookStyle ? CK3WanguoTheme.ColBookInkMuted : ColSubMuted, nativeStoneStyle, bold: false);
             lifeTxt.raycastTarget = false;
 
             if (!string.IsNullOrEmpty(rec.SpouseName))
             {
                 string spShort = rec.SpouseName.Length > 5 ? rec.SpouseName.Substring(0, 5) : rec.SpouseName;
                 Text spTxt = CreateFixedCardLine(innerGo.transform, "偶:" + spShort, textTop - lineH1 - lineH2 - lineH3, innerW, nativeStoneStyle ? 10f : 11f,
-                    nativeStoneStyle ? 5 : 8, nativeStoneStyle ? 5 : 7, ColSpouseTag, nativeStoneStyle, bold: false);
+                    nativeStoneStyle ? 5 : 8, nativeStoneStyle ? 5 : 7, paperBookStyle ? ColPaperNameFemale : ColSpouseTag, nativeStoneStyle, bold: false);
                 spTxt.raycastTarget = false;
             }
         }
@@ -1179,7 +1255,7 @@ namespace CK3TabletopMod
         // Style-Aware UI Primitives
         // =====================================================================
 
-        private static Button BuildControlBtn(Transform parent, string label, float width, float height, bool nativeStoneStyle, bool accent, UnityAction onClick)
+        private static Button BuildControlBtn(Transform parent, string label, float width, float height, bool nativeStoneStyle, bool paperBookStyle, bool accent, UnityAction onClick)
         {
             if (nativeStoneStyle)
             {
@@ -1190,7 +1266,14 @@ namespace CK3TabletopMod
             go.transform.SetParent(parent, false);
             Image img = go.GetComponent<Image>();
             img.sprite = CK3WanguoTheme.SpriteWhite;
-            img.color = accent ? new Color(0.32f, 0.24f, 0.12f, 0.96f) : new Color(0.14f, 0.21f, 0.22f, 0.96f);
+            if (paperBookStyle)
+            {
+                img.color = accent ? CK3WanguoTheme.ColBookBtnActiveBg : CK3WanguoTheme.ColBookBtnBg;
+            }
+            else
+            {
+                img.color = accent ? new Color(0.32f, 0.24f, 0.12f, 0.96f) : new Color(0.14f, 0.21f, 0.22f, 0.96f);
+            }
 
             LayoutElement le = go.GetComponent<LayoutElement>();
             le.minWidth = width; le.preferredWidth = width;
@@ -1201,12 +1284,15 @@ namespace CK3TabletopMod
             btn.targetGraphic = img;
             ColorBlock cb = btn.colors;
             cb.normalColor = Color.white;
-            cb.highlightedColor = new Color(1.24f, 1.20f, 1.06f, 1f);
+            cb.highlightedColor = paperBookStyle ? new Color(1.08f, 1.04f, 0.96f, 1f) : new Color(1.24f, 1.20f, 1.06f, 1f);
             cb.pressedColor = new Color(0.84f, 0.84f, 0.80f, 1f);
             btn.colors = cb;
             if (onClick != null) btn.onClick.AddListener(onClick);
 
-            Text txt = BuildSimpleLabel(go.transform, label, 10, accent ? ColNameKing : ColNameAlive, TextAnchor.MiddleCenter, false, true);
+            Color labelCol = paperBookStyle
+                ? (accent ? CK3WanguoTheme.ColBookBtnActiveFg : CK3WanguoTheme.ColBookInk)
+                : (accent ? ColNameKing : ColNameAlive);
+            Text txt = BuildSimpleLabel(go.transform, label, 10, labelCol, TextAnchor.MiddleCenter, false, true);
             RectTransform trt = txt.GetComponent<RectTransform>();
             trt.anchorMin = Vector2.zero;
             trt.anchorMax = Vector2.one;

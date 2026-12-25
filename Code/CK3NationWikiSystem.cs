@@ -2048,37 +2048,39 @@ namespace CK3TabletopMod
                 }
             }
 
-            Color32 colOcean = new Color32(19, 32, 42, 255);
-            Color32 colGrid = new Color32(27, 43, 54, 255);
-            Color32 colWildLand = new Color32(46, 58, 57, 255);
+            // 古籍手绘设色舆图色板（Antique Hand-Tinted Parchment Atlas）
+            Color32 colOcean = new Color32(184, 205, 208, 255);          // #B8CDD0 复古淡矿青水彩海域
+            Color32 colGrid = new Color32(159, 183, 188, 255);           // #9FB7BC 远岸淡褐青经纬线
+            Color32 colWildLand = new Color32(231, 218, 192, 255);       // #E7DAC0 温润旧宣纸无主荒野
             Color32[] colForeignShades =
             {
-                new Color32(65, 78, 76, 255),
-                new Color32(74, 86, 83, 255),
-                new Color32(58, 70, 71, 255),
-                new Color32(70, 82, 79, 255)
+                new Color32(217, 199, 163, 255), // #D9C7A3 淡赭水彩
+                new Color32(207, 188, 149, 255), // #CFBC95 古麦水彩
+                new Color32(224, 206, 170, 255), // #E0CEAA 浅宣水彩
+                new Color32(211, 192, 154, 255)  // #D3C09A 暖褐水彩
             };
             Color32[] colDistrictShades =
             {
-                new Color32(44, 146, 102, 255),
-                new Color32(56, 162, 118, 255),
-                new Color32(38, 128, 104, 255),
-                new Color32(66, 152, 96, 255),
-                new Color32(48, 138, 126, 255),
-                new Color32(74, 166, 112, 255)
+                new Color32(77, 147, 107, 255),
+                new Color32(92, 162, 118, 255),
+                new Color32(62, 134, 108, 255),
+                new Color32(104, 156, 98, 255),
+                new Color32(68, 144, 128, 255),
+                new Color32(86, 168, 114, 255)
             };
-            Color32 colBorder = new Color32(22, 32, 34, 255);
-            Color32 colCityBorder = new Color32(18, 54, 42, 255);
-            Color32 colCoast = new Color32(12, 21, 27, 255);
-            Color32 colEmerald = new Color32(47, 144, 102, 255);
-            Color32 colEmeraldEdge = new Color32(94, 214, 156, 255);
-            Color32 colVassalDark = new Color32(31, 84, 66, 255);
+            Color32 colBorder = new Color32(91, 71, 50, 255);            // #5B4732 墨褐 1px 国界线
+            Color32 colCityBorder = new Color32(35, 90, 61, 255);        // #235A3D 浓翠城邑区划界线
+            Color32 colCoast = new Color32(91, 72, 52, 255);             // #5B4834 古墨褐雕版海岸线
+            Color32 colEmerald = new Color32(77, 147, 107, 255);         // #4D936B 典雅石绿矿彩核心领土
+            Color32 colEmeraldEdge = new Color32(31, 86, 56, 255);       // #1F5638 浓翠实边
+            Color32 colVassalLight = new Color32(121, 179, 141, 255);    // #79B38D 附庸淡翠斜纹
+            Color32 colVassalDark = new Color32(228, 209, 155, 255);     // #E4D19B 附庸宣黄斜纹
 
-            // 舆图水系色板：邻国/荒野清冽天青河道 + 本国翠绿境内的深蔚蓝水脉，彻底告别方点断河
-            Color32 colRiverLand = new Color32(42, 106, 146, 255);
-            Color32 colRiverLandDeep = new Color32(28, 76, 110, 255);
-            Color32 colRiverFocus = new Color32(22, 76, 116, 255);
-            Color32 colRiverFocusDeep = new Color32(16, 56, 88, 255);
+            // 古舆图花青矿蓝水系：温润宣纸上清晰花青河道 + 本国石绿境内浓靛蓝水脉
+            Color32 colRiverLand = new Color32(51, 111, 148, 255);       // #336F94 花青矿蓝河道
+            Color32 colRiverLandDeep = new Color32(33, 83, 116, 255);    // #215374 深水花青
+            Color32 colRiverFocus = new Color32(23, 71, 105, 255);       // #174769 本国浓靛蓝水脉
+            Color32 colRiverFocusDeep = new Color32(16, 52, 82, 255);    // #103452 本国深靛湖泊
 
             for (int y = 0; y < texH; y++)
             {
@@ -2139,7 +2141,7 @@ namespace CK3TabletopMod
                     {
                         if (coastPx) fullPx[pIdx] = colCoast;
                         else if (borderPx) fullPx[pIdx] = colBorder;
-                        else fullPx[pIdx] = ((((x + y) >> 2) & 1) == 0) ? colEmerald : colVassalDark;
+                        else fullPx[pIdx] = ((((x + y) >> 2) & 1) == 0) ? colVassalLight : colVassalDark;
                     }
                     else
                     {
@@ -2311,15 +2313,16 @@ namespace CK3TabletopMod
                 }
             }
 
-            Color32 colOcean = new Color32(19, 32, 42, 255);
-            Color32 colGrid = new Color32(27, 43, 54, 255);
-            Color32 colWildLand = new Color32(48, 60, 58, 255);
-            Color32 colBorder = new Color32(18, 24, 26, 255);
-            Color32 colCoast = new Color32(12, 21, 27, 255);
-            Color32 colRiverStd = new Color32(34, 88, 124, 255);
-            Color32 colRiverDeep = new Color32(22, 60, 90, 255);
-            Color32 colRiverAltDark = new Color32(16, 44, 72, 255);
-            Color32 colRiverAltBright = new Color32(72, 146, 190, 255);
+            // 世界历史全彩古宣设色舆图（68% 矿彩国色 + 32% 暖宣纸底 + 智能对比花青水系）
+            Color32 colOcean = new Color32(184, 205, 208, 255);
+            Color32 colGrid = new Color32(159, 183, 188, 255);
+            Color32 colWildLand = new Color32(231, 218, 192, 255);
+            Color32 colBorder = new Color32(91, 71, 50, 255);
+            Color32 colCoast = new Color32(91, 72, 52, 255);
+            Color32 colRiverStd = new Color32(51, 111, 148, 255);
+            Color32 colRiverDeep = new Color32(33, 83, 116, 255);
+            Color32 colRiverAltDark = new Color32(18, 52, 82, 255);
+            Color32 colRiverAltBright = new Color32(110, 168, 202, 255);
 
             for (int y = 0; y < texH; y++)
             {
@@ -2347,14 +2350,14 @@ namespace CK3TabletopMod
                             Color32 kc;
                             if (ownerColors.TryGetValue(roid, out kc))
                             {
-                                int kr = (kc.r * 200 + 46 * 55) >> 8;
-                                int kg = (kc.g * 200 + 54 * 55) >> 8;
-                                int kb = (kc.b * 200 + 48 * 55) >> 8;
+                                int kr = (kc.r * 174 + 239 * 82) >> 8;
+                                int kg = (kc.g * 174 + 228 * 82) >> 8;
+                                int kb = (kc.b * 174 + 202 * 82) >> 8;
                                 int dr = kr - rc.r, dg = kg - rc.g, db = kb - rc.b;
-                                if (dr * dr + dg * dg + db * db < 3800)
+                                if (dr * dr + dg * dg + db * db < 4200)
                                 {
-                                    // 若某王国底色本身接近水蓝，自动拉开明度对比确保河流仍清晰可见
-                                    rc = (kg + kb > 180) ? colRiverAltDark : colRiverAltBright;
+                                    // 若某王国叠宣底色接近花青水色，自动拉开明度对比确保水脉清晰
+                                    rc = (kg + kb > 260) ? colRiverAltDark : colRiverAltBright;
                                 }
                             }
                         }
@@ -2384,12 +2387,12 @@ namespace CK3TabletopMod
                     {
                         Color32 kc;
                         if (!ownerColors.TryGetValue(oid, out kc))
-                            kc = new Color32((byte)(96 + (Math.Abs(oid * 37) % 110)), (byte)(96 + (Math.Abs(oid * 73) % 100)), (byte)(86 + (Math.Abs(oid * 53) % 100)), 255);
-                        // Gentle antique parchment tone blend (78% kingdom color + 22% deep parchment)
+                            kc = new Color32((byte)(118 + (Math.Abs(oid * 37) % 90)), (byte)(108 + (Math.Abs(oid * 73) % 85)), (byte)(86 + (Math.Abs(oid * 53) % 85)), 255);
+                        // 古宣设色叠印：68% 矿彩国色 + 32% 暖宣纸底 (#EFE4CA)
                         fullPx[pIdx] = new Color32(
-                            (byte)((kc.r * 200 + 46 * 55) >> 8),
-                            (byte)((kc.g * 200 + 54 * 55) >> 8),
-                            (byte)((kc.b * 200 + 48 * 55) >> 8),
+                            (byte)((kc.r * 174 + 239 * 82) >> 8),
+                            (byte)((kc.g * 174 + 228 * 82) >> 8),
+                            (byte)((kc.b * 174 + 202 * 82) >> 8),
                             255);
                     }
                 }
@@ -2468,13 +2471,14 @@ namespace CK3TabletopMod
             Color32[] insPx = RentInsetPx(insTotal);
             bool[] insOcean = RentInsetOcean(insTotal);
 
-            Color32 bgOcean = new Color32(18, 30, 44, 255);
-            Color32 bgLand = new Color32(108, 118, 124, 255);
-            Color32 bgCoast = new Color32(56, 66, 74, 255);
-            Color32 bgRiverTint = new Color32(38, 92, 126, 255);
-            Color32 hlGold = new Color32(244, 206, 86, 255);
-            Color32 hlVassal = new Color32(192, 174, 108, 255);
-            Color32 shadowCol = new Color32(8, 13, 18, 255);
+            // 定位小地图同步古宣海陆配色 + 鲜明朱砂红/鎏金高亮
+            Color32 bgOcean = new Color32(184, 205, 208, 255);     // #B8CDD0 淡矿青海域
+            Color32 bgLand = new Color32(228, 213, 182, 255);      // #E4D5B6 古宣陆地
+            Color32 bgCoast = new Color32(91, 72, 52, 255);        // #5B4834 墨褐岸线
+            Color32 bgRiverTint = new Color32(51, 111, 148, 255);  // #336F94 花青河道
+            Color32 hlGold = new Color32(184, 46, 34, 255);        // #B82E22 朱砂红本国高亮
+            Color32 hlVassal = new Color32(214, 152, 62, 255);     // #D6983E 鎏金附庸高亮
+            Color32 shadowCol = new Color32(40, 24, 12, 255);      // #28180C 浓墨描边
 
             // 先基于真实水文掩码计算小地图海陆分布，杜绝陆地黑斑
             for (int iy = 0; iy < ih; iy++)
@@ -2672,10 +2676,12 @@ namespace CK3TabletopMod
 
         private static void DrawGoldenCapitalStar32(Color32[] px, int w, int h, float cx, float cy, float scale = 1f)
         {
-            Color32 starGold = new Color32(245, 214, 92, 255);
-            Color32 starHalo = new Color32(20, 15, 8, 255);
+            // 古舆图首都五角星：朱砂红芯 (#B82E22) + 鎏金光晕 (#F2CA5C) + 墨线描边 (#28180C)
+            Color32 starCore = new Color32(184, 46, 34, 255);
+            Color32 starHalo = new Color32(242, 202, 92, 255);
+            Color32 starInk = new Color32(40, 24, 12, 255);
             float sc = Mathf.Clamp(scale, 0.8f, 2.2f);
-            int r = Mathf.CeilToInt(7f * sc) + 1;
+            int r = Mathf.CeilToInt(8f * sc) + 1;
             int minX = Math.Max(2, (int)cx - r);
             int maxX = Math.Min(w - 3, (int)cx + r);
             int minY = Math.Max(2, (int)cy - r);
@@ -2690,16 +2696,17 @@ namespace CK3TabletopMod
                     float dist = Mathf.Sqrt(dx * dx + dy * dy);
                     float ang = Mathf.Atan2(dy, dx);
                     float starR = (4.2f + Mathf.Cos(ang * 5f - 1.5708f) * 2.1f) * sc;
-                    if (dist <= starR) px[y * w + x] = starGold;
-                    else if (dist <= starR + 1.3f * sc) px[y * w + x] = starHalo;
+                    if (dist <= starR * 0.72f) px[y * w + x] = starCore;
+                    else if (dist <= starR + 0.6f * sc) px[y * w + x] = starHalo;
+                    else if (dist <= starR + 1.65f * sc) px[y * w + x] = starInk;
                 }
             }
         }
 
         private static void DrawGoldLocatorRing32(Color32[] px, int w, int h, float cx, float cy, float radius)
         {
-            Color32 gold = new Color32(244, 206, 86, 255);
-            Color32 dark = new Color32(16, 20, 23, 255);
+            Color32 crimson = new Color32(184, 46, 34, 255);
+            Color32 gold = new Color32(242, 202, 92, 255);
             int pad = (int)radius + 3;
             int minX = Math.Max(2, (int)cx - pad);
             int maxX = Math.Min(w - 3, (int)cx + pad);
@@ -2712,8 +2719,8 @@ namespace CK3TabletopMod
                 {
                     float d = Mathf.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
                     float diff = Mathf.Abs(d - radius);
-                    if (diff <= 1.15f) px[y * w + x] = gold;
-                    else if (diff <= 2.15f) px[y * w + x] = dark;
+                    if (diff <= 1.15f) px[y * w + x] = crimson;
+                    else if (diff <= 2.15f) px[y * w + x] = gold;
                 }
             }
         }
@@ -2861,32 +2868,32 @@ namespace CK3TabletopMod
                 }
             }
 
-            // 维基百科古舆图色板（高对比大陆/海洋 + 4 阶邻国灰阶 + 1px 清晰海岸与国界）
-            Color colOcean = new Color(0.075f, 0.125f, 0.165f, 1f);
-            Color colGrid = new Color(0.106f, 0.168f, 0.212f, 1f);
-            Color colWildLand = new Color(0.180f, 0.228f, 0.224f, 1f);
+            // 古籍手绘设色舆图色板（与交互舆图 100% 统一）
+            Color colOcean = new Color(184f / 255f, 205f / 255f, 208f / 255f, 1f);
+            Color colGrid = new Color(159f / 255f, 183f / 255f, 188f / 255f, 1f);
+            Color colWildLand = new Color(231f / 255f, 218f / 255f, 192f / 255f, 1f);
             Color[] colForeignShades =
             {
-                new Color(0.255f, 0.305f, 0.298f, 1f),
-                new Color(0.290f, 0.335f, 0.324f, 1f),
-                new Color(0.232f, 0.278f, 0.280f, 1f),
-                new Color(0.272f, 0.318f, 0.306f, 1f)
+                new Color(217f / 255f, 199f / 255f, 163f / 255f, 1f),
+                new Color(207f / 255f, 188f / 255f, 149f / 255f, 1f),
+                new Color(224f / 255f, 206f / 255f, 170f / 255f, 1f),
+                new Color(211f / 255f, 192f / 255f, 154f / 255f, 1f)
             };
-            Color colBorder = new Color(0.095f, 0.132f, 0.135f, 1f);
-            Color colCoast = new Color(0.048f, 0.082f, 0.105f, 1f);
-            Color colEmerald = new Color(0.184f, 0.565f, 0.402f, 1f);
-            Color colEmeraldEdge = new Color(0.350f, 0.820f, 0.595f, 1f);
-            Color colVassalDark = new Color(0.122f, 0.328f, 0.258f, 1f);
-            Color colBrass = CK3WanguoTheme.ColBrass;
+            Color colBorder = new Color(91f / 255f, 71f / 255f, 50f / 255f, 1f);
+            Color colCoast = new Color(91f / 255f, 72f / 255f, 52f / 255f, 1f);
+            Color colEmerald = new Color(77f / 255f, 147f / 255f, 107f / 255f, 1f);
+            Color colEmeraldEdge = new Color(31f / 255f, 86f / 255f, 56f / 255f, 1f);
+            Color colVassalDark = new Color(228f / 255f, 209f / 255f, 155f / 255f, 1f);
+            Color colBrass = CK3WanguoTheme.ColBookLineStrong;
 
             int hydroW, hydroH;
             byte[] hydro, hydroDist;
             EnsureWorldHydrology(zw, zh, out hydroW, out hydroH, out hydro, out hydroDist);
 
-            Color colRiverLand = new Color(42f / 255f, 106f / 255f, 146f / 255f, 1f);
-            Color colRiverLandDeep = new Color(28f / 255f, 76f / 255f, 110f / 255f, 1f);
-            Color colRiverFocus = new Color(22f / 255f, 76f / 255f, 116f / 255f, 1f);
-            Color colRiverFocusDeep = new Color(16f / 255f, 56f / 255f, 88f / 255f, 1f);
+            Color colRiverLand = new Color(51f / 255f, 111f / 255f, 148f / 255f, 1f);
+            Color colRiverLandDeep = new Color(33f / 255f, 83f / 255f, 116f / 255f, 1f);
+            Color colRiverFocus = new Color(23f / 255f, 71f / 255f, 105f / 255f, 1f);
+            Color colRiverFocusDeep = new Color(16f / 255f, 52f / 255f, 82f / 255f, 1f);
 
             Color[] px = new Color[WikiMapW * WikiMapH];
 
@@ -3099,9 +3106,10 @@ namespace CK3TabletopMod
 
         private static void DrawGoldenCapitalStar(Color[] px, int w, int h, float cx, float cy)
         {
-            Color starGold = new Color(0.96f, 0.84f, 0.36f, 1f);
-            Color starHalo = new Color(0.08f, 0.06f, 0.03f, 1f);
-            int r = 7;
+            Color starCore = new Color(184f / 255f, 46f / 255f, 34f / 255f, 1f);
+            Color starHalo = new Color(242f / 255f, 202f / 255f, 92f / 255f, 1f);
+            Color starInk = new Color(40f / 255f, 24f / 255f, 12f / 255f, 1f);
+            int r = 8;
             int minX = Math.Max(2, (int)cx - r);
             int maxX = Math.Min(w - 3, (int)cx + r);
             int minY = Math.Max(2, (int)cy - r);
@@ -3116,13 +3124,17 @@ namespace CK3TabletopMod
                     float dist = Mathf.Sqrt(dx * dx + dy * dy);
                     float ang = Mathf.Atan2(dy, dx);
                     float starR = 4.2f + Mathf.Cos(ang * 5f - 1.5708f) * 2.1f;
-                    if (dist <= starR)
+                    if (dist <= starR * 0.72f)
                     {
-                        px[y * w + x] = starGold;
+                        px[y * w + x] = starCore;
                     }
-                    else if (dist <= starR + 1.3f)
+                    else if (dist <= starR + 0.6f)
                     {
                         px[y * w + x] = starHalo;
+                    }
+                    else if (dist <= starR + 1.65f)
+                    {
+                        px[y * w + x] = starInk;
                     }
                 }
             }

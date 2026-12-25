@@ -55,6 +55,35 @@ namespace CK3TabletopMod
         public static readonly Color ColScrollWood = Hex(0x5A3B22);
 
         // =========================================================================
+        // 1B. 古籍宣纸 · 墨韵朱印 色板常量（专用于古书 Wiki，完全独立于原深色石青主题）
+        // =========================================================================
+
+        public static readonly Color ColBookCoverOuter = Hex(0x2B1B11);   // 紫檀/暗褐革面外框
+        public static readonly Color ColBookCoverInner = Hex(0x462C1B);   // 书封内衬深木褐
+        public static readonly Color ColBookBrass = Hex(0xB88E49);        // 书角包铜鎏金
+        public static readonly Color ColBookPaper = Hex(0xEFE4CA);        // 主宣纸/古羊皮纸底色（温和护眼不刺眼）
+        public static readonly Color ColBookPaperWarm = Hex(0xE8D9B7);    // 次级宣纸（右页/信息框底）
+        public static readonly Color ColBookPaperCard = Hex(0xE4D4AF);    // 内嵌卡片宣纸色
+        public static readonly Color ColBookPaperAlt = Hex(0xDFCDA5);     // 斑马纹偶数行微深宣纸
+        public static readonly Color ColBookPaperDeep = Hex(0xD5C096);    // 表头/凹槽古纸底
+        public static readonly Color ColBookPaperLight = Hex(0xF6EEDB);   // 高亮宣纸/浮窗便签底
+        public static readonly Color ColBookInk = Hex(0x23170D);          // 浓松烟墨（主标题/正文重点）
+        public static readonly Color ColBookInkBody = Hex(0x312316);      // 正文墨色（极高可读性）
+        public static readonly Color ColBookInkMuted = Hex(0x614E37);     // 淡墨/次级说明
+        public static readonly Color ColBookInkDim = Hex(0x826E53);       // 浅褐墨/空状态提示
+        public static readonly Color ColBookLine = Hex(0xBEA77E);         // 细乌丝栏线
+        public static readonly Color ColBookLineStrong = Hex(0x8E7246);   // 双边粗栏线/外框线
+        public static readonly Color ColBookRubric = Hex(0x982A1E);       // 朱砂批注红（章节题/关键节点）
+        public static readonly Color ColBookSealBg = Hex(0xB33225);       // 印泥朱红方章底
+        public static readonly Color ColBookSealInk = Hex(0xF7ECD6);      // 印章阳文/阴文纸白
+        public static readonly Color ColBookGoldInk = Hex(0x7C5616);      // 泥金暗金（纸面高对比金色文字）
+        public static readonly Color ColBookJadeInk = Hex(0x1E6040);      // 石绿深翠（存续/胜绩/正向）
+        public static readonly Color ColBookAzureInk = Hex(0x1E526E);     // 花青靛蓝（文明圈/纪年/标签）
+        public static readonly Color ColBookBtnBg = Hex(0xE3D2AC);        // 古纸按钮底
+        public static readonly Color ColBookBtnActiveBg = Hex(0x8C2B1F);  // 选中书签/印章朱红底
+        public static readonly Color ColBookBtnActiveFg = Hex(0xF8EED8);  // 选中按钮宣白字
+
+        // =========================================================================
         // 2. 静态程序化 Texture2D / Sprite 缓存（延迟初始化，运行期零 GC）
         // =========================================================================
 
@@ -95,6 +124,28 @@ namespace CK3TabletopMod
         private static Sprite _spritePennantGold;
         private static Sprite _spritePennantGreen;
 
+        // 古籍纸本程序化贴图与 Sprite 缓存
+        private static Texture2D _texBookCover;
+        private static Sprite _spriteBookCover;
+        private static Texture2D _texBookPaperGrain;
+        private static Sprite _spriteBookPaperGrain;
+        private static Texture2D _texBookSpine;
+        private static Sprite _spriteBookSpine;
+        private static Texture2D _texBookPageStackL;
+        private static Sprite _spriteBookPageStackL;
+        private static Texture2D _texBookPageStackR;
+        private static Sprite _spriteBookPageStackR;
+        private static Texture2D _texBookDoubleFrame;
+        private static Sprite _spriteBookDoubleFrame;
+        private static Texture2D _texBookRule;
+        private static Sprite _spriteBookRule;
+        private static Texture2D _texBookSeal;
+        private static Sprite _spriteBookSeal;
+        private static Texture2D _texBookSealTintable;
+        private static Sprite _spriteBookSealTintable;
+        private static Texture2D _texBookBookmarkRibbon;
+        private static Sprite _spriteBookBookmarkRibbon;
+
         public static Texture2D TexPanel { get { EnsureTextures(); return _texPanel; } }
         public static Texture2D TexPanel2 { get { EnsureTextures(); return _texPanel2; } }
         public static Texture2D TexBgDeep { get { EnsureTextures(); return _texBgDeep; } }
@@ -128,6 +179,16 @@ namespace CK3TabletopMod
         public static Sprite SpritePennantGold { get { EnsureTextures(); return _spritePennantGold; } }
         public static Sprite SpritePennantGreen { get { EnsureTextures(); return _spritePennantGreen; } }
 
+        public static Sprite SpriteBookCover { get { EnsureTextures(); return _spriteBookCover; } }
+        public static Sprite SpriteBookPaperGrain { get { EnsureTextures(); return _spriteBookPaperGrain; } }
+        public static Sprite SpriteBookSpine { get { EnsureTextures(); return _spriteBookSpine; } }
+        public static Sprite SpriteBookPageStackL { get { EnsureTextures(); return _spriteBookPageStackL; } }
+        public static Sprite SpriteBookPageStackR { get { EnsureTextures(); return _spriteBookPageStackR; } }
+        public static Sprite SpriteBookDoubleFrame { get { EnsureTextures(); return _spriteBookDoubleFrame; } }
+        public static Sprite SpriteBookRule { get { EnsureTextures(); return _spriteBookRule; } }
+        public static Sprite SpriteBookSeal { get { EnsureTextures(); return _spriteBookSeal; } }
+        public static Sprite SpriteBookBookmarkRibbon { get { EnsureTextures(); return _spriteBookBookmarkRibbon; } }
+
         /// <summary>
         /// 确保全部程序化贴图与 Sprite 已生成并缓存；可安全重复调用，亦可应对场景重载后的假空对象。
         /// </summary>
@@ -142,7 +203,16 @@ namespace CK3TabletopMod
                 _spriteNeatlineVert != null &&
                 _spriteGrain != null &&
                 _texPennantRed != null &&
-                _spritePennantRed != null)
+                _spritePennantRed != null &&
+                _spriteBookCover != null &&
+                _spriteBookPaperGrain != null &&
+                _spriteBookSpine != null &&
+                _spriteBookPageStackL != null &&
+                _spriteBookPageStackR != null &&
+                _spriteBookDoubleFrame != null &&
+                _spriteBookRule != null &&
+                _spriteBookSeal != null &&
+                _spriteBookBookmarkRibbon != null)
             {
                 return;
             }
@@ -185,6 +255,37 @@ namespace CK3TabletopMod
             _spritePennantRed = CreateSprite(_texPennantRed, Vector4.zero);
             _spritePennantGold = CreateSprite(_texPennantGold, Vector4.zero);
             _spritePennantGreen = CreateSprite(_texPennantGreen, Vector4.zero);
+
+            // 古书纸本程序化资产（首次延迟构建）
+            _texBookCover = BuildBookCoverTexture();
+            _spriteBookCover = CreateSprite(_texBookCover, new Vector4(14f, 14f, 14f, 14f));
+
+            _texBookPaperGrain = BuildBookPaperGrainTexture();
+            _spriteBookPaperGrain = CreateSprite(_texBookPaperGrain, Vector4.zero);
+
+            _texBookSpine = BuildBookSpineTexture();
+            _spriteBookSpine = CreateSprite(_texBookSpine, Vector4.zero);
+
+            _texBookPageStackL = BuildBookPageStackTexture(leftSide: true);
+            _spriteBookPageStackL = CreateSprite(_texBookPageStackL, Vector4.zero);
+
+            _texBookPageStackR = BuildBookPageStackTexture(leftSide: false);
+            _spriteBookPageStackR = CreateSprite(_texBookPageStackR, Vector4.zero);
+
+            _texBookDoubleFrame = BuildBookDoubleFrameTexture();
+            _spriteBookDoubleFrame = CreateSprite(_texBookDoubleFrame, new Vector4(8f, 8f, 8f, 8f));
+
+            _texBookRule = BuildBookRuleTexture();
+            _spriteBookRule = CreateSprite(_texBookRule, Vector4.zero);
+
+            _texBookSeal = BuildBookSealTexture(tintable: false);
+            _spriteBookSeal = CreateSprite(_texBookSeal, new Vector4(5f, 5f, 5f, 5f));
+
+            _texBookSealTintable = BuildBookSealTexture(tintable: true);
+            _spriteBookSealTintable = CreateSprite(_texBookSealTintable, new Vector4(5f, 5f, 5f, 5f));
+
+            _texBookBookmarkRibbon = BuildBookBookmarkRibbonTexture();
+            _spriteBookBookmarkRibbon = CreateSprite(_texBookBookmarkRibbon, Vector4.zero);
 
             _texturesReady = true;
             // 若贴图因重载重建，强制 IMGUI 样式同步刷新引用
@@ -291,6 +392,80 @@ namespace CK3TabletopMod
             le.preferredHeight = 2f;
             le.flexibleWidth = 1f;
             le.flexibleHeight = 0f;
+
+            return go;
+        }
+
+        /// <summary>
+        /// 添加一条 7px 高的古书章节分隔线（两端渐隐乌丝线 + 正中菱形鱼尾纹饰，UGUI Layout 友好）。
+        /// </summary>
+        public static GameObject CreateBookRule(Transform parent)
+        {
+            EnsureTextures();
+
+            GameObject go = new GameObject("BookSectionRule", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
+            if (parent != null) go.transform.SetParent(parent, false);
+
+            Image img = go.GetComponent<Image>();
+            img.sprite = _spriteBookRule;
+            img.type = Image.Type.Simple;
+            img.color = Color.white;
+            img.raycastTarget = false;
+
+            LayoutElement le = go.GetComponent<LayoutElement>();
+            le.minHeight = 7f;
+            le.preferredHeight = 7f;
+            le.flexibleWidth = 1f;
+            le.flexibleHeight = 0f;
+
+            return go;
+        }
+
+        /// <summary>
+        /// 创建仿古雕版方印章徽标（支持任意印泥底色 + 纸白/泥金阳文，自动贴合字宽）。
+        /// </summary>
+        public static GameObject CreateBookSealBadge(Transform parent, string label, Color bgCol, Color fgCol, int fontSize = 11)
+        {
+            EnsureTextures();
+            Font font = ResolveUiFont();
+
+            GameObject go = new GameObject("BookSealBadge", typeof(RectTransform), typeof(Image), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
+            if (parent != null) go.transform.SetParent(parent, false);
+
+            Image img = go.GetComponent<Image>();
+            img.sprite = _spriteBookSealTintable;
+            img.type = Image.Type.Sliced;
+            img.color = bgCol;
+            img.raycastTarget = false;
+
+            HorizontalLayoutGroup hlg = go.GetComponent<HorizontalLayoutGroup>();
+            hlg.padding = new RectOffset(6, 6, 2, 2);
+            hlg.spacing = 0f;
+            hlg.childAlignment = TextAnchor.MiddleCenter;
+            hlg.childControlWidth = true;
+            hlg.childControlHeight = true;
+            hlg.childForceExpandWidth = false;
+            hlg.childForceExpandHeight = false;
+
+            LayoutElement le = go.GetComponent<LayoutElement>();
+            le.minHeight = fontSize + 7f;
+            le.preferredHeight = fontSize + 7f;
+            le.flexibleWidth = 0f;
+            le.flexibleHeight = 0f;
+
+            GameObject txtGo = new GameObject("SealText", typeof(RectTransform), typeof(Text));
+            txtGo.transform.SetParent(go.transform, false);
+            Text txt = txtGo.GetComponent<Text>();
+            txt.font = font;
+            txt.text = label ?? string.Empty;
+            txt.fontSize = fontSize;
+            txt.fontStyle = FontStyle.Bold;
+            txt.color = fgCol;
+            txt.alignment = TextAnchor.MiddleCenter;
+            txt.horizontalOverflow = HorizontalWrapMode.Overflow;
+            txt.verticalOverflow = VerticalWrapMode.Overflow;
+            txt.supportRichText = false;
+            txt.raycastTarget = false;
 
             return go;
         }
@@ -1179,6 +1354,523 @@ namespace CK3TabletopMod
                     else if (x == 2 || x == width - 3)
                     {
                         c = Color.Lerp(bodyCol, topRodGold, 0.28f);
+                    }
+
+                    c.a = alpha;
+                    pixels[y * width + x] = c;
+                }
+            }
+
+            tex.SetPixels(pixels);
+            tex.Apply(false, false);
+            return tex;
+        }
+
+        // =========================================================================
+        // 5B. 古籍善本程序化贴图生成器（9 张，仅首次执行一次）
+        // =========================================================================
+
+        /// <summary>
+        /// 64x64 9-slice(14,14,14,14) 紫檀暗革书封 + 皮革细压纹 + 双道压金线 + 四角鎏金铜包角与铆钉。
+        /// </summary>
+        private static Texture2D BuildBookCoverTexture()
+        {
+            const int size = 64;
+            Texture2D tex = CreateBlankTexture(size, size, FilterMode.Point, TextureWrapMode.Clamp);
+            Color[] pixels = new Color[size * size];
+
+            Color leatherOuter = ColBookCoverOuter;  // #2B1B11
+            Color leatherInner = ColBookCoverInner;  // #462C1B
+            Color leatherDark = Hex(0x1C110A);
+            Color brass = ColBookBrass;              // #B88E49
+            Color brassBright = Hex(0xE2C17A);
+            Color brassDark = Hex(0x755726);
+
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    int dx = x < size - 1 - x ? x : size - 1 - x;
+                    int dy = y < size - 1 - y ? y : size - 1 - y;
+                    int dEdge = dx < dy ? dx : dy;
+
+                    // 皮革细粒压花肌理
+                    uint h = (uint)(x * 2246822519u ^ y * 3266489917u);
+                    h = (h ^ (h >> 15)) * 668265263u;
+                    float grain = (((h >> 8) & 63u) / 63f - 0.5f) * 0.055f;
+
+                    float bevel = Mathf.Clamp01(dEdge / 10f);
+                    Color c = Color.Lerp(leatherOuter, leatherInner, bevel * 0.85f);
+                    c = new Color(
+                        Mathf.Clamp01(c.r + grain),
+                        Mathf.Clamp01(c.g + grain * 0.85f),
+                        Mathf.Clamp01(c.b + grain * 0.65f),
+                        1f);
+
+                    // 最外 1px 深墨紫檀棱边 + 1px 次外高光
+                    if (dEdge == 0) c = leatherDark;
+                    else if (dEdge == 1) c = Color.Lerp(leatherInner, brassDark, 0.35f);
+
+                    // 双道压金烫线（d=4 外金线，d=7 内细金线）
+                    if (dEdge == 4) c = brass;
+                    else if (dEdge == 5) c = leatherDark;
+                    else if (dEdge == 7) c = brassDark;
+
+                    // 四角包铜鎏金护角（L 形厚包角 + 斜角切边 + 铜铆钉）
+                    int cornerSum = dx + dy;
+                    if ((dx <= 11 && dy <= 11) && (dx <= 3 || dy <= 3 || cornerSum <= 13))
+                    {
+                        if (dEdge == 0)
+                        {
+                            c = brassDark;
+                        }
+                        else if (dx == 11 || dy == 11 || cornerSum == 13)
+                        {
+                            c = brassDark;
+                        }
+                        else if (dEdge == 1 || dEdge == 2 || cornerSum == 12)
+                        {
+                            c = brassBright;
+                        }
+                        else
+                        {
+                            c = brass;
+                        }
+                        // 角内压花铜铆钉（(6,6) 附近）
+                        if (dx == 5 && dy == 5) c = brassBright;
+                        else if ((dx == 6 && dy == 5) || (dx == 5 && dy == 6) || (dx == 6 && dy == 6)) c = brassDark;
+                    }
+
+                    pixels[y * size + x] = c;
+                }
+            }
+
+            tex.SetPixels(pixels);
+            tex.Apply(false, false);
+            return tex;
+        }
+
+        /// <summary>
+        /// 128x128 无缝平铺古宣纸纹理：横竹帘纹 + 细直纹 + 温和云斑纤维（低对比度护眼，保证墨字极高清晰度）。
+        /// </summary>
+        private static Texture2D BuildBookPaperGrainTexture()
+        {
+            const int size = 128;
+            Texture2D tex = CreateBlankTexture(size, size, FilterMode.Bilinear, TextureWrapMode.Repeat);
+            Color[] pixels = new Color[size * size];
+
+            for (int y = 0; y < size; y++)
+            {
+                // 古法抄纸横帘纹（每 4px 一道微弱竹帘压痕）
+                float laidLine = ((y & 3) == 0) ? -0.013f : (((y & 3) == 2) ? 0.007f : 0f);
+                float vy = (float)y / size * Mathf.PI * 2f;
+
+                for (int x = 0; x < size; x++)
+                {
+                    float vx = (float)x / size * Mathf.PI * 2f;
+                    // 极柔和的周期性纸面云斑（无缝衔接）
+                    float mottle = (Mathf.Sin(vx * 2f + Mathf.Cos(vy)) * 0.5f + Mathf.Cos(vy * 3f - vx) * 0.5f) * 0.011f;
+                    // 每 32px 一条微弱直纹（竹帘线痕）
+                    float chainLine = ((x & 31) == 0) ? -0.010f : 0f;
+
+                    uint h = (uint)(x * 374761393u + y * 668265263u);
+                    h = (h ^ (h >> 13)) * 1274126177u;
+                    h ^= (h >> 16);
+                    float fiber = ((h & 255u) / 255f - 0.5f) * 0.024f;
+                    // 极稀疏微暗草木纤维小点（千分之三）
+                    float speck = ((h >> 16) & 511u) == 0u ? -0.032f : 0f;
+
+                    float delta = laidLine + chainLine + mottle + fiber + speck;
+                    float r = Mathf.Clamp01(ColBookPaper.r + delta);
+                    float g = Mathf.Clamp01(ColBookPaper.g + delta * 1.04f);
+                    float b = Mathf.Clamp01(ColBookPaper.b + delta * 1.12f);
+                    pixels[y * size + x] = new Color(r, g, b, 1f);
+                }
+            }
+
+            tex.SetPixels(pixels);
+            tex.Apply(false, false);
+            return tex;
+        }
+
+        /// <summary>
+        /// 48x8 竖向摊开书脊中缝：两侧柔和曲纸阴影 + 装订高光纸脊 + 中心深褐折痕线。
+        /// </summary>
+        private static Texture2D BuildBookSpineTexture()
+        {
+            const int width = 48;
+            const int height = 8;
+            Texture2D tex = CreateBlankTexture(width, height, FilterMode.Bilinear, TextureWrapMode.Clamp);
+            Color[] pixels = new Color[width * height];
+
+            Color paperEdge = ColBookPaper;
+            Color shadowMid = Hex(0xC9B48A);
+            Color shadowDeep = Hex(0x7E633E);
+            Color creaseDark = Hex(0x47331D);
+            Color ridgeLight = Hex(0xF3E9D2);
+
+            float half = (width - 1) * 0.5f;
+            for (int y = 0; y < height; y++)
+            {
+                for (int x = 0; x < width; x++)
+                {
+                    float dist = Mathf.Abs(x - half) / half; // 0=center crease .. 1=outer edge
+                    Color c;
+                    float a = 1f;
+                    if (dist < 0.06f)
+                    {
+                        c = creaseDark;
+                    }
+                    else if (dist < 0.24f)
+                    {
+                        float t = (dist - 0.06f) / 0.18f;
+                        c = Color.Lerp(shadowDeep, shadowMid, t);
+                    }
+                    else if (dist < 0.34f)
+                    {
+                        // 纸页自然拱起的一丝暖光纸脊
+                        float t = (dist - 0.24f) / 0.10f;
+                        float peak = Mathf.Sin(t * Mathf.PI);
+                        c = Color.Lerp(shadowMid, ridgeLight, peak * 0.32f);
+                    }
+                    else
+                    {
+                        float t = (dist - 0.34f) / 0.66f;
+                        c = Color.Lerp(shadowMid, paperEdge, t * t);
+                    }
+                    // 微弱装订线针脚节律
+                    if (dist < 0.05f && (y == 3 || y == 4))
+                    {
+                        c = Color.Lerp(c, Hex(0x9C7D4E), 0.35f);
+                    }
+                    c.a = a;
+                    pixels[y * width + x] = c;
+                }
+            }
+
+            tex.SetPixels(pixels);
+            tex.Apply(false, false);
+            return tex;
+        }
+
+        /// <summary>
+        /// 14x32 左右厚书叠页立面（5 层错落纸页立面 + 外侧书封暗边 + 内侧折影）。
+        /// </summary>
+        private static Texture2D BuildBookPageStackTexture(bool leftSide)
+        {
+            const int width = 14;
+            const int height = 32;
+            Texture2D tex = CreateBlankTexture(width, height, FilterMode.Point, TextureWrapMode.Repeat);
+            Color[] pixels = new Color[width * height];
+
+            Color coverLip = ColBookCoverOuter;
+            Color leafLight = Hex(0xF2E7CE);
+            Color leafMid = Hex(0xE1CFA8);
+            Color leafShadow = Hex(0xC5AE82);
+            Color leafRule = Hex(0x967D54);
+
+            for (int y = 0; y < height; y++)
+            {
+                float micro = ((y % 7) == 0) ? -0.025f : 0f;
+                for (int x = 0; x < width; x++)
+                {
+                    int lx = leftSide ? x : (width - 1 - x);
+                    Color c;
+                    switch (lx)
+                    {
+                        case 0: c = coverLip; break;
+                        case 1: c = Hex(0x523722); break;
+                        case 2: c = leafRule; break;
+                        case 3: c = leafMid; break;
+                        case 4: c = leafRule; break;
+                        case 5: c = leafLight; break;
+                        case 6: c = leafShadow; break;
+                        case 7: c = leafLight; break;
+                        case 8: c = leafRule; break;
+                        case 9: c = leafLight; break;
+                        case 10: c = leafMid; break;
+                        case 11: c = leafRule; break;
+                        case 12: c = leafLight; break;
+                        default: c = leafShadow; break;
+                    }
+                    if (lx >= 2)
+                    {
+                        c = new Color(
+                            Mathf.Clamp01(c.r + micro),
+                            Mathf.Clamp01(c.g + micro),
+                            Mathf.Clamp01(c.b + micro),
+                            1f);
+                    }
+                    pixels[y * width + x] = c;
+                }
+            }
+
+            tex.SetPixels(pixels);
+            tex.Apply(false, false);
+            return tex;
+        }
+
+        /// <summary>
+        /// 32x32 9-slice(8,8,8,8) 古籍「双边乌丝栏」框（外粗乌丝栏 + 亮宣留白 + 内细乌丝栏 + 四角回纹点缀）。
+        /// </summary>
+        private static Texture2D BuildBookDoubleFrameTexture()
+        {
+            const int size = 32;
+            Texture2D tex = CreateBlankTexture(size, size, FilterMode.Point, TextureWrapMode.Clamp);
+            Color[] pixels = new Color[size * size];
+
+            Color fillTop = Hex(0xEAE0C5, 0.96f);
+            Color fillBot = ColBookPaperCard; // #E4D4AF
+            Color outerInk = ColBookLineStrong; // #8E7246
+            Color gapPaper = ColBookPaperLight; // #F6EEDB
+            Color innerInk = ColBookLine;       // #BEA77E
+            Color cornerRubric = Hex(0xA64B32);
+
+            for (int y = 0; y < size; y++)
+            {
+                float v = (float)y / (size - 1);
+                Color baseFill = Color.Lerp(fillBot, fillTop, v);
+                for (int x = 0; x < size; x++)
+                {
+                    int dx = x < size - 1 - x ? x : size - 1 - x;
+                    int dy = y < size - 1 - y ? y : size - 1 - y;
+                    int d = dx < dy ? dx : dy;
+
+                    Color c = baseFill;
+                    if (d == 0 || d == 1)
+                    {
+                        c = outerInk;
+                    }
+                    else if (d == 2 || d == 3)
+                    {
+                        c = gapPaper;
+                    }
+                    else if (d == 4)
+                    {
+                        c = innerInk;
+                    }
+
+                    // 四角精致回纹书角点缀
+                    if ((dx == 2 && dy == 2) || (dx == 5 && dy == 5))
+                    {
+                        c = outerInk;
+                    }
+                    else if ((dx == 0 && dy == 0) || (dx == 1 && dy == 1))
+                    {
+                        c = Color.Lerp(outerInk, cornerRubric, 0.45f);
+                    }
+                    else if ((dx == 5 && dy == 6) || (dx == 6 && dy == 5))
+                    {
+                        c = innerInk;
+                    }
+
+                    pixels[y * size + x] = c;
+                }
+            }
+
+            tex.SetPixels(pixels);
+            tex.Apply(false, false);
+            return tex;
+        }
+
+        /// <summary>
+        /// 128x7 古书章节分隔线：两端渐隐双细乌丝线 + 居中朱墨鱼尾菱形书饰。
+        /// </summary>
+        private static Texture2D BuildBookRuleTexture()
+        {
+            const int width = 128;
+            const int height = 7;
+            Texture2D tex = CreateBlankTexture(width, height, FilterMode.Bilinear, TextureWrapMode.Clamp);
+            Color[] pixels = new Color[width * height];
+
+            float cx = (width - 1) * 0.5f;
+            const float cy = 3f;
+            const float fadeW = 20f;
+
+            for (int y = 0; y < height; y++)
+            {
+                for (int x = 0; x < width; x++)
+                {
+                    float edgeDist = x < (width - 1 - x) ? x : (width - 1 - x);
+                    float ft = Mathf.Clamp01(edgeDist / fadeW);
+                    float fadeA = ft * ft * (3f - 2f * ft);
+
+                    float dx = Mathf.Abs(x - cx);
+                    float dy = Mathf.Abs(y - cy);
+                    Color c = Color.clear;
+
+                    // 中央菱形鱼尾纹饰（宽 12px，高 7px）
+                    if (dx <= 7.5f)
+                    {
+                        float manhattan = dx / 5.5f + dy / 3.0f;
+                        if (manhattan <= 0.62f)
+                        {
+                            c = ColBookRubric; // 朱砂内芯
+                        }
+                        else if (manhattan <= 1.05f)
+                        {
+                            c = ColBookLineStrong; // 乌丝菱框
+                        }
+                    }
+                    else if (dx <= 13.5f && dy <= 1.2f)
+                    {
+                        // 鱼尾左右翼双点饰
+                        float wing = (dx - 8f) / 5.5f + dy / 1.6f;
+                        if (wing <= 1.0f) c = ColBookLineStrong;
+                    }
+                    else
+                    {
+                        // 左右两端渐隐主乌丝线（中行浓，上下微烘托）
+                        if (y == 3)
+                        {
+                            c = new Color(ColBookLineStrong.r, ColBookLineStrong.g, ColBookLineStrong.b, fadeA * 0.92f);
+                        }
+                        else if (y == 1 || y == 5)
+                        {
+                            c = new Color(ColBookLine.r, ColBookLine.g, ColBookLine.b, fadeA * 0.42f);
+                        }
+                    }
+
+                    pixels[y * width + x] = c;
+                }
+            }
+
+            tex.SetPixels(pixels);
+            tex.Apply(false, false);
+            return tex;
+        }
+
+        /// <summary>
+        /// 24x24 9-slice(5,5,5,5) 仿古雕版朱砂方印章（微斑驳朱泥印面 + 内留古宣阳文细框）。
+        /// tintable=true 时生成灰阶白底版供 CreateBookSealBadge 按任意印泥色染色。
+        /// </summary>
+        private static Texture2D BuildBookSealTexture(bool tintable)
+        {
+            const int size = 24;
+            Texture2D tex = CreateBlankTexture(size, size, FilterMode.Point, TextureWrapMode.Clamp);
+            Color[] pixels = new Color[size * size];
+
+            Color outerCol = tintable ? new Color(0.74f, 0.74f, 0.74f, 1f) : Hex(0x882018);
+            Color fillCol = tintable ? new Color(0.95f, 0.95f, 0.95f, 1f) : ColBookSealBg;
+            Color innerFrame = tintable ? new Color(1.0f, 1.0f, 1.0f, 0.88f) : WithAlpha(ColBookSealInk, 0.86f);
+
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    int dx = x < size - 1 - x ? x : size - 1 - x;
+                    int dy = y < size - 1 - y ? y : size - 1 - y;
+                    int d = dx < dy ? dx : dy;
+
+                    // 四角微切 1px 呈现真实手刻印角
+                    if (dx == 0 && dy == 0)
+                    {
+                        pixels[y * size + x] = Color.clear;
+                        continue;
+                    }
+
+                    uint h = (uint)(x * 1597334677u ^ y * 3812015801u);
+                    h = (h ^ (h >> 13)) * 2246822519u;
+                    float mottle = (((h >> 10) & 31u) / 31f - 0.5f) * 0.06f;
+
+                    Color c = fillCol;
+                    if (d == 0)
+                    {
+                        c = outerCol;
+                    }
+                    else if (d == 2 && !(dx == 2 && dy == 2))
+                    {
+                        c = innerFrame;
+                    }
+                    else
+                    {
+                        c = new Color(
+                            Mathf.Clamp01(c.r + mottle),
+                            Mathf.Clamp01(c.g + mottle),
+                            Mathf.Clamp01(c.b + mottle),
+                            1f);
+                    }
+
+                    pixels[y * size + x] = c;
+                }
+            }
+
+            tex.SetPixels(pixels);
+            tex.Apply(false, false);
+            return tex;
+        }
+
+        /// <summary>
+        /// 24x52 垂坠朱红丝绸书签带（朱红丝绸光泽 + 双道织金丝 + 织金菱花 + 底部燕尾缺口）。
+        /// </summary>
+        private static Texture2D BuildBookBookmarkRibbonTexture()
+        {
+            const int width = 24;
+            const int height = 52;
+            Texture2D tex = CreateBlankTexture(width, height, FilterMode.Bilinear, TextureWrapMode.Clamp);
+            Color[] pixels = new Color[width * height];
+
+            Color silkTop = Hex(0xAA291E);
+            Color silkMid = Hex(0x942117);
+            Color silkBot = Hex(0x701610);
+            Color silkEdge = Hex(0x52100B);
+            Color goldThread = Hex(0xDFBC74);
+
+            float halfW = (width - 1) * 0.5f;
+            const float notchPeakY = 12f;
+
+            for (int y = 0; y < height; y++)
+            {
+                float v = (float)y / (height - 1); // 0=bottom, 1=top
+                Color rowSilk = v > 0.5f
+                    ? Color.Lerp(silkMid, silkTop, (v - 0.5f) * 2f)
+                    : Color.Lerp(silkBot, silkMid, v * 2f);
+
+                for (int x = 0; x < width; x++)
+                {
+                    float normDist = Mathf.Abs(x - halfW) / halfW; // 0=center .. 1=edge
+                    float notchY = (1f - normDist) * notchPeakY;
+                    float above = y - notchY;
+
+                    if (above <= -0.5f)
+                    {
+                        pixels[y * width + x] = Color.clear;
+                        continue;
+                    }
+
+                    float alpha = Mathf.Clamp01(above + 0.5f);
+                    // 丝绸纵褶柔和光泽
+                    float sheen = Mathf.Cos(normDist * Mathf.PI * 0.85f) * 0.06f;
+                    Color c = new Color(
+                        Mathf.Clamp01(rowSilk.r + sheen),
+                        Mathf.Clamp01(rowSilk.g + sheen * 0.6f),
+                        Mathf.Clamp01(rowSilk.b + sheen * 0.5f),
+                        1f);
+
+                    if (x == 0 || x == width - 1 || above < 1.1f)
+                    {
+                        c = silkEdge;
+                    }
+                    else if (x == 4 || x == width - 5)
+                    {
+                        // 两侧织金丝
+                        c = Color.Lerp(c, goldThread, 0.78f);
+                    }
+                    else if (y >= height - 3)
+                    {
+                        // 顶部隐入书脊的阴影
+                        c = Color.Lerp(c, silkEdge, (y - (height - 4)) / 3f * 0.55f);
+                    }
+                    else
+                    {
+                        // 居中纤细金丝菱纹装饰
+                        float dCenter = Mathf.Abs(x - halfW);
+                        float dMotifY = Mathf.Abs(y - 26f);
+                        float diamond = dCenter / 4.2f + dMotifY / 6.0f;
+                        if (Mathf.Abs(diamond - 1.0f) < 0.22f || (dCenter < 1.1f && dMotifY < 1.5f))
+                        {
+                            c = Color.Lerp(c, goldThread, 0.82f);
+                        }
                     }
 
                     c.a = alpha;
