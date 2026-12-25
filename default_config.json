@@ -1,0 +1,134 @@
+{
+  "CK3TabletopGeneral": [
+    {
+      "Id": "CK3TT_ENABLED",
+      "Type": "SWITCH",
+      "BoolVal": true,
+      "Callback": "CK3TabletopMod.TabletopConfig:OnNmlEnabledChanged"
+    },
+    {
+      "Id": "CK3TT_THEME",
+      "Type": "SELECT",
+      "IntVal": 0,
+      "MinIntVal": 0,
+      "MaxIntVal": 2,
+      "Callback": "CK3TabletopMod.TabletopConfig:OnNmlThemeChanged"
+    },
+    {
+      "Id": "CK3TT_PAPER_MAP_MODE",
+      "Type": "SELECT",
+      "IntVal": 0,
+      "MinIntVal": 0,
+      "MaxIntVal": 3,
+      "Callback": "CK3TabletopMod.TabletopConfig:OnNmlPaperMapModeChanged"
+    },
+    {
+      "Id": "CK3TT_ENABLE_MAP_NAMES",
+      "Type": "SWITCH",
+      "BoolVal": true,
+      "Callback": "CK3TabletopMod.TabletopConfig:OnNmlEnableMapNamesChanged"
+    },
+    {
+      "Id": "CK3TT_HIDE_VANILLA_TOOLBAR",
+      "Type": "SWITCH",
+      "BoolVal": false,
+      "Callback": "CK3TabletopMod.TabletopConfig:OnNmlHideVanillaToolbarChanged"
+    },
+    {
+      "Id": "CK3TT_CLOSEUP_STYLE",
+      "Type": "SELECT",
+      "IntVal": 0,
+      "MinIntVal": 0,
+      "MaxIntVal": 2,
+      "Callback": "CK3TabletopMod.TabletopConfig:OnNmlCloseUpStyleChanged"
+    },
+    {
+      "Id": "CK3TT_TERRAIN3D_ELEVATION",
+      "Type": "SLIDER",
+      "FloatVal": 1.0,
+      "MinFloatVal": 0.0,
+      "MaxFloatVal": 2.0,
+      "Callback": "CK3TabletopMod.TabletopConfig:OnNmlTerrainElevationChanged"
+    },
+    {
+      "Id": "CK3TT_ENABLE_NATURAL_3D",
+      "Type": "SWITCH",
+      "BoolVal": true,
+      "Callback": "CK3TabletopMod.TabletopConfig:OnNmlNaturalModelsChanged"
+    },
+    {
+      "Id": "CK3TT_TREE_3D_SCALE",
+      "Type": "SLIDER",
+      "FloatVal": 1.0,
+      "MinFloatVal": 0.5,
+      "MaxFloatVal": 2.0,
+      "Callback": "CK3TabletopMod.TabletopConfig:OnNmlTreeScaleChanged"
+    },
+    {
+      "Id": "CK3TT_ENABLE_CLIFFS_3D",
+      "Type": "SWITCH",
+      "BoolVal": false,
+      "Callback": "CK3TabletopMod.TabletopConfig:OnNmlCliffsChanged"
+    },
+    {
+      "Id": "CK3TT_ENABLE_BUILDINGS_3D",
+      "Type": "SWITCH",
+      "BoolVal": true,
+      "Callback": "CK3TabletopMod.TabletopConfig:OnNmlBuildingsChanged"
+    },
+    {
+      "Id": "CK3TT_BUILDING_3D_SCALE",
+      "Type": "SLIDER",
+      "FloatVal": 1.0,
+      "MinFloatVal": 0.5,
+      "MaxFloatVal": 2.0,
+      "Callback": "CK3TabletopMod.TabletopConfig:OnNmlBuildingScaleChanged"
+    },
+    {
+      "Id": "CK3TT_DISPLAY_MODE",
+      "Type": "SELECT",
+      "IntVal": 0,
+      "MinIntVal": 0,
+      "MaxIntVal": 2,
+      "Callback": "CK3TabletopMod.TabletopConfig:OnNmlDisplayModeChanged"
+    },
+    {
+      "Id": "CK3TT_AUTO_PITCH",
+      "Type": "SWITCH",
+      "BoolVal": true,
+      "Callback": "CK3TabletopMod.TabletopConfig:OnNmlAutoPitchChanged"
+    },
+    {
+      "Id": "CK3TT_MANUAL_PITCH",
+      "Type": "SLIDER",
+      "FloatVal": 34.0,
+      "MinFloatVal": 0.0,
+      "MaxFloatVal": 55.0,
+      "Callback": "CK3TabletopMod.TabletopConfig:OnNmlManualPitchChanged"
+    },
+    {
+      "Id": "CK3TT_FOV",
+      "Type": "SLIDER",
+      "FloatVal": 38.0,
+      "MinFloatVal": 24.0,
+      "MaxFloatVal": 60.0,
+      "Callback": "CK3TabletopMod.TabletopConfig:OnNmlFovChanged"
+    },
+    {
+      "Id": "CK3TT_PAPER_BLEND",
+      "Type": "SLIDER",
+      "FloatVal": 0.22,
+      "MinFloatVal": 0.0,
+      "MaxFloatVal": 0.85,
+      "Callback": "CK3TabletopMod.TabletopConfig:OnNmlPaperBlendChanged"
+    },
+    {
+      "Id": "CK3TT_LIGHT_EXPOSURE",
+      "Type": "SLIDER",
+      "FloatVal": 1.0,
+      "MinFloatVal": 0.5,
+      "MaxFloatVal": 1.8,
+      "Callback": "CK3TabletopMod.TabletopConfig:OnNmlExposureChanged"
+    }
+  ]
+}

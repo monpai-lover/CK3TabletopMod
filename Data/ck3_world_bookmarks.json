@@ -1,0 +1,1940 @@
+{
+  "version": 1,
+  "wonders": [
+    {
+      "id": "CK3Wonder_GreatWall",
+      "nameZh": "万里长城",
+      "nameEn": "Great Wall",
+      "nx": 0.74837,
+      "ny": 0.64128
+    },
+    {
+      "id": "CK3Wonder_Changan",
+      "nameZh": "长安宫阙",
+      "nameEn": "Chang'an Palace",
+      "nx": 0.70801,
+      "ny": 0.55273
+    },
+    {
+      "id": "CK3Wonder_AngkorWat",
+      "nameZh": "吴哥窟",
+      "nameEn": "Angkor Wat",
+      "nx": 0.69954,
+      "ny": 0.31445
+    },
+    {
+      "id": "CK3Wonder_HagiaSophia",
+      "nameZh": "圣索菲亚大教堂",
+      "nameEn": "Hagia Sophia",
+      "nx": 0.28092,
+      "ny": 0.53841
+    },
+    {
+      "id": "CK3Wonder_Colosseum",
+      "nameZh": "罗马斗兽场",
+      "nameEn": "Colosseum",
+      "nx": 0.18001,
+      "ny": 0.54492
+    },
+    {
+      "id": "CK3Wonder_Pyramids",
+      "nameZh": "吉萨金字塔",
+      "nameEn": "Pyramids of Giza",
+      "nx": 0.30111,
+      "ny": 0.38477
+    },
+    {
+      "id": "CK3Wonder_NotreDame",
+      "nameZh": "巴黎圣母院",
+      "nameEn": "Notre-Dame",
+      "nx": 0.11491,
+      "ny": 0.66471
+    },
+    {
+      "id": "CK3Wonder_Stonehenge",
+      "nameZh": "巨石阵",
+      "nameEn": "Stonehenge",
+      "nx": 0.09147,
+      "ny": 0.71419
+    }
+  ],
+  "bookmarks": {
+    "867": {
+      "year": 867,
+      "nameZh": "867 晚唐与维京时代",
+      "nameEn": "867 Late Tang & Viking Age",
+      "realms": [
+        {
+          "key": "h_tang_867",
+          "nameZh": "大唐",
+          "colorHex": "#D49B2A",
+          "gov": "Celestial",
+          "tier": 5,
+          "arch": "EastAsia",
+          "capitalNx": 0.70801,
+          "capitalNy": 0.55273,
+          "cities": [
+            {
+              "nameZh": "长安",
+              "nx": 0.70801,
+              "ny": 0.55273
+            },
+            {
+              "nameZh": "洛阳",
+              "nx": 0.74316,
+              "ny": 0.56185
+            },
+            {
+              "nameZh": "汴州",
+              "nx": 0.74382,
+              "ny": 0.57096
+            },
+            {
+              "nameZh": "幽州",
+              "nx": 0.74837,
+              "ny": 0.64128
+            },
+            {
+              "nameZh": "成都",
+              "nx": 0.68652,
+              "ny": 0.49935
+            },
+            {
+              "nameZh": "扬州",
+              "nx": 0.78027,
+              "ny": 0.56185
+            },
+            {
+              "nameZh": "杭州",
+              "nx": 0.78678,
+              "ny": 0.5306
+            },
+            {
+              "nameZh": "广州",
+              "nx": 0.75293,
+              "ny": 0.54102
+            },
+            {
+              "nameZh": "太原",
+              "nx": 0.72624,
+              "ny": 0.60742
+            }
+          ]
+        },
+        {
+          "key": "e_japan_867",
+          "nameZh": "日本平安朝",
+          "colorHex": "#C93B3B",
+          "gov": "Administrative",
+          "tier": 4,
+          "arch": "Japanese",
+          "capitalNx": 0.88965,
+          "capitalNy": 0.62305,
+          "cities": [
+            {
+              "nameZh": "平安京",
+              "nx": 0.88965,
+              "ny": 0.62305
+            },
+            {
+              "nameZh": "难波",
+              "nx": 0.88639,
+              "ny": 0.62174
+            },
+            {
+              "nameZh": "筑紫",
+              "nx": 0.85645,
+              "ny": 0.59049
+            },
+            {
+              "nameZh": "武藏",
+              "nx": 0.91243,
+              "ny": 0.64258
+            }
+          ]
+        },
+        {
+          "key": "k_silla_867",
+          "nameZh": "新罗",
+          "colorHex": "#4F8CC9",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "EastAsia",
+          "capitalNx": 0.84342,
+          "capitalNy": 0.62565,
+          "cities": [
+            {
+              "nameZh": "庆州",
+              "nx": 0.84342,
+              "ny": 0.62565
+            },
+            {
+              "nameZh": "开京",
+              "nx": 0.82064,
+              "ny": 0.64518
+            },
+            {
+              "nameZh": "平壤",
+              "nx": 0.81673,
+              "ny": 0.64779
+            }
+          ]
+        },
+        {
+          "key": "k_guiyi_867",
+          "nameZh": "归义军",
+          "colorHex": "#C8A15A",
+          "gov": "Feudal",
+          "tier": 2,
+          "arch": "EastAsia",
+          "capitalNx": 0.59993,
+          "capitalNy": 0.58398,
+          "cities": [
+            {
+              "nameZh": "敦煌",
+              "nx": 0.59993,
+              "ny": 0.58398
+            },
+            {
+              "nameZh": "兰州",
+              "nx": 0.71712,
+              "ny": 0.61523
+            }
+          ]
+        },
+        {
+          "key": "e_tibet_867",
+          "nameZh": "吐蕃",
+          "colorHex": "#9E3B33",
+          "gov": "Feudal",
+          "tier": 4,
+          "arch": "Indian",
+          "capitalNx": 0.62663,
+          "capitalNy": 0.44076,
+          "cities": [
+            {
+              "nameZh": "逻些",
+              "nx": 0.62663,
+              "ny": 0.44076
+            },
+            {
+              "nameZh": "昌都",
+              "nx": 0.64355,
+              "ny": 0.46159
+            },
+            {
+              "nameZh": "山南",
+              "nx": 0.62858,
+              "ny": 0.44206
+            }
+          ]
+        },
+        {
+          "key": "k_nanzhao_867",
+          "nameZh": "南诏",
+          "colorHex": "#5B9A68",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "SEAsia",
+          "capitalNx": 0.67155,
+          "capitalNy": 0.43424,
+          "cities": [
+            {
+              "nameZh": "大理",
+              "nx": 0.67155,
+              "ny": 0.43424
+            },
+            {
+              "nameZh": "昆明",
+              "nx": 0.67611,
+              "ny": 0.43294
+            }
+          ]
+        },
+        {
+          "key": "k_khmer_867",
+          "nameZh": "高棉帝国",
+          "colorHex": "#B56E2B",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "SEAsia",
+          "capitalNx": 0.69954,
+          "capitalNy": 0.31445,
+          "cities": [
+            {
+              "nameZh": "吴哥",
+              "nx": 0.69954,
+              "ny": 0.31445
+            },
+            {
+              "nameZh": "吴哥南境",
+              "nx": 0.7028,
+              "ny": 0.31706
+            }
+          ]
+        },
+        {
+          "key": "k_pagan_867",
+          "nameZh": "蒲甘",
+          "colorHex": "#D18D47",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "SEAsia",
+          "capitalNx": 0.6429,
+          "capitalNy": 0.37695,
+          "cities": [
+            {
+              "nameZh": "蒲甘",
+              "nx": 0.6429,
+              "ny": 0.37695
+            },
+            {
+              "nameZh": "卑谬",
+              "nx": 0.65202,
+              "ny": 0.38607
+            }
+          ]
+        },
+        {
+          "key": "k_uyghur_867",
+          "nameZh": "高昌回鹘",
+          "colorHex": "#6BA3BE",
+          "gov": "Nomad",
+          "tier": 3,
+          "arch": "Steppe",
+          "capitalNx": 0.52181,
+          "capitalNy": 0.56185,
+          "cities": [
+            {
+              "nameZh": "喀什噶尔",
+              "nx": 0.52181,
+              "ny": 0.56185
+            },
+            {
+              "nameZh": "高昌",
+              "nx": 0.56543,
+              "ny": 0.58138
+            }
+          ]
+        },
+        {
+          "key": "e_khazaria_867",
+          "nameZh": "可萨汗国",
+          "colorHex": "#D4B94E",
+          "gov": "Nomad",
+          "tier": 4,
+          "arch": "Steppe",
+          "capitalNx": 0.36296,
+          "capitalNy": 0.66341,
+          "cities": [
+            {
+              "nameZh": "阿得",
+              "nx": 0.36296,
+              "ny": 0.66341
+            },
+            {
+              "nameZh": "萨克尔",
+              "nx": 0.34668,
+              "ny": 0.64518
+            },
+            {
+              "nameZh": "伏尔加",
+              "nx": 0.3929,
+              "ny": 0.68945
+            }
+          ]
+        },
+        {
+          "key": "k_volga_bulgaria_867",
+          "nameZh": "伏尔加保加尔",
+          "colorHex": "#7A9454",
+          "gov": "Tribal",
+          "tier": 3,
+          "arch": "Steppe",
+          "capitalNx": 0.3623,
+          "capitalNy": 0.75716,
+          "cities": [
+            {
+              "nameZh": "保加尔",
+              "nx": 0.3623,
+              "ny": 0.75716
+            },
+            {
+              "nameZh": "喀山",
+              "nx": 0.36816,
+              "ny": 0.76367
+            }
+          ]
+        },
+        {
+          "key": "k_samanid_867",
+          "nameZh": "萨曼王朝",
+          "colorHex": "#3E8E7E",
+          "gov": "Clan",
+          "tier": 3,
+          "arch": "MENA",
+          "capitalNx": 0.47493,
+          "capitalNy": 0.55924,
+          "cities": [
+            {
+              "nameZh": "撒马尔罕",
+              "nx": 0.47493,
+              "ny": 0.55924
+            },
+            {
+              "nameZh": "布哈拉",
+              "nx": 0.46257,
+              "ny": 0.55534
+            },
+            {
+              "nameZh": "木鹿",
+              "nx": 0.4528,
+              "ny": 0.52409
+            }
+          ]
+        },
+        {
+          "key": "e_abbasid_867",
+          "nameZh": "阿拔斯王朝",
+          "colorHex": "#2E7D32",
+          "gov": "Clan",
+          "tier": 4,
+          "arch": "MENA",
+          "capitalNx": 0.36816,
+          "capitalNy": 0.44987,
+          "cities": [
+            {
+              "nameZh": "巴格达",
+              "nx": 0.36816,
+              "ny": 0.44987
+            },
+            {
+              "nameZh": "大马士革",
+              "nx": 0.3265,
+              "ny": 0.43034
+            },
+            {
+              "nameZh": "耶路撒冷",
+              "nx": 0.32064,
+              "ny": 0.41081
+            },
+            {
+              "nameZh": "麦加",
+              "nx": 0.34473,
+              "ny": 0.31315
+            },
+            {
+              "nameZh": "麦地那",
+              "nx": 0.34993,
+              "ny": 0.34701
+            },
+            {
+              "nameZh": "伊斯法罕",
+              "nx": 0.40137,
+              "ny": 0.45117
+            }
+          ]
+        },
+        {
+          "key": "k_saffarid_867",
+          "nameZh": "萨法尔王朝",
+          "colorHex": "#C27D2C",
+          "gov": "Clan",
+          "tier": 3,
+          "arch": "MENA",
+          "capitalNx": 0.43848,
+          "capitalNy": 0.49154,
+          "cities": [
+            {
+              "nameZh": "内沙布尔",
+              "nx": 0.43848,
+              "ny": 0.49154
+            },
+            {
+              "nameZh": "喀布尔",
+              "nx": 0.49577,
+              "ny": 0.49154
+            },
+            {
+              "nameZh": "加兹尼",
+              "nx": 0.49382,
+              "ny": 0.46289
+            }
+          ]
+        },
+        {
+          "key": "k_tulunid_867",
+          "nameZh": "突伦王朝",
+          "colorHex": "#B89A3E",
+          "gov": "Clan",
+          "tier": 3,
+          "arch": "MENA",
+          "capitalNx": 0.30111,
+          "capitalNy": 0.38477,
+          "cities": [
+            {
+              "nameZh": "开罗",
+              "nx": 0.30111,
+              "ny": 0.38477
+            },
+            {
+              "nameZh": "亚历山大",
+              "nx": 0.29069,
+              "ny": 0.39128
+            }
+          ]
+        },
+        {
+          "key": "k_aghlabid_867",
+          "nameZh": "阿格拉布王朝",
+          "colorHex": "#6C8E3E",
+          "gov": "Clan",
+          "tier": 3,
+          "arch": "MENA",
+          "capitalNx": 0.1696,
+          "capitalNy": 0.45898,
+          "cities": [
+            {
+              "nameZh": "突尼斯",
+              "nx": 0.1696,
+              "ny": 0.45898
+            },
+            {
+              "nameZh": "巴勒莫",
+              "nx": 0.18652,
+              "ny": 0.47721
+            }
+          ]
+        },
+        {
+          "key": "k_idrisid_867",
+          "nameZh": "伊德里斯王朝",
+          "colorHex": "#8B4B6B",
+          "gov": "Clan",
+          "tier": 3,
+          "arch": "MENA",
+          "capitalNx": 0.0752,
+          "capitalNy": 0.44206,
+          "cities": [
+            {
+              "nameZh": "非斯",
+              "nx": 0.0752,
+              "ny": 0.44206
+            },
+            {
+              "nameZh": "丹吉尔",
+              "nx": 0.0765,
+              "ny": 0.45378
+            }
+          ]
+        },
+        {
+          "key": "k_umayyad_867",
+          "nameZh": "后伍麦叶王朝",
+          "colorHex": "#D6C54A",
+          "gov": "Clan",
+          "tier": 3,
+          "arch": "MENA",
+          "capitalNx": 0.07194,
+          "capitalNy": 0.49805,
+          "cities": [
+            {
+              "nameZh": "科尔多瓦",
+              "nx": 0.07194,
+              "ny": 0.49805
+            },
+            {
+              "nameZh": "托莱多",
+              "nx": 0.07715,
+              "ny": 0.52669
+            },
+            {
+              "nameZh": "塞维利亚",
+              "nx": 0.06738,
+              "ny": 0.48633
+            },
+            {
+              "nameZh": "格拉纳达",
+              "nx": 0.08431,
+              "ny": 0.48763
+            }
+          ]
+        },
+        {
+          "key": "e_pratihara_867",
+          "nameZh": "瞿折罗-普拉蒂哈拉",
+          "colorHex": "#D97B38",
+          "gov": "Feudal",
+          "tier": 4,
+          "arch": "Indian",
+          "capitalNx": 0.55306,
+          "capitalNy": 0.41602,
+          "cities": [
+            {
+              "nameZh": "曲女城",
+              "nx": 0.55306,
+              "ny": 0.41602
+            },
+            {
+              "nameZh": "德里",
+              "nx": 0.53809,
+              "ny": 0.43555
+            },
+            {
+              "nameZh": "乌贾因",
+              "nx": 0.53809,
+              "ny": 0.36523
+            },
+            {
+              "nameZh": "木尔坦",
+              "nx": 0.50879,
+              "ny": 0.44076
+            }
+          ]
+        },
+        {
+          "key": "k_pala_867",
+          "nameZh": "波罗王朝",
+          "colorHex": "#4E9A7A",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "Indian",
+          "capitalNx": 0.60514,
+          "capitalNy": 0.39648,
+          "cities": [
+            {
+              "nameZh": "高达",
+              "nx": 0.60514,
+              "ny": 0.39648
+            },
+            {
+              "nameZh": "瓦拉纳西",
+              "nx": 0.57259,
+              "ny": 0.4056
+            }
+          ]
+        },
+        {
+          "key": "k_rashtrakuta_867",
+          "nameZh": "罗湿陀罗拘陀",
+          "colorHex": "#B8475B",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "Indian",
+          "capitalNx": 0.55046,
+          "capitalNy": 0.30143,
+          "cities": [
+            {
+              "nameZh": "卡利安尼",
+              "nx": 0.55046,
+              "ny": 0.30143
+            },
+            {
+              "nameZh": "代干",
+              "nx": 0.54395,
+              "ny": 0.32357
+            }
+          ]
+        },
+        {
+          "key": "k_chola_867",
+          "nameZh": "朱罗王朝",
+          "colorHex": "#C7A63A",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "Indian",
+          "capitalNx": 0.56868,
+          "capitalNy": 0.22721,
+          "cities": [
+            {
+              "nameZh": "朱罗曼陀罗",
+              "nx": 0.56868,
+              "ny": 0.22721
+            },
+            {
+              "nameZh": "马杜赖",
+              "nx": 0.56152,
+              "ny": 0.20247
+            }
+          ]
+        },
+        {
+          "key": "e_byzantium_867",
+          "nameZh": "拜占庭帝国",
+          "colorHex": "#8E3572",
+          "gov": "Administrative",
+          "tier": 4,
+          "arch": "Byzantine",
+          "capitalNx": 0.28092,
+          "capitalNy": 0.53841,
+          "cities": [
+            {
+              "nameZh": "君士坦丁堡",
+              "nx": 0.28092,
+              "ny": 0.53841
+            },
+            {
+              "nameZh": "特拉比松",
+              "nx": 0.34082,
+              "ny": 0.53841
+            },
+            {
+              "nameZh": "安条克",
+              "nx": 0.32454,
+              "ny": 0.46419
+            },
+            {
+              "nameZh": "那不勒斯",
+              "nx": 0.19434,
+              "ny": 0.52539
+            },
+            {
+              "nameZh": "希腊",
+              "nx": 0.24707,
+              "ny": 0.48112
+            }
+          ]
+        },
+        {
+          "key": "k_bulgaria_867",
+          "nameZh": "保加利亚第一帝国",
+          "colorHex": "#5E7E4E",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "Byzantine",
+          "capitalNx": 0.25423,
+          "capitalNy": 0.56055,
+          "cities": [
+            {
+              "nameZh": "普雷斯拉夫",
+              "nx": 0.25423,
+              "ny": 0.56055
+            },
+            {
+              "nameZh": "索非亚",
+              "nx": 0.25749,
+              "ny": 0.56836
+            }
+          ]
+        },
+        {
+          "key": "k_west_francia_867",
+          "nameZh": "西法兰克王国",
+          "colorHex": "#2E5B9A",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "Western",
+          "capitalNx": 0.11491,
+          "capitalNy": 0.66471,
+          "cities": [
+            {
+              "nameZh": "巴黎",
+              "nx": 0.11491,
+              "ny": 0.66471
+            },
+            {
+              "nameZh": "图卢兹",
+              "nx": 0.111,
+              "ny": 0.57747
+            },
+            {
+              "nameZh": "里昂",
+              "nx": 0.12988,
+              "ny": 0.61393
+            },
+            {
+              "nameZh": "鲁昂",
+              "nx": 0.1097,
+              "ny": 0.67904
+            }
+          ]
+        },
+        {
+          "key": "k_east_francia_867",
+          "nameZh": "东法兰克王国",
+          "colorHex": "#8C8C8C",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "Western",
+          "capitalNx": 0.15462,
+          "capitalNy": 0.68815,
+          "cities": [
+            {
+              "nameZh": "法兰克福",
+              "nx": 0.15462,
+              "ny": 0.68815
+            },
+            {
+              "nameZh": "亚琛",
+              "nx": 0.1403,
+              "ny": 0.69596
+            },
+            {
+              "nameZh": "慕尼黑",
+              "nx": 0.17155,
+              "ny": 0.64258
+            },
+            {
+              "nameZh": "汉堡",
+              "nx": 0.16439,
+              "ny": 0.74414
+            }
+          ]
+        },
+        {
+          "key": "k_italy_867",
+          "nameZh": "意大利王国",
+          "colorHex": "#4E8E5A",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "Western",
+          "capitalNx": 0.18001,
+          "capitalNy": 0.54492,
+          "cities": [
+            {
+              "nameZh": "罗马",
+              "nx": 0.18001,
+              "ny": 0.54492
+            },
+            {
+              "nameZh": "威尼斯",
+              "nx": 0.18066,
+              "ny": 0.60091
+            },
+            {
+              "nameZh": "米兰",
+              "nx": 0.16764,
+              "ny": 0.5918
+            }
+          ]
+        },
+        {
+          "key": "k_asturias_867",
+          "nameZh": "阿斯图里亚斯",
+          "colorHex": "#C99A3B",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "Western",
+          "capitalNx": 0.06868,
+          "capitalNy": 0.56706,
+          "cities": [
+            {
+              "nameZh": "莱昂",
+              "nx": 0.06868,
+              "ny": 0.56706
+            },
+            {
+              "nameZh": "布尔戈斯",
+              "nx": 0.0752,
+              "ny": 0.56055
+            }
+          ]
+        },
+        {
+          "key": "k_wessex_867",
+          "nameZh": "威塞克斯王国",
+          "colorHex": "#B8423B",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "Western",
+          "capitalNx": 0.10189,
+          "capitalNy": 0.7181,
+          "cities": [
+            {
+              "nameZh": "伦敦",
+              "nx": 0.10189,
+              "ny": 0.7181
+            },
+            {
+              "nameZh": "威尔特",
+              "nx": 0.09147,
+              "ny": 0.71419
+            },
+            {
+              "nameZh": "都柏林",
+              "nx": 0.06608,
+              "ny": 0.75195
+            }
+          ]
+        },
+        {
+          "key": "k_denmark_867",
+          "nameZh": "维京丹麦",
+          "colorHex": "#A83232",
+          "gov": "Tribal",
+          "tier": 3,
+          "arch": "Western",
+          "capitalNx": 0.17546,
+          "capitalNy": 0.77539,
+          "cities": [
+            {
+              "nameZh": "西兰",
+              "nx": 0.17546,
+              "ny": 0.77539
+            },
+            {
+              "nameZh": "日德兰",
+              "nx": 0.16895,
+              "ny": 0.7806
+            }
+          ]
+        },
+        {
+          "key": "k_sweden_867",
+          "nameZh": "维京瑞典",
+          "colorHex": "#35669E",
+          "gov": "Tribal",
+          "tier": 3,
+          "arch": "Western",
+          "capitalNx": 0.19303,
+          "capitalNy": 0.83659,
+          "cities": [
+            {
+              "nameZh": "乌普萨拉",
+              "nx": 0.19303,
+              "ny": 0.83659
+            }
+          ]
+        },
+        {
+          "key": "k_kievan_rus_867",
+          "nameZh": "基辅罗斯",
+          "colorHex": "#5A8F4A",
+          "gov": "Tribal",
+          "tier": 3,
+          "arch": "Western",
+          "capitalNx": 0.27051,
+          "capitalNy": 0.68164,
+          "cities": [
+            {
+              "nameZh": "基辅",
+              "nx": 0.27051,
+              "ny": 0.68164
+            },
+            {
+              "nameZh": "诺夫哥罗德",
+              "nx": 0.25488,
+              "ny": 0.82096
+            },
+            {
+              "nameZh": "斯摩棱斯克",
+              "nx": 0.27376,
+              "ny": 0.75456
+            }
+          ]
+        },
+        {
+          "key": "k_abyssinia_867",
+          "nameZh": "埃塞俄比亚",
+          "colorHex": "#7A6A3E",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "MENA",
+          "capitalNx": 0.34147,
+          "capitalNy": 0.21549,
+          "cities": [
+            {
+              "nameZh": "阿克苏姆",
+              "nx": 0.34147,
+              "ny": 0.21549
+            },
+            {
+              "nameZh": "贡德尔",
+              "nx": 0.33691,
+              "ny": 0.2194
+            }
+          ]
+        },
+        {
+          "key": "k_ghana_867",
+          "nameZh": "加纳帝国",
+          "colorHex": "#C48A34",
+          "gov": "Tribal",
+          "tier": 3,
+          "arch": "Steppe",
+          "capitalNx": 0.11882,
+          "capitalNy": 0.24935,
+          "cities": [
+            {
+              "nameZh": "高",
+              "nx": 0.11882,
+              "ny": 0.24935
+            },
+            {
+              "nameZh": "卡内姆",
+              "nx": 0.20345,
+              "ny": 0.22852
+            }
+          ]
+        }
+      ]
+    },
+    "1066": {
+      "year": 1066,
+      "nameZh": "1066 北宋与诺曼征服",
+      "nameEn": "1066 Northern Song & Norman Conquest",
+      "realms": [
+        {
+          "key": "h_song_1066",
+          "nameZh": "大宋",
+          "colorHex": "#D8A634",
+          "gov": "Celestial",
+          "tier": 5,
+          "arch": "EastAsia",
+          "capitalNx": 0.74382,
+          "capitalNy": 0.57096,
+          "cities": [
+            {
+              "nameZh": "开封",
+              "nx": 0.74382,
+              "ny": 0.57096
+            },
+            {
+              "nameZh": "长安",
+              "nx": 0.70801,
+              "ny": 0.55273
+            },
+            {
+              "nameZh": "成都",
+              "nx": 0.68652,
+              "ny": 0.49935
+            },
+            {
+              "nameZh": "扬州",
+              "nx": 0.78027,
+              "ny": 0.56185
+            },
+            {
+              "nameZh": "杭州",
+              "nx": 0.78678,
+              "ny": 0.5306
+            },
+            {
+              "nameZh": "建康",
+              "nx": 0.65332,
+              "ny": 0.59701
+            },
+            {
+              "nameZh": "福州",
+              "nx": 0.71061,
+              "ny": 0.62305
+            },
+            {
+              "nameZh": "广州",
+              "nx": 0.75293,
+              "ny": 0.54102
+            },
+            {
+              "nameZh": "太原",
+              "nx": 0.72624,
+              "ny": 0.60742
+            }
+          ]
+        },
+        {
+          "key": "e_liao_1066",
+          "nameZh": "大辽",
+          "colorHex": "#4F6D9E",
+          "gov": "Nomad",
+          "tier": 4,
+          "arch": "EastAsia",
+          "capitalNx": 0.74837,
+          "capitalNy": 0.64128,
+          "cities": [
+            {
+              "nameZh": "燕京",
+              "nx": 0.74837,
+              "ny": 0.64128
+            },
+            {
+              "nameZh": "蓟州",
+              "nx": 0.74772,
+              "ny": 0.61393
+            }
+          ]
+        },
+        {
+          "key": "k_xia_1066",
+          "nameZh": "西夏",
+          "colorHex": "#9E7A4A",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "EastAsia",
+          "capitalNx": 0.69499,
+          "capitalNy": 0.53841,
+          "cities": [
+            {
+              "nameZh": "兴庆",
+              "nx": 0.69499,
+              "ny": 0.53841
+            },
+            {
+              "nameZh": "兰州",
+              "nx": 0.71712,
+              "ny": 0.61523
+            },
+            {
+              "nameZh": "敦煌",
+              "nx": 0.59993,
+              "ny": 0.58398
+            }
+          ]
+        },
+        {
+          "key": "k_goryeo_1066",
+          "nameZh": "高丽",
+          "colorHex": "#4A90B8",
+          "gov": "Administrative",
+          "tier": 3,
+          "arch": "EastAsia",
+          "capitalNx": 0.82064,
+          "capitalNy": 0.64518,
+          "cities": [
+            {
+              "nameZh": "开京",
+              "nx": 0.82064,
+              "ny": 0.64518
+            },
+            {
+              "nameZh": "庆州",
+              "nx": 0.84342,
+              "ny": 0.62565
+            },
+            {
+              "nameZh": "平壤",
+              "nx": 0.81673,
+              "ny": 0.64779
+            }
+          ]
+        },
+        {
+          "key": "e_japan_1066",
+          "nameZh": "日本平安朝",
+          "colorHex": "#C93B3B",
+          "gov": "Administrative",
+          "tier": 4,
+          "arch": "Japanese",
+          "capitalNx": 0.88965,
+          "capitalNy": 0.62305,
+          "cities": [
+            {
+              "nameZh": "平安京",
+              "nx": 0.88965,
+              "ny": 0.62305
+            },
+            {
+              "nameZh": "难波",
+              "nx": 0.88639,
+              "ny": 0.62174
+            },
+            {
+              "nameZh": "武藏",
+              "nx": 0.91243,
+              "ny": 0.64258
+            },
+            {
+              "nameZh": "筑紫",
+              "nx": 0.85645,
+              "ny": 0.59049
+            }
+          ]
+        },
+        {
+          "key": "k_dali_1066",
+          "nameZh": "大理国",
+          "colorHex": "#5B9A68",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "SEAsia",
+          "capitalNx": 0.67155,
+          "capitalNy": 0.43424,
+          "cities": [
+            {
+              "nameZh": "大理",
+              "nx": 0.67155,
+              "ny": 0.43424
+            },
+            {
+              "nameZh": "昆明",
+              "nx": 0.67611,
+              "ny": 0.43294
+            }
+          ]
+        },
+        {
+          "key": "k_dai_viet_1066",
+          "nameZh": "大越",
+          "colorHex": "#4A8F6B",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "SEAsia",
+          "capitalNx": 0.70801,
+          "capitalNy": 0.39909,
+          "cities": [
+            {
+              "nameZh": "升龙",
+              "nx": 0.70801,
+              "ny": 0.39909
+            },
+            {
+              "nameZh": "红河",
+              "nx": 0.70996,
+              "ny": 0.39779
+            }
+          ]
+        },
+        {
+          "key": "k_khmer_1066",
+          "nameZh": "高棉帝国",
+          "colorHex": "#B56E2B",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "SEAsia",
+          "capitalNx": 0.69954,
+          "capitalNy": 0.31445,
+          "cities": [
+            {
+              "nameZh": "吴哥",
+              "nx": 0.69954,
+              "ny": 0.31445
+            },
+            {
+              "nameZh": "吴哥南境",
+              "nx": 0.7028,
+              "ny": 0.31706
+            }
+          ]
+        },
+        {
+          "key": "k_pagan_1066",
+          "nameZh": "蒲甘王国",
+          "colorHex": "#D18D47",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "SEAsia",
+          "capitalNx": 0.6429,
+          "capitalNy": 0.37695,
+          "cities": [
+            {
+              "nameZh": "蒲甘",
+              "nx": 0.6429,
+              "ny": 0.37695
+            },
+            {
+              "nameZh": "卑谬",
+              "nx": 0.65202,
+              "ny": 0.38607
+            }
+          ]
+        },
+        {
+          "key": "k_tibet_1066",
+          "nameZh": "吐蕃诸部",
+          "colorHex": "#9E3B33",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "Indian",
+          "capitalNx": 0.62663,
+          "capitalNy": 0.44076,
+          "cities": [
+            {
+              "nameZh": "拉萨",
+              "nx": 0.62663,
+              "ny": 0.44076
+            },
+            {
+              "nameZh": "昌都",
+              "nx": 0.64355,
+              "ny": 0.46159
+            }
+          ]
+        },
+        {
+          "key": "k_karakhanid_1066",
+          "nameZh": "喀喇汗国",
+          "colorHex": "#4E7A9E",
+          "gov": "Clan",
+          "tier": 3,
+          "arch": "Steppe",
+          "capitalNx": 0.47493,
+          "capitalNy": 0.55924,
+          "cities": [
+            {
+              "nameZh": "撒马尔罕",
+              "nx": 0.47493,
+              "ny": 0.55924
+            },
+            {
+              "nameZh": "布哈拉",
+              "nx": 0.46257,
+              "ny": 0.55534
+            },
+            {
+              "nameZh": "喀什噶尔",
+              "nx": 0.52181,
+              "ny": 0.56185
+            }
+          ]
+        },
+        {
+          "key": "k_cumania_1066",
+          "nameZh": "钦察汗国",
+          "colorHex": "#C9B04A",
+          "gov": "Nomad",
+          "tier": 3,
+          "arch": "Steppe",
+          "capitalNx": 0.36296,
+          "capitalNy": 0.66341,
+          "cities": [
+            {
+              "nameZh": "阿得",
+              "nx": 0.36296,
+              "ny": 0.66341
+            },
+            {
+              "nameZh": "萨克尔",
+              "nx": 0.34668,
+              "ny": 0.64518
+            },
+            {
+              "nameZh": "草原",
+              "nx": 0.47298,
+              "ny": 0.70638
+            }
+          ]
+        },
+        {
+          "key": "k_volga_bulgaria_1066",
+          "nameZh": "伏尔加保加尔",
+          "colorHex": "#7A9454",
+          "gov": "Tribal",
+          "tier": 3,
+          "arch": "Steppe",
+          "capitalNx": 0.3623,
+          "capitalNy": 0.75716,
+          "cities": [
+            {
+              "nameZh": "保加尔",
+              "nx": 0.3623,
+              "ny": 0.75716
+            },
+            {
+              "nameZh": "喀山",
+              "nx": 0.36816,
+              "ny": 0.76367
+            }
+          ]
+        },
+        {
+          "key": "e_seljuk_1066",
+          "nameZh": "塞尔柱帝国",
+          "colorHex": "#3C9E68",
+          "gov": "Clan",
+          "tier": 4,
+          "arch": "MENA",
+          "capitalNx": 0.40137,
+          "capitalNy": 0.45117,
+          "cities": [
+            {
+              "nameZh": "伊斯法罕",
+              "nx": 0.40137,
+              "ny": 0.45117
+            },
+            {
+              "nameZh": "巴格达",
+              "nx": 0.36816,
+              "ny": 0.44987
+            },
+            {
+              "nameZh": "内沙布尔",
+              "nx": 0.43848,
+              "ny": 0.49154
+            },
+            {
+              "nameZh": "木鹿",
+              "nx": 0.4528,
+              "ny": 0.52409
+            },
+            {
+              "nameZh": "雷伊",
+              "nx": 0.40137,
+              "ny": 0.48372
+            },
+            {
+              "nameZh": "大不里士",
+              "nx": 0.37533,
+              "ny": 0.51497
+            }
+          ]
+        },
+        {
+          "key": "e_fatimid_1066",
+          "nameZh": "法蒂玛王朝",
+          "colorHex": "#2E8B57",
+          "gov": "Clan",
+          "tier": 4,
+          "arch": "MENA",
+          "capitalNx": 0.30111,
+          "capitalNy": 0.38477,
+          "cities": [
+            {
+              "nameZh": "开罗",
+              "nx": 0.30111,
+              "ny": 0.38477
+            },
+            {
+              "nameZh": "亚历山大",
+              "nx": 0.29069,
+              "ny": 0.39128
+            },
+            {
+              "nameZh": "大马士革",
+              "nx": 0.3265,
+              "ny": 0.43034
+            },
+            {
+              "nameZh": "耶路撒冷",
+              "nx": 0.32064,
+              "ny": 0.41081
+            },
+            {
+              "nameZh": "麦加",
+              "nx": 0.34473,
+              "ny": 0.31315
+            }
+          ]
+        },
+        {
+          "key": "k_ghaznavid_1066",
+          "nameZh": "加兹尼王朝",
+          "colorHex": "#8B6914",
+          "gov": "Clan",
+          "tier": 3,
+          "arch": "MENA",
+          "capitalNx": 0.49382,
+          "capitalNy": 0.46289,
+          "cities": [
+            {
+              "nameZh": "加兹尼",
+              "nx": 0.49382,
+              "ny": 0.46289
+            },
+            {
+              "nameZh": "喀布尔",
+              "nx": 0.49577,
+              "ny": 0.49154
+            },
+            {
+              "nameZh": "木尔坦",
+              "nx": 0.50879,
+              "ny": 0.44076
+            }
+          ]
+        },
+        {
+          "key": "k_almoravid_1066",
+          "nameZh": "穆拉比特王朝",
+          "colorHex": "#9E6B3B",
+          "gov": "Clan",
+          "tier": 3,
+          "arch": "MENA",
+          "capitalNx": 0.0752,
+          "capitalNy": 0.44206,
+          "cities": [
+            {
+              "nameZh": "非斯",
+              "nx": 0.0752,
+              "ny": 0.44206
+            },
+            {
+              "nameZh": "突尼斯",
+              "nx": 0.1696,
+              "ny": 0.45898
+            }
+          ]
+        },
+        {
+          "key": "k_taifa_1066",
+          "nameZh": "安达卢斯诸侯",
+          "colorHex": "#C8B84A",
+          "gov": "Clan",
+          "tier": 3,
+          "arch": "MENA",
+          "capitalNx": 0.06738,
+          "capitalNy": 0.48633,
+          "cities": [
+            {
+              "nameZh": "塞维利亚",
+              "nx": 0.06738,
+              "ny": 0.48633
+            },
+            {
+              "nameZh": "科尔多瓦",
+              "nx": 0.07194,
+              "ny": 0.49805
+            },
+            {
+              "nameZh": "格拉纳达",
+              "nx": 0.08431,
+              "ny": 0.48763
+            }
+          ]
+        },
+        {
+          "key": "k_chola_1066",
+          "nameZh": "朱罗帝国",
+          "colorHex": "#C7A63A",
+          "gov": "Feudal",
+          "tier": 4,
+          "arch": "Indian",
+          "capitalNx": 0.56868,
+          "capitalNy": 0.22721,
+          "cities": [
+            {
+              "nameZh": "朱罗曼陀罗",
+              "nx": 0.56868,
+              "ny": 0.22721
+            },
+            {
+              "nameZh": "马杜赖",
+              "nx": 0.56152,
+              "ny": 0.20247
+            }
+          ]
+        },
+        {
+          "key": "k_chalukya_1066",
+          "nameZh": "西遮娄其王朝",
+          "colorHex": "#B8475B",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "Indian",
+          "capitalNx": 0.55046,
+          "capitalNy": 0.30143,
+          "cities": [
+            {
+              "nameZh": "卡利安尼",
+              "nx": 0.55046,
+              "ny": 0.30143
+            },
+            {
+              "nameZh": "乌贾因",
+              "nx": 0.53809,
+              "ny": 0.36523
+            }
+          ]
+        },
+        {
+          "key": "k_pala_1066",
+          "nameZh": "波罗王朝",
+          "colorHex": "#4E9A7A",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "Indian",
+          "capitalNx": 0.60514,
+          "capitalNy": 0.39648,
+          "cities": [
+            {
+              "nameZh": "高达",
+              "nx": 0.60514,
+              "ny": 0.39648
+            },
+            {
+              "nameZh": "瓦拉纳西",
+              "nx": 0.57259,
+              "ny": 0.4056
+            }
+          ]
+        },
+        {
+          "key": "k_rajput_1066",
+          "nameZh": "拉杰普特诸邦",
+          "colorHex": "#D97B38",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "Indian",
+          "capitalNx": 0.53809,
+          "capitalNy": 0.43555,
+          "cities": [
+            {
+              "nameZh": "德里",
+              "nx": 0.53809,
+              "ny": 0.43555
+            },
+            {
+              "nameZh": "曲女城",
+              "nx": 0.55306,
+              "ny": 0.41602
+            }
+          ]
+        },
+        {
+          "key": "e_hre_1066",
+          "nameZh": "神圣罗马帝国",
+          "colorHex": "#C4C4C4",
+          "gov": "Feudal",
+          "tier": 4,
+          "arch": "Western",
+          "capitalNx": 0.15462,
+          "capitalNy": 0.68815,
+          "cities": [
+            {
+              "nameZh": "法兰克福",
+              "nx": 0.15462,
+              "ny": 0.68815
+            },
+            {
+              "nameZh": "亚琛",
+              "nx": 0.1403,
+              "ny": 0.69596
+            },
+            {
+              "nameZh": "布拉格",
+              "nx": 0.18848,
+              "ny": 0.68164
+            },
+            {
+              "nameZh": "慕尼黑",
+              "nx": 0.17155,
+              "ny": 0.64258
+            },
+            {
+              "nameZh": "纽伦堡",
+              "nx": 0.16829,
+              "ny": 0.67122
+            },
+            {
+              "nameZh": "汉堡",
+              "nx": 0.16439,
+              "ny": 0.74414
+            }
+          ]
+        },
+        {
+          "key": "e_byzantium_1066",
+          "nameZh": "拜占庭帝国",
+          "colorHex": "#8E3572",
+          "gov": "Administrative",
+          "tier": 4,
+          "arch": "Byzantine",
+          "capitalNx": 0.28092,
+          "capitalNy": 0.53841,
+          "cities": [
+            {
+              "nameZh": "君士坦丁堡",
+              "nx": 0.28092,
+              "ny": 0.53841
+            },
+            {
+              "nameZh": "特拉比松",
+              "nx": 0.34082,
+              "ny": 0.53841
+            },
+            {
+              "nameZh": "安条克",
+              "nx": 0.32454,
+              "ny": 0.46419
+            },
+            {
+              "nameZh": "希腊",
+              "nx": 0.24707,
+              "ny": 0.48112
+            },
+            {
+              "nameZh": "保加利亚",
+              "nx": 0.25423,
+              "ny": 0.56055
+            }
+          ]
+        },
+        {
+          "key": "k_france_1066",
+          "nameZh": "法兰西王国",
+          "colorHex": "#2E5B9A",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "Western",
+          "capitalNx": 0.11491,
+          "capitalNy": 0.66471,
+          "cities": [
+            {
+              "nameZh": "巴黎",
+              "nx": 0.11491,
+              "ny": 0.66471
+            },
+            {
+              "nameZh": "图卢兹",
+              "nx": 0.111,
+              "ny": 0.57747
+            },
+            {
+              "nameZh": "里昂",
+              "nx": 0.12988,
+              "ny": 0.61393
+            },
+            {
+              "nameZh": "鲁昂",
+              "nx": 0.1097,
+              "ny": 0.67904
+            }
+          ]
+        },
+        {
+          "key": "k_england_1066",
+          "nameZh": "英格兰王国",
+          "colorHex": "#B83B3B",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "Western",
+          "capitalNx": 0.10189,
+          "capitalNy": 0.7181,
+          "cities": [
+            {
+              "nameZh": "伦敦",
+              "nx": 0.10189,
+              "ny": 0.7181
+            },
+            {
+              "nameZh": "威尔特",
+              "nx": 0.09147,
+              "ny": 0.71419
+            },
+            {
+              "nameZh": "都柏林",
+              "nx": 0.06608,
+              "ny": 0.75195
+            }
+          ]
+        },
+        {
+          "key": "k_castille_1066",
+          "nameZh": "卡斯蒂利亚-莱昂",
+          "colorHex": "#D4A024",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "Western",
+          "capitalNx": 0.0752,
+          "capitalNy": 0.56055,
+          "cities": [
+            {
+              "nameZh": "布尔戈斯",
+              "nx": 0.0752,
+              "ny": 0.56055
+            },
+            {
+              "nameZh": "莱昂",
+              "nx": 0.06868,
+              "ny": 0.56706
+            },
+            {
+              "nameZh": "托莱多",
+              "nx": 0.07715,
+              "ny": 0.52669
+            },
+            {
+              "nameZh": "巴塞罗那",
+              "nx": 0.11491,
+              "ny": 0.54622
+            }
+          ]
+        },
+        {
+          "key": "k_italy_1066",
+          "nameZh": "意大利与教皇国",
+          "colorHex": "#4E8E5A",
+          "gov": "Republic",
+          "tier": 3,
+          "arch": "Western",
+          "capitalNx": 0.18001,
+          "capitalNy": 0.54492,
+          "cities": [
+            {
+              "nameZh": "罗马",
+              "nx": 0.18001,
+              "ny": 0.54492
+            },
+            {
+              "nameZh": "威尼斯",
+              "nx": 0.18066,
+              "ny": 0.60091
+            },
+            {
+              "nameZh": "那不勒斯",
+              "nx": 0.19434,
+              "ny": 0.52539
+            },
+            {
+              "nameZh": "巴勒莫",
+              "nx": 0.18652,
+              "ny": 0.47721
+            }
+          ]
+        },
+        {
+          "key": "k_hungary_1066",
+          "nameZh": "匈牙利王国",
+          "colorHex": "#9E5A3B",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "Western",
+          "capitalNx": 0.21452,
+          "capitalNy": 0.64258,
+          "cities": [
+            {
+              "nameZh": "埃斯泰尔戈姆",
+              "nx": 0.21452,
+              "ny": 0.64258
+            },
+            {
+              "nameZh": "布达",
+              "nx": 0.22884,
+              "ny": 0.63086
+            }
+          ]
+        },
+        {
+          "key": "k_poland_1066",
+          "nameZh": "波兰王国",
+          "colorHex": "#C94E5A",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "Western",
+          "capitalNx": 0.21908,
+          "capitalNy": 0.68815,
+          "cities": [
+            {
+              "nameZh": "克拉科夫",
+              "nx": 0.21908,
+              "ny": 0.68815
+            },
+            {
+              "nameZh": "格涅兹诺",
+              "nx": 0.21517,
+              "ny": 0.70638
+            }
+          ]
+        },
+        {
+          "key": "k_kievan_rus_1066",
+          "nameZh": "基辅罗斯",
+          "colorHex": "#5A8F4A",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "Western",
+          "capitalNx": 0.27051,
+          "capitalNy": 0.68164,
+          "cities": [
+            {
+              "nameZh": "基辅",
+              "nx": 0.27051,
+              "ny": 0.68164
+            },
+            {
+              "nameZh": "诺夫哥罗德",
+              "nx": 0.25488,
+              "ny": 0.82096
+            },
+            {
+              "nameZh": "切尔尼戈夫",
+              "nx": 0.27246,
+              "ny": 0.71419
+            },
+            {
+              "nameZh": "斯摩棱斯克",
+              "nx": 0.27376,
+              "ny": 0.75456
+            },
+            {
+              "nameZh": "弗拉基米尔",
+              "nx": 0.30111,
+              "ny": 0.77799
+            }
+          ]
+        },
+        {
+          "key": "k_denmark_1066",
+          "nameZh": "丹麦王国",
+          "colorHex": "#A83232",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "Western",
+          "capitalNx": 0.17546,
+          "capitalNy": 0.77539,
+          "cities": [
+            {
+              "nameZh": "西兰",
+              "nx": 0.17546,
+              "ny": 0.77539
+            },
+            {
+              "nameZh": "日德兰",
+              "nx": 0.16895,
+              "ny": 0.7806
+            }
+          ]
+        },
+        {
+          "key": "k_sweden_1066",
+          "nameZh": "瑞典王国",
+          "colorHex": "#35669E",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "Western",
+          "capitalNx": 0.19303,
+          "capitalNy": 0.83659,
+          "cities": [
+            {
+              "nameZh": "乌普萨拉",
+              "nx": 0.19303,
+              "ny": 0.83659
+            }
+          ]
+        },
+        {
+          "key": "k_abyssinia_1066",
+          "nameZh": "埃塞俄比亚",
+          "colorHex": "#7A6A3E",
+          "gov": "Feudal",
+          "tier": 3,
+          "arch": "MENA",
+          "capitalNx": 0.34147,
+          "capitalNy": 0.21549,
+          "cities": [
+            {
+              "nameZh": "阿克苏姆",
+              "nx": 0.34147,
+              "ny": 0.21549
+            },
+            {
+              "nameZh": "贡德尔",
+              "nx": 0.33691,
+              "ny": 0.2194
+            }
+          ]
+        },
+        {
+          "key": "k_ghana_1066",
+          "nameZh": "加纳与加奥",
+          "colorHex": "#C48A34",
+          "gov": "Tribal",
+          "tier": 3,
+          "arch": "Steppe",
+          "capitalNx": 0.11882,
+          "capitalNy": 0.24935,
+          "cities": [
+            {
+              "nameZh": "高",
+              "nx": 0.11882,
+              "ny": 0.24935
+            },
+            {
+              "nameZh": "卡内姆",
+              "nx": 0.20345,
+              "ny": 0.22852
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

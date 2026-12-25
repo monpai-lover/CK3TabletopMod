@@ -1,0 +1,2889 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Text;
+using HarmonyLib;
+using UnityEngine;
+
+namespace CK3TabletopMod
+{
+    public sealed class WanguoMetaEvent
+    {
+        public int Year;
+        public string Kind = string.Empty;
+        public string SummaryZh = string.Empty;
+        public long RelatedId = -1L;
+    }
+
+    public sealed class WanguoReligionRecord
+    {
+        public long ReligionId;
+        public string Name = string.Empty;
+        public int NamingStyle;
+        public string RelTypeKey = "ances";
+        public string RelTypeZh = string.Empty;
+        public string RelTypeDescZh = string.Empty;
+        public int FoundedYear;
+        public long FounderActorId = -1L;
+        public string FounderName = string.Empty;
+        public long HolyCityId = -1L;
+        public string HolyCityName = string.Empty;
+        public long HeadActorId = -1L;
+        public string HeadName = string.Empty;
+        public string HeadTitleZh = string.Empty;
+        public long SeeRealmId = -1L;
+        public string SeeRealmName = string.Empty;
+        public string[] Doctrines = new string[7];
+        public string[] Rules = new string[7];
+        public int ToleranceScore = 50;
+        public int ZealScore = 50;
+        public List<WanguoMetaEvent> Events = new List<WanguoMetaEvent>(8);
+    }
+
+    public sealed class WanguoLanguageRecord
+    {
+        public long LanguageId;
+        public string Name = string.Empty;
+        public int NamingStyle;
+        public string FamilyZh = string.Empty;
+        public string ScriptName = string.Empty;
+        public string ScriptTypeKey = "ideograph";
+        public string ScriptTypeZh = string.Empty;
+        public string ScriptEffectZh = string.Empty;
+        public string ParentScript = string.Empty;
+        public string ScriptColorHex = "D4AF37";
+        public int FoundedYear;
+        public long FounderActorId = -1L;
+        public string FounderName = string.Empty;
+        public int LiteracyPct = 35;
+        public int LinguaFrancaRank = 1;
+        public int ReformCount;
+        public List<WanguoMetaEvent> Events = new List<WanguoMetaEvent>(8);
+    }
+
+    public sealed class WanguoCultureRecord
+    {
+        public long CultureId;
+        public string Name = string.Empty;
+        public int NamingStyle;
+        public string CivSphereZh = string.Empty;
+        public string CultureCircleZh = string.Empty;
+        public string EthnicityName = string.Empty;
+        public string EthosZh = string.Empty;
+        public string GovTendencyZh = string.Empty;
+        public string NamingSampleZh = string.Empty;
+        public string PrimaryScriptZh = string.Empty;
+        public int FoundedYear;
+        public long FounderActorId = -1L;
+        public string FounderName = string.Empty;
+        public int AssimilationPct = 70;
+        public int LiteracyPct = 40;
+        public int EthosIdx;
+        public string[] Traditions = new string[3];
+        public int HybridCount;
+        public List<WanguoMetaEvent> Events = new List<WanguoMetaEvent>(8);
+    }
+
+    public sealed class KinLanguageInfo
+    {
+        public long LanguageId;
+        public string Name = string.Empty;
+        public string ScriptName = string.Empty;
+        public int ComprehensionPct;
+        public string RelationZh = string.Empty;
+    }
+
+    public sealed class ScriptLegendEntry
+    {
+        public string ScriptName = string.Empty;
+        public string ScriptTypeZh = string.Empty;
+        public Color32 Color;
+        public int Pop;
+        public float WorldShare;
+    }
+
+    /// <summary>
+    /// Wanguo-Aligned Meta Systems for WorldBox Religions, Languages/Scripts &amp; Cultures.
+    /// - Replaces vanilla gibberish Religion &amp; Language names via cultural 1:1 pools.
+    /// - Provides full 7-slot Doctrine &amp; 7-slot Rule reform engines, 8 native script families + script reform,
+    ///   cross-language mutual intelligibility (同文圈 100% / 母子文字 70% / 同语系 40%),
+    ///   and rich cultural ethos/literacy/assimilation records persisted in map_stats["ck3_wanguo_meta_v1"].
+    /// </summary>
+    public static class CK3WanguoMetaSystem
+    {
+        private const string KeyMetaMapStats = "ck3_wanguo_meta_v1";
+        private const string KeyKingdomEthnicPolicy = "ck3_eth_policy";
+        private const string KeyCityAssimilationPct = "ck3_eth_assim";
+        private const int MaxSavedEntriesPerType = 64;
+        private const int MaxSavedEventsPerEntry = 16;
+
+        public const int EthnicPolicyIntegrate = 0;   // 怀柔融汇（稳步同化）
+        public const int EthnicPolicyAutonomy = 1;    // 羁縻自治（宽容减乱）
+        public const int EthnicPolicyForceAssim = 2;  // 迁民同化（极速同化）
+
+        private static readonly MethodInfo CitySetCultureMethod = AccessTools.Method(typeof(City), "setCulture", new Type[] { typeof(Culture) });
+        private static readonly MethodInfo CitySetLanguageMethod = AccessTools.Method(typeof(City), "setLanguage", new Type[] { typeof(Language) });
+
+        public static readonly string[] CultureEthosNamesZh =
+        {
+            "礼乐文治", "尚武兵家", "商贸通海", "官僚集权", "游牧骑射", "灵修教化"
+        };
+
+        public static readonly string[] CultureEthosEffectsZh =
+        {
+            "天命稳固 +1/年 · 直辖上限 +1 · 同文化圈外交 +6",
+            "全城征兵上限 +18% · 战功威望显著提升",
+            "王国税收 +15% · 民众识字率 +8%",
+            "直辖上限 +1 · 全境城邑动荡 -3/年",
+            "全城征兵上限 +22% · 旷野机动与掠阵占优",
+            "宗教宽容 +12 · 识字率 +10% · 动荡 -4/年"
+        };
+
+        public static readonly string[] CultureTraditionOptions =
+        {
+            "科举取士", "府兵寓农", "丝路行商", "书院兴学", "海防船政",
+            "羁縻怀柔", "世家门阀", "铁甲重骑", "水利农耕", "万国译馆"
+        };
+
+        private static readonly Dictionary<string, string> CultureTraditionEffects = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            { "科举取士", "直辖上限 +1 · 识字率 +8%" },
+            { "府兵寓农", "全城兵额 +15% · 城邑动荡 -2/年" },
+            { "丝路行商", "王国税收 +12% · 外邦外交 +4" },
+            { "书院兴学", "识字率 +12% · 民族同化 +25%" },
+            { "海防船政", "王国税收 +10% · 全城兵额 +8%" },
+            { "羁縻怀柔", "异族城邑动荡 -4/年 · 异邦好感 +5" },
+            { "世家门阀", "封臣与同族好感 +8 · 家族声望提升" },
+            { "铁甲重骑", "全城兵额 +20% · 维护税负 -5%" },
+            { "水利农耕", "王国税收 +10% · 城邑动荡 -2/年" },
+            { "万国译馆", "跨语外交好感 +6 · 识字率 +8%" }
+        };
+
+        public static int StateVersion { get; private set; }
+
+        public static readonly string[] DoctrineSlotLabelsZh =
+        {
+            "神意", "来世", "经典", "祭祀", "对待异教", "政教", "教会组织"
+        };
+
+        public static readonly string[] RuleSlotLabelsZh =
+        {
+            "婚姻", "离婚", "教士", "女性", "近亲", "饮食", "传播"
+        };
+
+        private static readonly Dictionary<long, WanguoReligionRecord> Religions = new Dictionary<long, WanguoReligionRecord>(32);
+        private static readonly Dictionary<long, WanguoLanguageRecord> Languages = new Dictionary<long, WanguoLanguageRecord>(32);
+        private static readonly Dictionary<long, WanguoCultureRecord> Cultures = new Dictionary<long, WanguoCultureRecord>(32);
+        private static readonly HashSet<string> UsedReligionNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private static readonly HashSet<string> UsedLanguageNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        private static bool _loaded;
+        private static bool _worldSynced;
+
+        // =====================================================================
+        // Religion Tables (5 Types, 7 Doctrine Slots, 7 Rule Slots)
+        // =====================================================================
+
+        private static readonly string[][] DoctrineOptions =
+        {
+            // 0 神意
+            new[] { "天命", "预定", "宇宙循环", "神谕", "自然之道" },
+            // 1 来世
+            new[] { "末日审判", "轮回", "祖灵", "冥界", "寂灭" },
+            // 2 经典
+            new[] { "口传", "唯读圣语", "译经", "封经" },
+            // 3 祭祀
+            new[] { "祈祷", "牲祭", "斋戒", "冥想", "礼乐教化", "朝圣", "圣像艺术", "行善济世" },
+            // 4 对待异教
+            new[] { "圣战", "传教热忱", "护教", "宽容共存", "和平主义", "异端审判", "异教税" },
+            // 5 政教
+            new[] { "神授君权", "教权至上", "政教合一", "政教分离" },
+            // 6 教会组织
+            new[] { "教阶制", "会众自治", "神职世袭", "什一税", "武僧修会", "萨满" }
+        };
+
+        private static readonly string[][] RuleOptions =
+        {
+            // 0 婚姻
+            new[] { "一夫一妻", "纳妾制", "一夫多妻", "贵族联姻优先" },
+            // 1 离婚
+            new[] { "严禁离婚", "教廷准许", "七出休妻", "合意和离" },
+            // 2 教士
+            new[] { "神职独身", "允许娶妻", "世袭祭司", "科举任官" },
+            // 3 女性
+            new[] { "男主外女主内", "男女平等", "女祭司尊崇", "严格闺训" },
+            // 4 近亲
+            new[] { "禁绝近亲", "表亲可婚", "宗室通婚", "同姓不婚" },
+            // 5 饮食
+            new[] { "无特别戒律", "严禁酒肉", "素食净口", "斋月禁食" },
+            // 6 传播
+            new[] { "积极宣教", "随商路远播", "唯限本族", "典籍教化" }
+        };
+
+        private static readonly Dictionary<string, string> DoctrineEffects = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            // 0 神意
+            { "天命", "以德配天，盛世天命稳固，暴政则民心离心" },
+            { "预定", "命数已定，信徒战意坚韧、无畏生死" },
+            { "宇宙循环", "兴衰有常，动荡恢复加快，容忍异见" },
+            { "神谕", "先知降谕，关键决策提升威望与号召" },
+            { "自然之道", "顺应山川四时，城邑民生和谐、少生苛政" },
+            // 1 来世
+            { "末日审判", "善恶终报，传教热情高涨、律法森严" },
+            { "轮回", "因果报应，民间安分守己、宽容度提升" },
+            { "祖灵", "慎终追远，宗族凝聚力与家族声望大增" },
+            { "冥界", "敬畏幽冥，重葬礼祭器与武士荣光" },
+            { "寂灭", "超脱尘网，消弭奢靡与宫廷争端" },
+            // 2 经典
+            { "口传", "师徒口耳相传，草原与边地传播极快" },
+            { "唯读圣语", "圣典不可轻译，正统统一但识字门槛高" },
+            { "译经", "广译典籍入俗语，大幅提升区域识字率" },
+            { "封经", "经义定型不可篡改，极难分裂出异端" },
+            // 3 祭祀
+            { "祈祷", "朝夕祷告，稳定城乡民心与信仰纯度" },
+            { "牲祭", "太牢血祭，出征前鼓舞士气与军团战力" },
+            { "斋戒", "克己清修，饥荒与战时损耗减轻" },
+            { "冥想", "禅修悟道，增进学者智慧与君主心性" },
+            { "礼乐教化", "制礼作乐，长久提升天命合法性与文治" },
+            { "朝圣", "四方朝拜圣城，繁荣商路并聚拢财富" },
+            { "圣像艺术", "金碧圣堂，奇观与文化声望卓著" },
+            { "行善济世", "施粥济贫，显著缓和城邑动荡与起义风险" },
+            // 4 对待异教
+            { "圣战", "对外扩张战意澎湃，但异教领地动荡加剧" },
+            { "传教热忱", "主动遣使布道，新占城邑改宗迅速" },
+            { "护教", "固守正统，抵御外教渗透能力极强" },
+            { "宽容共存", "兼容并包，异教城邑动荡减半、商贸兴盛" },
+            { "和平主义", "厌战尚和，国内繁荣度与人口增长优异" },
+            { "异端审判", "严厉肃清异端，信仰极纯但易生苛暴" },
+            { "异教税", "容许异教居留并征丁税，充盈国库收入" },
+            // 5 政教
+            { "神授君权", "君权受命于天，王权与正统性获得加持" },
+            { "教权至上", "圣座凌驾世俗，宗教领袖号令天下诸王" },
+            { "政教合一", "君主兼领教权，战时动员与集权极强" },
+            { "政教分离", "俗权治国、教团治心，多元文化稳定共处" },
+            // 6 教会组织
+            { "教阶制", "严密主教体系，跨国协同与统筹力极强" },
+            { "会众自治", "地方教团自主，极难被一击瓦解" },
+            { "神职世袭", "祭司家族世代掌礼，与世家门第紧密共生" },
+            { "什一税", "岁收十一供养圣座，宗教财富与赈济充沛" },
+            { "武僧修会", "武装修士戍边护法，显著增强精锐兵源" },
+            { "萨满", "部族巫祝沟通天地，契合游牧与山林部众" }
+        };
+
+        private static readonly Dictionary<string, string> RuleEffects = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            { "一夫一妻", "嫡庶分明，王位继承秩序稳固" },
+            { "纳妾制", "宗室子嗣繁盛，减少绝嗣风险" },
+            { "一夫多妻", "贵族联姻网络广布，易结多方盟约" },
+            { "贵族联姻优先", "世家声望增益，门第阶层壁垒森严" },
+            { "严禁离婚", "王室盟约长久稳固，难以单方撕毁" },
+            { "教廷准许", "须经圣座裁可，维系教权调停威望" },
+            { "七出休妻", "宗法家长制严明，家族秩序井然" },
+            { "合意和离", "民间婚俗开明，减少豪门私怨" },
+            { "神职独身", "教产归属圣座，杜绝神职世袭割据" },
+            { "允许娶妻", "教士融入乡里，传道与育人更亲民" },
+            { "世袭祭司", "礼官宗脉世代相承，典章不易散佚" },
+            { "科举任官", "礼部儒官选贤任能，文治效率卓著" },
+            { "男主外女主内", "传统宗法分工，兵农秩序稳定" },
+            { "男女平等", "贤才不拘性别，名臣与统帅辈出" },
+            { "女祭司尊崇", "女巫与圣女掌礼，宫廷外交柔和长久" },
+            { "严格闺训", "礼防严苛，宗族血统审查极严" },
+            { "禁绝近亲", "杜绝血统隐患，推动跨家族广结姻亲" },
+            { "表亲可婚", "亲上加亲，稳固姑舅世家联盟" },
+            { "宗室通婚", "王室血脉纯化，天命声望凝聚" },
+            { "同姓不婚", "礼法明定异姓通婚，广纳四方豪族" },
+            { "无特别戒律", "饮膳兼容四方，商旅往来无碍" },
+            { "严禁酒肉", "清心寡欲，军纪严明且少生靡费" },
+            { "素食净口", "慈悲戒杀，粮食消耗缓和、民风温和" },
+            { "斋月禁食", "岁时同守斋戒，极大增强信徒认同感" },
+            { "积极宣教", "四方遣使传法，边境改宗速率大增" },
+            { "随商路远播", "商队所至皆闻教义，海陆通商共兴" },
+            { "唯限本族", "信仰与民族紧锁，对外保守但内部极固" },
+            { "典籍教化", "以书院经学化民，识字率与文风俱兴" }
+        };
+
+        // 8 Cultural Religion Name Pools
+        private static readonly string[][] ReligionNamePools =
+        {
+            new[] { "昊天礼教", "太一玄道", "儒宗道统", "中州天道", "紫微星教", "九鼎礼宗", "清静玄门", "仁义正宗" },
+            new[] { "圣光正教", "十字公教", "至高圣约", "天启圣宗", "骑士圣道", "曙光正统", "金冕圣教", "圣杯宗" },
+            new[] { "东正圣宗", "普世正教", "君堡圣光", "圣索菲亚宗", "希腊正统", "双鹰圣道", "罗斯正教", "圣像正宗" },
+            new[] { "新月正信", "天房圣道", "先知正宗", "拜火圣光", "明火真教", "绿洲圣训", "星月正统", "圣泉清真" },
+            new[] { "神道八百万", "天照神宗", "扶桑古道", "镇护佛宗", "苇原礼教", "出云神道", "修验山宗", "净土禅宗" },
+            new[] { "长生天教", "苍狼萨满", "金帐天道", "大漠火宗", "白鹿圣灵", "穹庐巫道", "日月天宗", "草原真灵" },
+            new[] { "梵天正法", "吠陀古教", "莲华佛宗", "毗湿奴正道", "湿婆圣宗", "妙法禅道", "恒河正统", "轮回圣教" },
+            new[] { "上座佛宗", "白象正法", "吴哥神王教", "金塔佛道", "南海梵宗", "湄公圣道", "山海祖灵", "真腊古教" }
+        };
+
+        // 8 Cultural Language Name Pools & Families
+        private static readonly string[][] LanguageNamePools =
+        {
+            new[] { "华夏雅言", "中州官话", "关陇古音", "吴越清音", "齐鲁雅语", "荆楚方言", "巴蜀古语", "燕赵北音" },
+            new[] { "拉丁古语", "法兰克语", "莱茵日耳曼语", "不列颠语", "伊比利亚语", "伦巴第语", "诺曼古语", "高卢雅言" },
+            new[] { "希腊古语", "东罗马官话", "古罗斯语", "瓦良格语", "斯拉夫雅言", "色雷斯语", "安纳托利亚语", "拜占庭语" },
+            new[] { "阿拉伯古语", "波斯雅言", "叙利亚语", "呼罗珊语", "埃及古语", "河中商语", "安达卢斯语", "马格里布语" },
+            new[] { "大和雅言", "平安公卿语", "关东武士语", "畿内古语", "出云古音", "筑紫海语", "陆奥边语", "东海和语" },
+            new[] { "突厥古语", "蒙古草原语", "契丹语", "女真语", "鲜卑古语", "回鹘绿洲语", "钦察语", "党项西夏语" },
+            new[] { "梵文雅语", "巴利古语", "泰米尔语", "摩揭陀语", "旁遮普语", "孟加拉语", "德干古语", "古吉拉特语" },
+            new[] { "高棉古语", "大越雅言", "暹罗古语", "蒲甘缅语", "占婆海语", "爪哇宫廷语", "马来商语", "南诏古语" }
+        };
+
+        private static readonly string[] LanguageFamiliesZh =
+        {
+            "汉藏语系", "印欧·罗曼日耳曼语系", "希腊·斯拉夫语系", "闪含·波斯语系",
+            "日本语系", "阿尔泰游牧语系", "印欧·达罗毗荼语系", "南亚·壮侗语系"
+        };
+
+        private sealed class NativeScriptSpec
+        {
+            public string Name;
+            public string TypeKey;
+            public string TypeZh;
+            public string EffectZh;
+            public string ColorHex;
+            public int BaseLiteracy;
+        }
+
+        private static readonly NativeScriptSpec[] NativeScripts =
+        {
+            new NativeScriptSpec { Name = "汉字", TypeKey = "ideograph", TypeZh = "表意文字", EffectZh = "跨方言书面全通，典籍历千年不改，识字门槛较高", ColorHex = "C43630", BaseLiteracy = 36 },
+            new NativeScriptSpec { Name = "拉丁字母", TypeKey = "alphabet", TypeZh = "字母文字", EffectZh = "拼写简明易学，识字率普及快，利于律法通商", ColorHex = "3466BC", BaseLiteracy = 46 },
+            new NativeScriptSpec { Name = "希腊西里尔", TypeKey = "alphabet", TypeZh = "字母文字", EffectZh = "宫廷与东正典籍通用，易于教化北方诸邦", ColorHex = "8A42A8", BaseLiteracy = 44 },
+            new NativeScriptSpec { Name = "经文字", TypeKey = "abjad", TypeZh = "辅音文字", EffectZh = "经院与绿洲商路通用，书法典雅、跨邦传信迅捷", ColorHex = "2E9A60", BaseLiteracy = 40 },
+            new NativeScriptSpec { Name = "和汉假名", TypeKey = "syllabary", TypeZh = "音节文字", EffectZh = "假名表音兼承汉籍，公卿与武士阶层皆易习得", ColorHex = "D86886", BaseLiteracy = 45 },
+            new NativeScriptSpec { Name = "回鹘蒙文", TypeKey = "alphabet", TypeZh = "字母文字", EffectZh = "纵书疾录，契合汗庭军令与大漠驿站公文", ColorHex = "D49E34", BaseLiteracy = 32 },
+            new NativeScriptSpec { Name = "梵文天城", TypeKey = "abugida", TypeZh = "音节文字", EffectZh = "音韵严整精密，适宜经典律藏与天文历算传承", ColorHex = "E07A2A", BaseLiteracy = 38 },
+            new NativeScriptSpec { Name = "高棉古文", TypeKey = "abugida", TypeZh = "音节文字", EffectZh = "碑铭瑰丽典雅，兼通中南半岛商埠与佛寺经卷", ColorHex = "2CA8A4", BaseLiteracy = 37 }
+        };
+
+        private static readonly string[] ReformedScriptNames =
+        {
+            "简体汉字", "新体拉丁字母", "标准西里尔文", "通俗经文字",
+            "新体假名", "托忒新蒙文", "通行天城文", "国语新文"
+        };
+
+        private static readonly string[] CultureEthosPool =
+        {
+            "礼乐文治 · 敬天法祖",
+            "骑士契约 · 城邦自治",
+            "紫袍正统 · 军区戍边",
+            "商路经院 · 智略尚义",
+            "武家忠义 · 雅乐物哀",
+            "骑射尚武 · 逐水长生",
+            "法轮禅韵 · 商海象阵",
+            "水乡稻作 · 山海通商"
+        };
+
+        private static readonly string[] CultureGovTendencyPool =
+        {
+            "天朝科举 / 郡县集权",
+            "封建采邑 / 商业共和",
+            "行政官僚 / 军区总督",
+            "氏族宗法 / 教团苏丹",
+            "幕府封建 / 公卿礼制",
+            "游牧汗国 / 库里台",
+            "封建王公 / 曼荼罗体系",
+            "海商王权 / 曼荼罗藩镇"
+        };
+
+        private static readonly string[] CultureNamingSamplePool =
+        {
+            "李世民 · 司马氏 · 长安",
+            "腓特烈·霍亨索伦 · 科隆",
+            "阿莱克修斯·科穆宁 · 君士坦丁",
+            "萨拉丁·阿尤布 · 巴格达",
+            "织田信长 · 源氏 · 镰仓",
+            "拔都·孛儿只斤 · 哈拉和林",
+            "阿育·孔雀 · 华氏城",
+            "阇耶跋摩·吴哥 · 升龙"
+        };
+
+        // =====================================================================
+        // Lifecycle & Persistence
+        // =====================================================================
+
+        public static void OnWorldCleared()
+        {
+            Religions.Clear();
+            Languages.Clear();
+            Cultures.Clear();
+            UsedReligionNames.Clear();
+            UsedLanguageNames.Clear();
+            _loaded = false;
+            _worldSynced = false;
+            StateVersion++;
+        }
+
+        public static void EnsureLoaded()
+        {
+            if (_loaded) return;
+            _loaded = true;
+            Religions.Clear();
+            Languages.Clear();
+            Cultures.Clear();
+            UsedReligionNames.Clear();
+            UsedLanguageNames.Clear();
+
+            if (World.world == null || World.world.map_stats == null || World.world.map_stats.custom_data == null)
+                return;
+
+            string raw;
+            World.world.map_stats.custom_data.get(KeyMetaMapStats, out raw, string.Empty);
+            if (string.IsNullOrEmpty(raw)) return;
+
+            try
+            {
+                string[] lines = raw.Split('\n');
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    string line = lines[i];
+                    if (string.IsNullOrEmpty(line) || line.Length < 4) continue;
+                    string[] p = line.Split('|');
+                    if (p.Length < 4) continue;
+
+                    string tag = p[0];
+                    if (tag == "REL" && p.Length >= 20)
+                    {
+                        long rid = ParseLong(p[1], -1L);
+                        if (rid <= 0L) continue;
+                        WanguoReligionRecord r = new WanguoReligionRecord
+                        {
+                            ReligionId = rid,
+                            Name = p[2],
+                            NamingStyle = ParseInt(p[3], 0),
+                            RelTypeKey = string.IsNullOrEmpty(p[4]) ? "ances" : p[4],
+                            RelTypeZh = p[5],
+                            RelTypeDescZh = p[6],
+                            FoundedYear = ParseInt(p[7], 1),
+                            FounderActorId = ParseLong(p[8], -1L),
+                            FounderName = p[9],
+                            HolyCityId = ParseLong(p[10], -1L),
+                            HolyCityName = p[11],
+                            HeadActorId = ParseLong(p[12], -1L),
+                            HeadName = p[13],
+                            HeadTitleZh = p[14],
+                            SeeRealmId = ParseLong(p[15], -1L),
+                            SeeRealmName = p[16],
+                            Doctrines = SplitFixedArray(p[17], 7, DoctrineOptions),
+                            Rules = SplitFixedArray(p[18], 7, RuleOptions),
+                            ToleranceScore = ParseInt(p[19], 50),
+                            ZealScore = p.Length >= 21 ? ParseInt(p[20], 50) : 50
+                        };
+                        Religions[rid] = r;
+                        if (!string.IsNullOrEmpty(r.Name)) UsedReligionNames.Add(r.Name);
+                    }
+                    else if (tag == "RE" && p.Length >= 6)
+                    {
+                        long rid = ParseLong(p[1], -1L);
+                        WanguoReligionRecord r;
+                        if (Religions.TryGetValue(rid, out r) && r != null)
+                        {
+                            r.Events.Add(new WanguoMetaEvent
+                            {
+                                Year = ParseInt(p[2], 1),
+                                Kind = p[3],
+                                SummaryZh = p[4],
+                                RelatedId = ParseLong(p[5], -1L)
+                            });
+                        }
+                    }
+                    else if (tag == "LNG" && p.Length >= 17)
+                    {
+                        long lid = ParseLong(p[1], -1L);
+                        if (lid <= 0L) continue;
+                        WanguoLanguageRecord l = new WanguoLanguageRecord
+                        {
+                            LanguageId = lid,
+                            Name = p[2],
+                            NamingStyle = ParseInt(p[3], 0),
+                            FamilyZh = p[4],
+                            ScriptName = p[5],
+                            ScriptTypeKey = string.IsNullOrEmpty(p[6]) ? "ideograph" : p[6],
+                            ScriptTypeZh = p[7],
+                            ScriptEffectZh = p[8],
+                            ParentScript = p[9],
+                            ScriptColorHex = string.IsNullOrEmpty(p[10]) ? "D4AF37" : p[10],
+                            FoundedYear = ParseInt(p[11], 1),
+                            FounderActorId = ParseLong(p[12], -1L),
+                            FounderName = p[13],
+                            LiteracyPct = ParseInt(p[14], 35),
+                            LinguaFrancaRank = ParseInt(p[15], 1),
+                            ReformCount = ParseInt(p[16], 0)
+                        };
+                        Languages[lid] = l;
+                        if (!string.IsNullOrEmpty(l.Name)) UsedLanguageNames.Add(l.Name);
+                    }
+                    else if (tag == "LE" && p.Length >= 6)
+                    {
+                        long lid = ParseLong(p[1], -1L);
+                        WanguoLanguageRecord l;
+                        if (Languages.TryGetValue(lid, out l) && l != null)
+                        {
+                            l.Events.Add(new WanguoMetaEvent
+                            {
+                                Year = ParseInt(p[2], 1),
+                                Kind = p[3],
+                                SummaryZh = p[4],
+                                RelatedId = ParseLong(p[5], -1L)
+                            });
+                        }
+                    }
+                    else if (tag == "CUL" && p.Length >= 16)
+                    {
+                        long cid = ParseLong(p[1], -1L);
+                        if (cid <= 0L) continue;
+                        int st = ParseInt(p[3], 0);
+                        int ethIdx = p.Length >= 17 ? Mathf.Clamp(ParseInt(p[16], DefaultEthosIndexForStyle(st)), 0, CultureEthosNamesZh.Length - 1) : DefaultEthosIndexForStyle(st);
+                        string[] trads = (p.Length >= 18 && !string.IsNullOrEmpty(p[17]))
+                            ? ParseTraditionsArray(p[17], st)
+                            : BuildDefaultTraditionsForStyle(st);
+                        int hyb = p.Length >= 19 ? Math.Max(0, ParseInt(p[18], 0)) : 0;
+                        WanguoCultureRecord c = new WanguoCultureRecord
+                        {
+                            CultureId = cid,
+                            Name = p[2],
+                            NamingStyle = st,
+                            CivSphereZh = p[4],
+                            CultureCircleZh = p[5],
+                            EthnicityName = p[6],
+                            EthosZh = p[7],
+                            GovTendencyZh = p[8],
+                            NamingSampleZh = p[9],
+                            PrimaryScriptZh = p[10],
+                            FoundedYear = ParseInt(p[11], 1),
+                            FounderActorId = ParseLong(p[12], -1L),
+                            FounderName = p[13],
+                            AssimilationPct = ParseInt(p[14], 70),
+                            LiteracyPct = ParseInt(p[15], 40),
+                            EthosIdx = ethIdx,
+                            Traditions = trads,
+                            HybridCount = hyb
+                        };
+                        Cultures[cid] = c;
+                    }
+                    else if (tag == "CE" && p.Length >= 6)
+                    {
+                        long cid = ParseLong(p[1], -1L);
+                        WanguoCultureRecord c;
+                        if (Cultures.TryGetValue(cid, out c) && c != null)
+                        {
+                            c.Events.Add(new WanguoMetaEvent
+                            {
+                                Year = ParseInt(p[2], 1),
+                                Kind = p[3],
+                                SummaryZh = p[4],
+                                RelatedId = ParseLong(p[5], -1L)
+                            });
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[CK3TabletopMod] Failed loading ck3_wanguo_meta_v1: " + ex.Message);
+            }
+            StateVersion++;
+        }
+
+        public static void OnWorldReadySync()
+        {
+            if (!TabletopConfig.Enabled || World.world == null) return;
+            EnsureLoaded();
+            if (_worldSynced) return;
+            _worldSynced = true;
+
+            try
+            {
+                // 1. Sync & migrate Religions (smoothly fix ASCII gibberish AND mismatched Huaxia names)
+                if (World.world.religions != null && World.world.religions.list != null)
+                {
+                    List<Religion> list = World.world.religions.list;
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        Religion r = list[i];
+                        if (r == null || !r.isAlive() || r.data == null) continue;
+                        int style = ResolveStyleForReligion(r);
+                        bool mismatched = !r.data.custom_name && (IsAsciiOnly(r.name) || IsMismatchedHuaxiaReligionName(r.name, style));
+                        if (mismatched)
+                        {
+                            string nm = GenerateCulturalReligionName(style, r.id);
+                            if (!string.IsNullOrEmpty(nm)) r.setName(nm, pTrack: false);
+                        }
+                        WanguoReligionRecord rec = GetOrCreateReligion(r);
+                        if (rec != null && rec.NamingStyle != style && !r.data.custom_name)
+                        {
+                            string tk, tz, td, ht;
+                            ResolveReligionTypeForStyle(style, r.id, out tk, out tz, out td, out ht);
+                            rec.NamingStyle = style;
+                            rec.Name = r.name ?? rec.Name;
+                            rec.RelTypeKey = tk;
+                            rec.RelTypeZh = tz;
+                            rec.RelTypeDescZh = td;
+                            rec.HeadTitleZh = ht;
+                        }
+                    }
+                }
+
+                // 2. Sync & migrate Languages (smoothly fix ASCII gibberish AND mismatched Huaxia names/scripts)
+                if (World.world.languages != null && World.world.languages.list != null)
+                {
+                    List<Language> list = World.world.languages.list;
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        Language l = list[i];
+                        if (l == null || !l.isAlive() || l.data == null) continue;
+                        Culture sampleCult;
+                        int style = ResolveStyleForLanguage(l, out sampleCult);
+                        bool mismatched = !l.data.custom_name && (IsAsciiOnly(l.name) || IsMismatchedHuaxiaLanguageName(l.name, style));
+                        if (mismatched)
+                        {
+                            string nm = GenerateCulturalLanguageName(style, sampleCult, l.id);
+                            if (!string.IsNullOrEmpty(nm)) l.setName(nm, pTrack: false);
+                        }
+                        WanguoLanguageRecord rec = GetOrCreateLanguage(l);
+                        if (rec != null && rec.NamingStyle != style && rec.ReformCount == 0 && !l.data.custom_name)
+                        {
+                            int s = Mathf.Clamp(style, 0, CK3DynastySystem.StyleCount - 1);
+                            NativeScriptSpec spec = NativeScripts[s];
+                            rec.NamingStyle = s;
+                            rec.Name = l.name ?? rec.Name;
+                            rec.FamilyZh = LanguageFamiliesZh[s];
+                            rec.ScriptName = spec.Name;
+                            rec.ScriptTypeKey = spec.TypeKey;
+                            rec.ScriptTypeZh = spec.TypeZh;
+                            rec.ScriptEffectZh = spec.EffectZh;
+                            rec.ScriptColorHex = spec.ColorHex;
+                            rec.LiteracyPct = ComputeLanguageLiteracy(l, rec);
+                        }
+                    }
+                }
+
+                // 3. Sync Cultures
+                if (World.world.cultures != null && World.world.cultures.list != null)
+                {
+                    List<Culture> list = World.world.cultures.list;
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        Culture c = list[i];
+                        if (c == null || !c.isAlive() || c.data == null) continue;
+                        GetOrCreateCulture(c);
+                    }
+                }
+
+                RefreshLinguaFrancaRanks();
+                StateVersion++;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[CK3TabletopMod] CK3WanguoMetaSystem.OnWorldReadySync warning: " + ex.Message);
+            }
+        }
+
+        public static void YearlyTick()
+        {
+            if (!TabletopConfig.Enabled || World.world == null) return;
+            EnsureLoaded();
+            if (!_worldSynced) OnWorldReadySync();
+
+            try
+            {
+                int curYear = Date.getCurrentYear();
+
+                // 1. Refresh Religions (holy city owner, religious head succession)
+                if (World.world.religions != null && World.world.religions.list != null)
+                {
+                    List<Religion> list = World.world.religions.list;
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        Religion r = list[i];
+                        if (r == null || !r.isAlive()) continue;
+                        WanguoReligionRecord rec = GetOrCreateReligion(r);
+                        if (rec == null) continue;
+                        rec.Name = r.name ?? rec.Name;
+                        RefreshReligionHeadAndHolyCity(r, rec, curYear, logSuccession: true);
+                    }
+                }
+
+                // 2. Refresh Languages (literacy & lingua franca rank)
+                if (World.world.languages != null && World.world.languages.list != null)
+                {
+                    List<Language> list = World.world.languages.list;
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        Language l = list[i];
+                        if (l == null || !l.isAlive()) continue;
+                        WanguoLanguageRecord rec = GetOrCreateLanguage(l);
+                        if (rec == null) continue;
+                        rec.Name = l.name ?? rec.Name;
+                        rec.LiteracyPct = ComputeLanguageLiteracy(l, rec);
+                    }
+                    RefreshLinguaFrancaRanks();
+                }
+
+                // 3. Refresh Cultures (assimilation, literacy, primary script)
+                if (World.world.cultures != null && World.world.cultures.list != null)
+                {
+                    List<Culture> list = World.world.cultures.list;
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        Culture c = list[i];
+                        if (c == null || !c.isAlive()) continue;
+                        WanguoCultureRecord rec = GetOrCreateCulture(c);
+                        if (rec == null) continue;
+                        SyncCultureRecordLive(c, rec);
+                    }
+                }
+
+                // 4. Real Ethnic Assimilation & Cultural/Script Mandate Stability Tick!
+                TickCityEthnicAssimilation(curYear);
+
+                StateVersion++;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[CK3TabletopMod] CK3WanguoMetaSystem.YearlyTick warning: " + ex.Message);
+            }
+        }
+
+        public static void FlushToMapStats()
+        {
+            if (World.world == null || World.world.map_stats == null) return;
+            if (World.world.map_stats.custom_data == null) World.world.map_stats.custom_data = new SaveCustomData();
+            SaveCustomData cd = World.world.map_stats.custom_data;
+
+            if (Religions.Count == 0 && Languages.Count == 0 && Cultures.Count == 0)
+            {
+                cd.set(KeyMetaMapStats, string.Empty);
+                return;
+            }
+
+            try
+            {
+                StringBuilder sb = new StringBuilder(4096);
+
+                // 1. Religions
+                int count = 0;
+                foreach (KeyValuePair<long, WanguoReligionRecord> kv in Religions)
+                {
+                    if (count++ >= MaxSavedEntriesPerType) break;
+                    WanguoReligionRecord r = kv.Value;
+                    if (r == null || r.ReligionId <= 0L) continue;
+                    sb.Append("REL|").Append(r.ReligionId)
+                      .Append('|').Append(Esc(r.Name))
+                      .Append('|').Append(r.NamingStyle)
+                      .Append('|').Append(Esc(r.RelTypeKey))
+                      .Append('|').Append(Esc(r.RelTypeZh))
+                      .Append('|').Append(Esc(r.RelTypeDescZh))
+                      .Append('|').Append(r.FoundedYear)
+                      .Append('|').Append(r.FounderActorId)
+                      .Append('|').Append(Esc(r.FounderName))
+                      .Append('|').Append(r.HolyCityId)
+                      .Append('|').Append(Esc(r.HolyCityName))
+                      .Append('|').Append(r.HeadActorId)
+                      .Append('|').Append(Esc(r.HeadName))
+                      .Append('|').Append(Esc(r.HeadTitleZh))
+                      .Append('|').Append(r.SeeRealmId)
+                      .Append('|').Append(Esc(r.SeeRealmName))
+                      .Append('|').Append(JoinSubArray(r.Doctrines))
+                      .Append('|').Append(JoinSubArray(r.Rules))
+                      .Append('|').Append(r.ToleranceScore)
+                      .Append('|').Append(r.ZealScore)
+                      .Append('\n');
+                    AppendEventsLines(sb, "RE", r.ReligionId, r.Events);
+                }
+
+                // 2. Languages
+                count = 0;
+                foreach (KeyValuePair<long, WanguoLanguageRecord> kv in Languages)
+                {
+                    if (count++ >= MaxSavedEntriesPerType) break;
+                    WanguoLanguageRecord l = kv.Value;
+                    if (l == null || l.LanguageId <= 0L) continue;
+                    sb.Append("LNG|").Append(l.LanguageId)
+                      .Append('|').Append(Esc(l.Name))
+                      .Append('|').Append(l.NamingStyle)
+                      .Append('|').Append(Esc(l.FamilyZh))
+                      .Append('|').Append(Esc(l.ScriptName))
+                      .Append('|').Append(Esc(l.ScriptTypeKey))
+                      .Append('|').Append(Esc(l.ScriptTypeZh))
+                      .Append('|').Append(Esc(l.ScriptEffectZh))
+                      .Append('|').Append(Esc(l.ParentScript))
+                      .Append('|').Append(Esc(l.ScriptColorHex))
+                      .Append('|').Append(l.FoundedYear)
+                      .Append('|').Append(l.FounderActorId)
+                      .Append('|').Append(Esc(l.FounderName))
+                      .Append('|').Append(l.LiteracyPct)
+                      .Append('|').Append(l.LinguaFrancaRank)
+                      .Append('|').Append(l.ReformCount)
+                      .Append('\n');
+                    AppendEventsLines(sb, "LE", l.LanguageId, l.Events);
+                }
+
+                // 3. Cultures
+                count = 0;
+                foreach (KeyValuePair<long, WanguoCultureRecord> kv in Cultures)
+                {
+                    if (count++ >= MaxSavedEntriesPerType) break;
+                    WanguoCultureRecord c = kv.Value;
+                    if (c == null || c.CultureId <= 0L) continue;
+                    sb.Append("CUL|").Append(c.CultureId)
+                      .Append('|').Append(Esc(c.Name))
+                      .Append('|').Append(c.NamingStyle)
+                      .Append('|').Append(Esc(c.CivSphereZh))
+                      .Append('|').Append(Esc(c.CultureCircleZh))
+                      .Append('|').Append(Esc(c.EthnicityName))
+                      .Append('|').Append(Esc(c.EthosZh))
+                      .Append('|').Append(Esc(c.GovTendencyZh))
+                      .Append('|').Append(Esc(c.NamingSampleZh))
+                      .Append('|').Append(Esc(c.PrimaryScriptZh))
+                      .Append('|').Append(c.FoundedYear)
+                      .Append('|').Append(c.FounderActorId)
+                      .Append('|').Append(Esc(c.FounderName))
+                      .Append('|').Append(c.AssimilationPct)
+                      .Append('|').Append(c.LiteracyPct)
+                      .Append('|').Append(c.EthosIdx)
+                      .Append('|').Append(JoinSubArray(c.Traditions))
+                      .Append('|').Append(c.HybridCount)
+                      .Append('\n');
+                    AppendEventsLines(sb, "CE", c.CultureId, c.Events);
+                }
+
+                cd.set(KeyMetaMapStats, sb.ToString());
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[CK3TabletopMod] Failed flushing ck3_wanguo_meta_v1: " + ex.Message);
+            }
+        }
+
+        // =====================================================================
+        // Public Query & Interactive Reform APIs (Shared Contract)
+        // =====================================================================
+
+        public static WanguoReligionRecord GetOrCreateReligion(Religion r)
+        {
+            if (r == null || r.data == null) return null;
+            EnsureLoaded();
+
+            WanguoReligionRecord rec;
+            if (Religions.TryGetValue(r.id, out rec) && rec != null)
+            {
+                rec.Name = r.name ?? rec.Name;
+                if (rec.Doctrines == null || rec.Doctrines.Length != 7)
+                    rec.Doctrines = BuildDefaultDoctrines(rec.NamingStyle, rec.RelTypeKey, r.id);
+                if (rec.Rules == null || rec.Rules.Length != 7)
+                    rec.Rules = BuildDefaultRules(rec.NamingStyle, rec.RelTypeKey, r.id);
+                return rec;
+            }
+
+            int style = ResolveStyleForReligion(r);
+            int curYear = Date.getCurrentYear();
+            int foundedYear = r.data.created_time > 0.0
+                ? Math.Max(1, curYear - Math.Max(0, Date.getYearsSince(r.data.created_time)))
+                : Math.Max(1, curYear);
+
+            string typeKey, typeZh, typeDesc, headTitle;
+            ResolveReligionTypeForStyle(style, r.id, out typeKey, out typeZh, out typeDesc, out headTitle);
+
+            rec = new WanguoReligionRecord
+            {
+                ReligionId = r.id,
+                Name = r.name ?? GenerateCulturalReligionName(style, r.id),
+                NamingStyle = style,
+                RelTypeKey = typeKey,
+                RelTypeZh = typeZh,
+                RelTypeDescZh = typeDesc,
+                FoundedYear = foundedYear,
+                FounderActorId = r.data.creator_id,
+                FounderName = r.data.creator_name ?? string.Empty,
+                HolyCityId = r.data.creator_city_id,
+                HolyCityName = r.data.creator_city_name ?? string.Empty,
+                HeadTitleZh = headTitle,
+                SeeRealmId = r.data.creator_kingdom_id,
+                SeeRealmName = r.data.creator_kingdom_name ?? string.Empty,
+                Doctrines = BuildDefaultDoctrines(style, typeKey, r.id),
+                Rules = BuildDefaultRules(style, typeKey, r.id)
+            };
+            RecalcReligionScores(rec);
+            RefreshReligionHeadAndHolyCity(r, rec, curYear, logSuccession: false);
+
+            string founderTxt = !string.IsNullOrEmpty(rec.FounderName) ? rec.FounderName : "先贤";
+            string cityTxt = !string.IsNullOrEmpty(rec.HolyCityName) ? ("于圣城「" + rec.HolyCityName + "」") : string.Empty;
+            AddMetaEvent(rec.Events, foundedYear, "创教",
+                string.Format("{0} {1}创立【{2}】（{3}），确立七条核心教义。", founderTxt, cityTxt, rec.Name, rec.RelTypeZh),
+                rec.HolyCityId);
+
+            Religions[r.id] = rec;
+            if (!string.IsNullOrEmpty(rec.Name)) UsedReligionNames.Add(rec.Name);
+            return rec;
+        }
+
+        public static bool TryGetExistingLanguageStyle(Language l, out int style)
+        {
+            style = -1;
+            if (l == null) return false;
+            EnsureLoaded();
+            WanguoLanguageRecord rec;
+            if (Languages.TryGetValue(l.id, out rec) && rec != null && rec.NamingStyle >= 0 && rec.NamingStyle < CK3DynastySystem.StyleCount)
+            {
+                style = rec.NamingStyle;
+                return true;
+            }
+            return false;
+        }
+
+        public static WanguoLanguageRecord GetOrCreateLanguage(Language l)
+        {
+            if (l == null || l.data == null) return null;
+            EnsureLoaded();
+
+            WanguoLanguageRecord rec;
+            if (Languages.TryGetValue(l.id, out rec) && rec != null)
+            {
+                rec.Name = l.name ?? rec.Name;
+                return rec;
+            }
+
+            Culture sampleCult;
+            int style = ResolveStyleForLanguage(l, out sampleCult);
+            int s = Mathf.Clamp(style, 0, CK3DynastySystem.StyleCount - 1);
+            int curYear = Date.getCurrentYear();
+            int foundedYear = l.data.created_time > 0.0
+                ? Math.Max(1, curYear - Math.Max(0, Date.getYearsSince(l.data.created_time)))
+                : Math.Max(1, curYear);
+
+            NativeScriptSpec spec = NativeScripts[s];
+            rec = new WanguoLanguageRecord
+            {
+                LanguageId = l.id,
+                Name = l.name ?? GenerateCulturalLanguageName(s, sampleCult, l.id),
+                NamingStyle = s,
+                FamilyZh = LanguageFamiliesZh[s],
+                ScriptName = spec.Name,
+                ScriptTypeKey = spec.TypeKey,
+                ScriptTypeZh = spec.TypeZh,
+                ScriptEffectZh = spec.EffectZh,
+                ParentScript = string.Empty,
+                ScriptColorHex = spec.ColorHex,
+                FoundedYear = foundedYear,
+                FounderActorId = l.data.creator_id,
+                FounderName = l.data.creator_name ?? string.Empty,
+                LiteracyPct = spec.BaseLiteracy,
+                LinguaFrancaRank = Math.Max(1, Languages.Count + 1),
+                ReformCount = 0
+            };
+            rec.LiteracyPct = ComputeLanguageLiteracy(l, rec);
+
+            AddMetaEvent(rec.Events, foundedYear, "立文",
+                string.Format("【{0}】成形于第 {1} 年，采用{2}（{3}），归属{4}。",
+                    rec.Name, foundedYear, rec.ScriptName, rec.ScriptTypeZh, rec.FamilyZh),
+                l.data.creator_kingdom_id);
+
+            Languages[l.id] = rec;
+            if (!string.IsNullOrEmpty(rec.Name)) UsedLanguageNames.Add(rec.Name);
+            return rec;
+        }
+
+        public static WanguoCultureRecord GetOrCreateCulture(Culture c)
+        {
+            if (c == null || c.data == null) return null;
+            EnsureLoaded();
+
+            WanguoCultureRecord rec;
+            if (Cultures.TryGetValue(c.id, out rec) && rec != null)
+            {
+                SyncCultureRecordLive(c, rec);
+                return rec;
+            }
+
+            int style = CK3DynastySystem.GetOrAssignCultureNamingStyle(c, null);
+            int s = Mathf.Clamp(style, 0, CK3DynastySystem.StyleCount - 1);
+            int curYear = Date.getCurrentYear();
+            int foundedYear = c.data.created_time > 0.0
+                ? Math.Max(1, curYear - Math.Max(0, Date.getYearsSince(c.data.created_time)))
+                : Math.Max(1, curYear);
+
+            rec = new WanguoCultureRecord
+            {
+                CultureId = c.id,
+                Name = c.name ?? string.Empty,
+                NamingStyle = s,
+                CivSphereZh = CK3DynastySystem.GetNamingStyleLabelZh(s),
+                CultureCircleZh = CK3DynastySystem.GetCultureCircleName(s),
+                EthnicityName = CK3DynastySystem.GetOrAssignEthnicityName(c, null),
+                EthosIdx = DefaultEthosIndexForStyle(s),
+                EthosZh = CultureEthosPool[s],
+                GovTendencyZh = CultureGovTendencyPool[s],
+                NamingSampleZh = CultureNamingSamplePool[s],
+                PrimaryScriptZh = NativeScripts[s].Name,
+                FoundedYear = foundedYear,
+                FounderActorId = c.data.creator_id,
+                FounderName = c.data.creator_name ?? string.Empty,
+                AssimilationPct = 75,
+                LiteracyPct = NativeScripts[s].BaseLiteracy,
+                Traditions = BuildDefaultTraditionsForStyle(s),
+                HybridCount = 0
+            };
+            SyncCultureRecordLive(c, rec);
+
+            AddMetaEvent(rec.Events, foundedYear, "肇化",
+                string.Format("【{0}】兴起于第 {1} 年，属{2}，主体民族为{3}，推行{4}。",
+                    rec.Name, foundedYear, rec.CultureCircleZh, rec.EthnicityName, rec.PrimaryScriptZh),
+                c.data.creator_kingdom_id);
+
+            Cultures[c.id] = rec;
+            return rec;
+        }
+
+        public static string GetCultureTraditionEffectZh(string tradName)
+        {
+            if (string.IsNullOrEmpty(tradName)) return "传统技艺";
+            string eff;
+            return CultureTraditionEffects.TryGetValue(tradName, out eff) ? eff : "文化传统加持";
+        }
+
+        public static string GetCultureEthosNameZh(int ethosIdx)
+        {
+            return CultureEthosNamesZh[Mathf.Clamp(ethosIdx, 0, CultureEthosNamesZh.Length - 1)];
+        }
+
+        public static string GetCultureEthosEffectZh(int ethosIdx)
+        {
+            return CultureEthosEffectsZh[Mathf.Clamp(ethosIdx, 0, CultureEthosEffectsZh.Length - 1)];
+        }
+
+        public static string GetScriptGameplayBuffTagZh(string scriptTypeKey)
+        {
+            switch (scriptTypeKey)
+            {
+                case "ideograph": return "+1直辖上限 · 同文城-3动荡 · 天命+1/年";
+                case "alphabet":  return "+10%识字率 · +8%王国税收 · 同文外交+12";
+                case "abjad":     return "+12%商路税收 · 传教加速 · 同文外交+12";
+                case "syllabary":
+                case "abugida":   return "+35%民族同化 · 城邑-2动荡 · 同文外交+12";
+                default:          return "+6%税收 · 典籍传承";
+            }
+        }
+
+        public static string GetReligionDerivedBuffSummaryZh(WanguoReligionRecord rec)
+        {
+            if (rec == null || rec.Doctrines == null) return "传统祭礼";
+            List<string> tags = new List<string>(4);
+            if (rec.ToleranceScore >= 68) tags.Add("异教动荡-50%");
+            else if (rec.ToleranceScore <= 30) tags.Add("异教动荡+3");
+            if (HasReligionDoctrine(rec, "武僧修会")) tags.Add("兵额+15%");
+            if (HasReligionDoctrine(rec, "圣战") || HasReligionDoctrine(rec, "牲祭")) tags.Add("兵额+10%");
+            if (HasReligionDoctrine(rec, "和平主义")) tags.Add("兵额-12% · 动荡-3");
+            if (HasReligionDoctrine(rec, "什一税") || HasReligionDoctrine(rec, "异教税")) tags.Add("税收+8%");
+            if (HasReligionDoctrine(rec, "礼乐教化") || HasReligionDoctrine(rec, "神授君权")) tags.Add("天命稳固");
+            if (HasReligionDoctrine(rec, "行善济世")) tags.Add("动荡-2");
+            return tags.Count > 0 ? string.Join(" · ", tags.ToArray()) : "平稳教化";
+        }
+
+        public static string GetCultureDerivedBuffSummaryZh(WanguoCultureRecord rec)
+        {
+            if (rec == null) return "常规文化";
+            List<string> tags = new List<string>(4);
+            tags.Add(GetCultureEthosNameZh(rec.EthosIdx));
+            if (rec.Traditions != null)
+            {
+                for (int i = 0; i < rec.Traditions.Length; i++)
+                {
+                    if (!string.IsNullOrEmpty(rec.Traditions[i])) tags.Add(rec.Traditions[i]);
+                }
+            }
+            return string.Join(" · ", tags.ToArray());
+        }
+
+        public static string GetRealmCulturalBuffSummaryZh(Kingdom k)
+        {
+            if (k == null || !k.isAlive()) return string.Empty;
+            List<string> parts = new List<string>(5);
+            int cap = GetCultureCityCapBonus(k);
+            if (cap != 0) parts.Add(string.Format("直辖{0:+#;-#;0}", cap));
+            float tax = GetCultureScriptTaxMultiplier(k);
+            int taxPct = Mathf.RoundToInt((tax - 1.0f) * 100f);
+            if (taxPct != 0) parts.Add(string.Format("税{0:+#;-#;0}%", taxPct));
+            float war = GetCultureReligionWarriorMultiplier(k);
+            int warPct = Mathf.RoundToInt((war - 1.0f) * 100f);
+            if (warPct != 0) parts.Add(string.Format("兵{0:+#;-#;0}%", warPct));
+            parts.Add(GetEthnicPolicyLabelZh(GetEthnicPolicy(k)));
+            return string.Join(" · ", parts.ToArray());
+        }
+
+        // =====================================================================
+        // Interactive Culture Ethos / Tradition / Hybridize & Adopt-Script APIs
+        // =====================================================================
+
+        public static bool CycleCultureEthos(Culture c, out string msg)
+        {
+            msg = string.Empty;
+            if (c == null || !c.isAlive()) { msg = "文化对象无效"; return false; }
+            WanguoCultureRecord rec = GetOrCreateCulture(c);
+            if (rec == null) return false;
+            int prev = rec.EthosIdx;
+            rec.EthosIdx = (rec.EthosIdx + 1) % CultureEthosNamesZh.Length;
+            rec.EthosZh = GetCultureEthosNameZh(rec.EthosIdx) + " · " + CultureEthosPool[Mathf.Clamp(rec.NamingStyle, 0, CultureEthosPool.Length - 1)].Split('·')[0].Trim();
+            int yr = Date.getCurrentYear();
+            AddMetaEvent(rec.Events, yr, "理念革新",
+                string.Format("文化核心理念由「{0}」转向「{1}」（{2}）。",
+                    GetCultureEthosNameZh(prev), GetCultureEthosNameZh(rec.EthosIdx), GetCultureEthosEffectZh(rec.EthosIdx)),
+                c.data != null ? c.data.creator_kingdom_id : -1L);
+            StateVersion++;
+            CK3InstitutionSystem.NotifyExternalStateChanged();
+            msg = string.Format("◆ 【{0}】文明理念调整为「{1}」：{2}", rec.Name, GetCultureEthosNameZh(rec.EthosIdx), GetCultureEthosEffectZh(rec.EthosIdx));
+            return true;
+        }
+
+        public static bool CycleCultureTradition(Culture c, int slotIndex, out string msg)
+        {
+            msg = string.Empty;
+            if (c == null || !c.isAlive() || slotIndex < 0 || slotIndex >= 3) { msg = "无效的文化传统槽位"; return false; }
+            WanguoCultureRecord rec = GetOrCreateCulture(c);
+            if (rec == null) return false;
+            if (rec.Traditions == null || rec.Traditions.Length != 3) rec.Traditions = BuildDefaultTraditionsForStyle(rec.NamingStyle);
+
+            string cur = rec.Traditions[slotIndex];
+            int idx = Array.IndexOf(CultureTraditionOptions, cur);
+            string next = cur;
+            for (int step = 1; step <= CultureTraditionOptions.Length; step++)
+            {
+                string cand = CultureTraditionOptions[(Math.Max(0, idx) + step) % CultureTraditionOptions.Length];
+                bool dup = false;
+                for (int j = 0; j < 3; j++) if (j != slotIndex && rec.Traditions[j] == cand) { dup = true; break; }
+                if (!dup) { next = cand; break; }
+            }
+            rec.Traditions[slotIndex] = next;
+            rec.LiteracyPct = ComputeCultureLiteracy(c, rec);
+            int yr = Date.getCurrentYear();
+            AddMetaEvent(rec.Events, yr, "传统革新",
+                string.Format("第 {0} 槽文化传统由「{1}」改为「{2}」（{3}）。", slotIndex + 1, cur, next, GetCultureTraditionEffectZh(next)),
+                c.data != null ? c.data.creator_kingdom_id : -1L);
+            StateVersion++;
+            CK3InstitutionSystem.NotifyExternalStateChanged();
+            msg = string.Format("◆ 【{0}】文化传统 →「{1}」（{2}）", rec.Name, next, GetCultureTraditionEffectZh(next));
+            return true;
+        }
+
+        public static bool TryHybridizeCulture(Culture c, out string msg)
+        {
+            msg = string.Empty;
+            if (c == null || !c.isAlive()) { msg = "文化对象无效"; return false; }
+            WanguoCultureRecord rec = GetOrCreateCulture(c);
+            if (rec == null) return false;
+            if (rec.HybridCount >= 3)
+            {
+                msg = string.Format("【{0}】已经历 {1} 次兼收并蓄融合，文化底蕴臻于大成。", rec.Name, rec.HybridCount);
+                return false;
+            }
+            rec.HybridCount++;
+            if (rec.Traditions == null || rec.Traditions.Length != 3) rec.Traditions = BuildDefaultTraditionsForStyle(rec.NamingStyle);
+            // Grant inclusive scholarly/diplomatic bonus tradition on hybridization
+            if (!HasCultureTradition(rec, "羁縻怀柔")) rec.Traditions[2] = "羁縻怀柔";
+            else if (!HasCultureTradition(rec, "万国译馆")) rec.Traditions[2] = "万国译馆";
+            rec.AssimilationPct = Math.Min(100, rec.AssimilationPct + 12);
+            rec.LiteracyPct = Math.Min(98, rec.LiteracyPct + 8);
+            int yr = Date.getCurrentYear();
+            AddMetaEvent(rec.Events, yr, "文化融合",
+                string.Format("第 {0} 年推行第 {1} 次兼收融合，汲取异域礼法，同化度与识字率显著提升！", yr, rec.HybridCount),
+                c.data != null ? c.data.creator_kingdom_id : -1L);
+            StateVersion++;
+            CK3InstitutionSystem.NotifyExternalStateChanged();
+            msg = string.Format("◆ 【{0}】推行文化融合成功！已融入「{1}」传统（同化 {2}% · 识字 {3}%）", rec.Name, rec.Traditions[2], rec.AssimilationPct, rec.LiteracyPct);
+            return true;
+        }
+
+        public static bool TryAdoptWorldLinguaFrancaScript(Language l, out string msg)
+        {
+            msg = string.Empty;
+            if (l == null || !l.isAlive() || World.world == null || World.world.languages == null) { msg = "语言对象无效"; return false; }
+            WanguoLanguageRecord self = GetOrCreateLanguage(l);
+            if (self == null) return false;
+
+            WanguoLanguageRecord topRec = null;
+            List<Language> all = World.world.languages.list;
+            for (int i = 0; i < all.Count; i++)
+            {
+                Language other = all[i];
+                if (other == null || !other.isAlive() || other.id == l.id) continue;
+                WanguoLanguageRecord oRec = GetOrCreateLanguage(other);
+                if (oRec == null) continue;
+                if (topRec == null || oRec.LinguaFrancaRank < topRec.LinguaFrancaRank) topRec = oRec;
+            }
+            if (topRec == null || string.Equals(topRec.ScriptName, self.ScriptName, StringComparison.Ordinal))
+            {
+                msg = string.Format("【{0}】已采用世界最通行文字「{1}」，无需改换书体。", self.Name, self.ScriptName);
+                return false;
+            }
+
+            string oldScript = self.ScriptName;
+            self.ParentScript = oldScript;
+            self.ScriptName = topRec.ScriptName;
+            self.ScriptTypeKey = topRec.ScriptTypeKey;
+            self.ScriptTypeZh = topRec.ScriptTypeZh;
+            self.ScriptEffectZh = topRec.ScriptEffectZh;
+            self.ScriptColorHex = topRec.ScriptColorHex;
+            self.ReformCount = Math.Max(self.ReformCount, 1);
+            self.LiteracyPct = Math.Min(98, Math.Max(self.LiteracyPct + 6, ComputeLanguageLiteracy(l, self)));
+
+            int yr = Date.getCurrentYear();
+            AddMetaEvent(self.Events, yr, "书同文",
+                string.Format("改从世界第一通用文「{0}」（原「{1}」），纳入同文圈（书面互懂 100%，同文外交 +12）！",
+                    self.ScriptName, oldScript),
+                l.data != null ? l.data.creator_kingdom_id : -1L);
+            StateVersion++;
+            CK3InstitutionSystem.NotifyExternalStateChanged();
+            msg = string.Format("◆ 【{0}】推行书同文：改用「{1}」，正式融入同文圈！", self.Name, self.ScriptName);
+            return true;
+        }
+
+        // =====================================================================
+        // 3-Tier Kingdom Ethnic Policy + Live Per-City Ethnic Assimilation
+        // =====================================================================
+
+        public static int GetEthnicPolicy(Kingdom k)
+        {
+            if (k == null || k.data == null) return EthnicPolicyIntegrate;
+            int v;
+            k.data.get(KeyKingdomEthnicPolicy, out v, EthnicPolicyIntegrate);
+            return Mathf.Clamp(v, EthnicPolicyIntegrate, EthnicPolicyForceAssim);
+        }
+
+        public static string GetEthnicPolicyLabelZh(int policy)
+        {
+            switch (policy)
+            {
+                case EthnicPolicyAutonomy:   return "羁縻自治";
+                case EthnicPolicyForceAssim: return "迁民同化";
+                default:                     return "怀柔融汇";
+            }
+        }
+
+        public static string GetEthnicPolicyEffectZh(int policy)
+        {
+            switch (policy)
+            {
+                case EthnicPolicyAutonomy:   return "异族动荡减半 · 异邦外交+6 · 停强制同化 · 异族城税-8%";
+                case EthnicPolicyForceAssim: return "同化速度×2.5（速转主体民族） · 转化期动荡+5";
+                default:                     return "稳步同化直辖异族城邑（每岁累积至100%改归本族）";
+            }
+        }
+
+        public static void SetEthnicPolicy(Kingdom k, int policy, out string msg)
+        {
+            msg = string.Empty;
+            if (k == null || !k.isAlive() || k.data == null) { msg = "王国无效"; return; }
+            int p = Mathf.Clamp(policy, EthnicPolicyIntegrate, EthnicPolicyForceAssim);
+            k.data.set(KeyKingdomEthnicPolicy, p);
+            StateVersion++;
+            CK3InstitutionSystem.NotifyExternalStateChanged();
+            CK3KingdomArchive.RecordMilestone(k.id, "民族策",
+                string.Format("颁布民族国策【{0}】：{1}。", GetEthnicPolicyLabelZh(p), GetEthnicPolicyEffectZh(p)));
+            msg = string.Format("◆ {0} 改行民族国策：【{1}】（{2}）", k.name, GetEthnicPolicyLabelZh(p), GetEthnicPolicyEffectZh(p));
+        }
+
+        public static int GetCityAssimilationPct(City c)
+        {
+            if (c == null || c.data == null) return 0;
+            int v;
+            c.data.get(KeyCityAssimilationPct, out v, 0);
+            return Mathf.Clamp(v, 0, 100);
+        }
+
+        private static void TickCityEthnicAssimilation(int curYear)
+        {
+            if (World.world == null || World.world.kingdoms == null || World.world.kingdoms.list == null) return;
+            List<Kingdom> ks = World.world.kingdoms.list;
+            Kingdom playerK = CK3LordPlaySystem.IsActive ? CK3LordPlaySystem.GetPlayerKingdom() : null;
+
+            for (int ki = 0; ki < ks.Count; ki++)
+            {
+                Kingdom k = ks[ki];
+                if (k == null || !k.isAlive() || !k.isCiv() || k.wild || k.cities == null) continue;
+                Culture kCult = k.getCulture();
+                if (kCult == null || !kCult.isAlive()) continue;
+
+                WanguoCultureRecord kCRec = GetOrCreateCulture(kCult);
+                Language kLang = k.getLanguage();
+                WanguoLanguageRecord kLRec = (kLang != null && kLang.isAlive()) ? GetOrCreateLanguage(kLang) : null;
+                int policy = GetEthnicPolicy(k);
+
+                // Culture Ethos (礼乐文治) or Ideograph Script gentle Mandate stability (+1/yr when <82)
+                KingdomInstitution kInfo = CK3InstitutionSystem.GetInfo(k);
+                if (kInfo != null && k.data != null && kInfo.Mandate < 82)
+                {
+                    bool stableTrad = (kCRec != null && kCRec.EthosIdx == 0) || (kLRec != null && kLRec.ScriptTypeKey == "ideograph");
+                    if (stableTrad)
+                    {
+                        kInfo.Mandate = Math.Min(100, kInfo.Mandate + 1);
+                        k.data.set("ck3_mandate", kInfo.Mandate);
+                    }
+                }
+
+                if (policy == EthnicPolicyAutonomy) continue; // Tolerant autonomy does not force-convert cities
+
+                int kStyle = CK3DynastySystem.GetOrAssignCultureNamingStyle(kCult, k);
+                int baseStep = (policy == EthnicPolicyForceAssim) ? 15 : 6;
+                if (kLRec != null && (kLRec.ScriptTypeKey == "syllabary" || kLRec.ScriptTypeKey == "abugida")) baseStep += 3;
+                if (kCRec != null && HasCultureTradition(kCRec, "书院兴学")) baseStep += 3;
+                if (kCRec != null && kCRec.LiteracyPct >= 60) baseStep += 2;
+
+                for (int ci = 0; ci < k.cities.Count; ci++)
+                {
+                    City c = k.cities[ci];
+                    if (c == null || !c.isAlive() || c.data == null) continue;
+                    Culture cCult = c.getCulture();
+                    if (cCult == null || cCult == kCult)
+                    {
+                        if (GetCityAssimilationPct(c) != 0) c.data.set(KeyCityAssimilationPct, 0);
+                        continue;
+                    }
+                    if (CK3WarSystem.IsCityOccupied(c)) continue;
+
+                    int cStyle = CK3DynastySystem.GetOrAssignCultureNamingStyle(cCult, k);
+                    int step = baseStep + (cStyle == kStyle ? 4 : 0) + (c.isCapitalCity() ? 6 : 0);
+                    int cur = GetCityAssimilationPct(c);
+                    int next = Math.Min(100, cur + step);
+                    if (next >= 100)
+                    {
+                        string oldEth = CK3DynastySystem.GetOrAssignEthnicityName(cCult, k);
+                        string newEth = CK3DynastySystem.GetOrAssignEthnicityName(kCult, k);
+                        ConvertCityToCultureAndLanguage(c, kCult, kLang);
+                        c.data.set(KeyCityAssimilationPct, 0);
+
+                        string note = string.Format("「{0}」完成民族文化融汇（{1} → {2}），归入主体文教！", c.name, oldEth, newEth);
+                        CK3KingdomArchive.RecordMilestone(k.id, "融汇", note);
+                        if (kCRec != null) AddMetaEvent(kCRec.Events, curYear, "同化", note, k.id);
+                        if (k == playerK && TabletopControlUI.Instance != null)
+                            TabletopControlUI.Instance.ShowToast("◆ " + note);
+                    }
+                    else
+                    {
+                        c.data.set(KeyCityAssimilationPct, next);
+                    }
+                }
+            }
+        }
+
+        private static void ConvertCityToCultureAndLanguage(City c, Culture targetCult, Language targetLang)
+        {
+            if (c == null || !c.isAlive() || targetCult == null || !targetCult.isAlive()) return;
+            try
+            {
+                if (CitySetCultureMethod != null) CitySetCultureMethod.Invoke(c, new object[] { targetCult });
+                if (targetLang != null && targetLang.isAlive() && CitySetLanguageMethod != null && c.getLanguage() != targetLang)
+                    CitySetLanguageMethod.Invoke(c, new object[] { targetLang });
+
+                if (c.units != null && c.units.Count > 0)
+                {
+                    int converted = 0;
+                    int cap = Math.Max(8, (c.units.Count * 7) / 10);
+                    for (int i = 0; i < c.units.Count && converted < cap; i++)
+                    {
+                        Actor u = c.units[i];
+                        if (u == null || !u.isAlive() || !u.isSapient()) continue;
+                        if (u.culture != targetCult)
+                        {
+                            u.setCulture(targetCult);
+                            converted++;
+                        }
+                        if (targetLang != null && targetLang.isAlive() && u.language != targetLang)
+                        {
+                            u.setLanguage(targetLang);
+                        }
+                    }
+                }
+                CK3InstitutionSystem.NotifyExternalStateChanged();
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[CK3TabletopMod] ConvertCityToCultureAndLanguage warning: " + ex.Message);
+            }
+        }
+
+        // =====================================================================
+        // Real Gameplay Modifier Calculators (CityCap / Tax / Warriors / Unrest / Opinion)
+        // =====================================================================
+
+        public static int GetCultureCityCapBonus(Kingdom k)
+        {
+            if (k == null || !k.isAlive() || !k.isCiv()) return 0;
+            EnsureLoaded();
+            int bonus = 0;
+            Culture cult = k.getCulture();
+            if (cult != null && cult.isAlive())
+            {
+                WanguoCultureRecord cr = GetOrCreateCulture(cult);
+                if (cr != null)
+                {
+                    if (cr.EthosIdx == 0 || cr.EthosIdx == 3) bonus += 1; // 礼乐文治 / 官僚集权
+                    if (HasCultureTradition(cr, "科举取士")) bonus += 1;
+                }
+            }
+            Language lang = k.getLanguage();
+            if (lang != null && lang.isAlive())
+            {
+                WanguoLanguageRecord lr = GetOrCreateLanguage(lang);
+                if (lr != null && lr.ScriptTypeKey == "ideograph") bonus += 1; // 书同文表意郡县承载力
+            }
+            return Math.Min(2, bonus);
+        }
+
+        public static float GetCultureScriptTaxMultiplier(Kingdom k)
+        {
+            if (k == null || !k.isAlive() || !k.isCiv()) return 1.0f;
+            EnsureLoaded();
+            float mul = 1.0f;
+
+            Culture cult = k.getCulture();
+            if (cult != null && cult.isAlive())
+            {
+                WanguoCultureRecord cr = GetOrCreateCulture(cult);
+                if (cr != null)
+                {
+                    if (cr.EthosIdx == 2) mul += 0.15f; // 商贸通海
+                    if (HasCultureTradition(cr, "丝路行商")) mul += 0.12f;
+                    if (HasCultureTradition(cr, "海防船政")) mul += 0.10f;
+                    if (HasCultureTradition(cr, "水利农耕")) mul += 0.10f;
+                    if (HasCultureTradition(cr, "铁甲重骑")) mul -= 0.05f;
+                }
+            }
+
+            Language lang = k.getLanguage();
+            if (lang != null && lang.isAlive())
+            {
+                WanguoLanguageRecord lr = GetOrCreateLanguage(lang);
+                if (lr != null)
+                {
+                    if (lr.ScriptTypeKey == "abjad") mul += 0.12f;
+                    else if (lr.ScriptTypeKey == "alphabet") mul += 0.08f;
+                    mul += Mathf.Clamp((lr.LiteracyPct - 35) * 0.002f, -0.04f, 0.12f);
+                }
+            }
+
+            Religion rel = k.getReligion();
+            if (rel != null && rel.isAlive())
+            {
+                WanguoReligionRecord rr = GetOrCreateReligion(rel);
+                if (rr != null && (HasReligionDoctrine(rr, "什一税") || HasReligionDoctrine(rr, "异教税")))
+                    mul += 0.08f;
+            }
+
+            if (GetEthnicPolicy(k) == EthnicPolicyAutonomy) mul -= 0.08f;
+            return Mathf.Clamp(mul, 0.80f, 1.40f);
+        }
+
+        public static float GetCultureReligionWarriorMultiplier(Kingdom k)
+        {
+            if (k == null || !k.isAlive() || !k.isCiv()) return 1.0f;
+            EnsureLoaded();
+            float mul = 1.0f;
+
+            Culture cult = k.getCulture();
+            if (cult != null && cult.isAlive())
+            {
+                WanguoCultureRecord cr = GetOrCreateCulture(cult);
+                if (cr != null)
+                {
+                    if (cr.EthosIdx == 1) mul += 0.18f;      // 尚武兵家
+                    else if (cr.EthosIdx == 4) mul += 0.22f; // 游牧骑射
+                    if (HasCultureTradition(cr, "铁甲重骑")) mul += 0.20f;
+                    if (HasCultureTradition(cr, "府兵寓农")) mul += 0.15f;
+                    if (HasCultureTradition(cr, "海防船政")) mul += 0.08f;
+                }
+            }
+
+            Religion rel = k.getReligion();
+            if (rel != null && rel.isAlive())
+            {
+                WanguoReligionRecord rr = GetOrCreateReligion(rel);
+                if (rr != null)
+                {
+                    if (HasReligionDoctrine(rr, "武僧修会")) mul += 0.15f;
+                    if (HasReligionDoctrine(rr, "圣战") || HasReligionDoctrine(rr, "牲祭")) mul += 0.10f;
+                    if (HasReligionDoctrine(rr, "和平主义")) mul -= 0.12f;
+                }
+            }
+            return Mathf.Clamp(mul, 0.78f, 1.45f);
+        }
+
+        public static int GetCulturalUnrestDelta(Kingdom k, City c)
+        {
+            if (k == null || c == null || !k.isAlive() || !c.isAlive()) return 0;
+            EnsureLoaded();
+            int delta = 0;
+
+            Culture kCult = k.getCulture();
+            Culture cCult = c.getCulture();
+            WanguoCultureRecord kCRec = (kCult != null && kCult.isAlive()) ? GetOrCreateCulture(kCult) : null;
+            int policy = GetEthnicPolicy(k);
+
+            // 1. Ethnicity & Cultural Sphere Affinity + Ethnic Policy
+            if (cCult != null && kCult != null)
+            {
+                if (cCult == kCult)
+                {
+                    delta -= 2; // 同族归心
+                }
+                else
+                {
+                    int kSt = CK3DynastySystem.GetOrAssignCultureNamingStyle(kCult, k);
+                    int cSt = CK3DynastySystem.GetOrAssignCultureNamingStyle(cCult, k);
+                    int foreignPen = (kSt == cSt) ? 3 : 7;
+                    if (policy == EthnicPolicyAutonomy) foreignPen = Math.Max(1, foreignPen / 2 - 1);
+                    else if (policy == EthnicPolicyForceAssim) foreignPen += 5;
+                    if (kCRec != null && HasCultureTradition(kCRec, "羁縻怀柔")) foreignPen = Math.Max(0, foreignPen - 4);
+                    delta += foreignPen;
+                }
+            }
+
+            // 2. Script Shared Writing Stability (书同文减乱!)
+            Language kLang = k.getLanguage();
+            Language cLang = c.getLanguage();
+            if (kLang != null && kLang.isAlive())
+            {
+                WanguoLanguageRecord kLRec = GetOrCreateLanguage(kLang);
+                if (kLRec != null)
+                {
+                    string relZh;
+                    int comp = GetLanguageComprehension(kLang, cLang, out relZh);
+                    if (kLRec.ScriptTypeKey == "ideograph" && comp >= 70) delta -= 3;
+                    else if (kLRec.ScriptTypeKey == "syllabary" || kLRec.ScriptTypeKey == "abugida") delta -= 2;
+                }
+            }
+
+            // 3. Culture Ethos & Traditions Stability
+            if (kCRec != null)
+            {
+                if (kCRec.EthosIdx == 3) delta -= 3;      // 官僚集权
+                else if (kCRec.EthosIdx == 5) delta -= 4; // 灵修教化
+                if (HasCultureTradition(kCRec, "府兵寓农")) delta -= 2;
+                if (HasCultureTradition(kCRec, "水利农耕")) delta -= 2;
+            }
+
+            // 4. Religion Match & Doctrine Tolerance
+            Religion kRel = k.getReligion();
+            Religion cRel = c.getReligion();
+            if (kRel != null && cRel != null)
+            {
+                WanguoReligionRecord kRRec = GetOrCreateReligion(kRel);
+                if (kRel != cRel)
+                {
+                    int relPen = 5;
+                    if (kRRec != null)
+                    {
+                        if (kRRec.ToleranceScore >= 70) relPen = 1;
+                        else if (kRRec.ToleranceScore <= 30) relPen = 8;
+                    }
+                    delta += relPen;
+                }
+                if (kRRec != null && (HasReligionDoctrine(kRRec, "行善济世") || HasReligionDoctrine(kRRec, "和平主义")))
+                    delta -= 2;
+            }
+
+            return delta;
+        }
+
+        public static int GetLanguageComprehension(Language a, Language b, out string relZh)
+        {
+            relZh = string.Empty;
+            if (a == null || b == null || !a.isAlive() || !b.isAlive()) return 0;
+            if (a.id == b.id) { relZh = "同语同文"; return 100; }
+            WanguoLanguageRecord ra = GetOrCreateLanguage(a);
+            WanguoLanguageRecord rb = GetOrCreateLanguage(b);
+            if (ra == null || rb == null) return 0;
+            if (!string.IsNullOrEmpty(ra.ScriptName) && string.Equals(ra.ScriptName, rb.ScriptName, StringComparison.Ordinal))
+            {
+                relZh = "同文书契";
+                return 100;
+            }
+            if ((!string.IsNullOrEmpty(ra.ParentScript) && string.Equals(ra.ParentScript, rb.ScriptName, StringComparison.Ordinal)) ||
+                (!string.IsNullOrEmpty(rb.ParentScript) && string.Equals(rb.ParentScript, ra.ScriptName, StringComparison.Ordinal)) ||
+                (!string.IsNullOrEmpty(ra.ParentScript) && string.Equals(ra.ParentScript, rb.ParentScript, StringComparison.Ordinal)))
+            {
+                relZh = "同源文字";
+                return 70;
+            }
+            if (string.Equals(ra.FamilyZh, rb.FamilyZh, StringComparison.Ordinal) || ra.NamingStyle == rb.NamingStyle)
+            {
+                relZh = "同语系亲属";
+                return 40;
+            }
+            return 0;
+        }
+
+        public static int GetCulturalDiplomacyOpinionBonus(Kingdom ka, Kingdom kb, List<OpinionModifier> outMods)
+        {
+            if (ka == null || kb == null || ka == kb) return 0;
+            EnsureLoaded();
+            int delta = 0;
+
+            // 1. Cultural Circle Affinity (when cultures differ)
+            Culture ca = ka.getCulture();
+            Culture cb = kb.getCulture();
+            WanguoCultureRecord cra = (ca != null && ca.isAlive()) ? GetOrCreateCulture(ca) : null;
+            WanguoCultureRecord crb = (cb != null && cb.isAlive()) ? GetOrCreateCulture(cb) : null;
+            if (ca != null && cb != null && ca != cb)
+            {
+                int sa = CK3DynastySystem.GetOrAssignCultureNamingStyle(ca, ka);
+                int sb = CK3DynastySystem.GetOrAssignCultureNamingStyle(cb, kb);
+                if (sa == sb)
+                {
+                    int bonus = (cra != null && cra.EthosIdx == 0) ? 10 : 6;
+                    if (outMods != null) outMods.Add(new OpinionModifier("同文明圈亲近", bonus));
+                    delta += bonus;
+                }
+                else
+                {
+                    int pen = -5;
+                    if (GetEthnicPolicy(ka) == EthnicPolicyAutonomy || GetEthnicPolicy(kb) == EthnicPolicyAutonomy) pen += 5;
+                    if (cra != null && HasCultureTradition(cra, "羁縻怀柔")) pen += 5;
+                    if (pen < 0)
+                    {
+                        if (outMods != null) outMods.Add(new OpinionModifier("异域文化隔阂", pen));
+                        delta += pen;
+                    }
+                    else if (GetEthnicPolicy(ka) == EthnicPolicyAutonomy || (cra != null && HasCultureTradition(cra, "羁縻怀柔")))
+                    {
+                        if (outMods != null) outMods.Add(new OpinionModifier("怀柔远邦之策", 5));
+                        delta += 5;
+                    }
+                }
+            }
+
+            // 2. Script / Language Mutual Intelligibility (书同文外交加成!)
+            Language la = ka.getLanguage();
+            Language lb = kb.getLanguage();
+            if (la != null && lb != null && la.isAlive() && lb.isAlive())
+            {
+                string relZh;
+                int comp = GetLanguageComprehension(la, lb, out relZh);
+                if (comp >= 95)
+                {
+                    if (outMods != null) outMods.Add(new OpinionModifier("书同文 · 典籍相通", 12));
+                    delta += 12;
+                }
+                else if (comp >= 65)
+                {
+                    if (outMods != null) outMods.Add(new OpinionModifier("母子同源文字", 6));
+                    delta += 6;
+                }
+                else if (comp >= 35)
+                {
+                    if (outMods != null) outMods.Add(new OpinionModifier("同语系亲属语", 3));
+                    delta += 3;
+                }
+                else if (cra != null && HasCultureTradition(cra, "万国译馆"))
+                {
+                    if (outMods != null) outMods.Add(new OpinionModifier("万国译馆通使", 6));
+                    delta += 6;
+                }
+            }
+
+            // 3. Culture Traditions & Religion Tolerance Diplomatic Modifiers
+            if (cra != null && HasCultureTradition(cra, "丝路行商"))
+            {
+                if (outMods != null) outMods.Add(new OpinionModifier("丝路通商睦邻", 4));
+                delta += 4;
+            }
+            if (cra != null && HasCultureTradition(cra, "世家门阀") &&
+                (CK3TributarySystem.GetHegemon(kb) == ka || CK3TributarySystem.GetHegemon(ka) == kb))
+            {
+                if (outMods != null) outMods.Add(new OpinionModifier("世家门阀宗藩礼敬", 8));
+                delta += 8;
+            }
+            if (ka.getReligion() != null && kb.getReligion() != null && ka.getReligion() != kb.getReligion())
+            {
+                WanguoReligionRecord rrb = GetOrCreateReligion(kb.getReligion());
+                if (rrb != null && rrb.ToleranceScore >= 68)
+                {
+                    if (outMods != null) outMods.Add(new OpinionModifier("宗教宽容缓和", 10));
+                    delta += 10;
+                }
+            }
+
+            return delta;
+        }
+
+        private static bool HasCultureTradition(WanguoCultureRecord rec, string tradName)
+        {
+            if (rec == null || rec.Traditions == null || string.IsNullOrEmpty(tradName)) return false;
+            for (int i = 0; i < rec.Traditions.Length; i++)
+                if (string.Equals(rec.Traditions[i], tradName, StringComparison.Ordinal)) return true;
+            return false;
+        }
+
+        private static bool HasReligionDoctrine(WanguoReligionRecord rec, string docName)
+        {
+            if (rec == null || rec.Doctrines == null || string.IsNullOrEmpty(docName)) return false;
+            for (int i = 0; i < rec.Doctrines.Length; i++)
+                if (string.Equals(rec.Doctrines[i], docName, StringComparison.Ordinal)) return true;
+            return false;
+        }
+
+        private static int DefaultEthosIndexForStyle(int style)
+        {
+            switch (style)
+            {
+                case CK3DynastySystem.StyleHuaxia:    return 0; // 礼乐文治
+                case CK3DynastySystem.StyleWestern:   return 1; // 尚武兵家
+                case CK3DynastySystem.StyleByzantine: return 3; // 官僚集权
+                case CK3DynastySystem.StyleMena:      return 2; // 商贸通海
+                case CK3DynastySystem.StyleJapanese:  return 1; // 尚武兵家
+                case CK3DynastySystem.StyleSteppe:    return 4; // 游牧骑射
+                case CK3DynastySystem.StyleIndian:    return 5; // 灵修教化
+                case CK3DynastySystem.StyleSeAsia:    return 2; // 商贸通海
+                default:                              return 0;
+            }
+        }
+
+        private static string[] BuildDefaultTraditionsForStyle(int style)
+        {
+            switch (style)
+            {
+                case CK3DynastySystem.StyleHuaxia:    return new[] { "科举取士", "书院兴学", "水利农耕" };
+                case CK3DynastySystem.StyleWestern:   return new[] { "铁甲重骑", "世家门阀", "海防船政" };
+                case CK3DynastySystem.StyleByzantine: return new[] { "府兵寓农", "万国译馆", "海防船政" };
+                case CK3DynastySystem.StyleMena:      return new[] { "丝路行商", "书院兴学", "羁縻怀柔" };
+                case CK3DynastySystem.StyleJapanese:  return new[] { "世家门阀", "海防船政", "书院兴学" };
+                case CK3DynastySystem.StyleSteppe:    return new[] { "铁甲重骑", "羁縻怀柔", "丝路行商" };
+                case CK3DynastySystem.StyleIndian:    return new[] { "书院兴学", "丝路行商", "水利农耕" };
+                case CK3DynastySystem.StyleSeAsia:    return new[] { "海防船政", "水利农耕", "羁縻怀柔" };
+                default:                              return new[] { "科举取士", "丝路行商", "水利农耕" };
+            }
+        }
+
+        private static string[] ParseTraditionsArray(string raw, int style)
+        {
+            string[] def = BuildDefaultTraditionsForStyle(style);
+            string[] res = new string[3];
+            string[] parts = !string.IsNullOrEmpty(raw) ? raw.Split(',') : null;
+            for (int i = 0; i < 3; i++)
+            {
+                res[i] = (parts != null && i < parts.Length && !string.IsNullOrEmpty(parts[i])) ? parts[i] : def[i];
+            }
+            return res;
+        }
+
+        private static int ComputeCultureLiteracy(Culture c, WanguoCultureRecord rec)
+        {
+            int lit = rec.LiteracyPct;
+            if (rec.EthosIdx == 2) lit += 8;
+            else if (rec.EthosIdx == 5) lit += 10;
+            if (HasCultureTradition(rec, "科举取士")) lit += 8;
+            if (HasCultureTradition(rec, "书院兴学")) lit += 12;
+            if (HasCultureTradition(rec, "万国译馆")) lit += 8;
+            return Mathf.Clamp(lit, 15, 98);
+        }
+
+        public static string GetDoctrineEffectZh(string doctrineName)
+        {
+            if (string.IsNullOrEmpty(doctrineName)) return "传统教义";
+            string eff;
+            return DoctrineEffects.TryGetValue(doctrineName, out eff) ? eff : "传统教义传承";
+        }
+
+        public static string GetRuleEffectZh(string ruleName)
+        {
+            if (string.IsNullOrEmpty(ruleName)) return "传统戒律";
+            string eff;
+            return RuleEffects.TryGetValue(ruleName, out eff) ? eff : "传统教规仪制";
+        }
+
+        public static bool CycleDoctrineReform(Religion r, int slotIndex, out string msg)
+        {
+            msg = string.Empty;
+            if (r == null || !r.isAlive() || slotIndex < 0 || slotIndex >= DoctrineOptions.Length)
+            {
+                msg = "无效的教义槽位";
+                return false;
+            }
+            WanguoReligionRecord rec = GetOrCreateReligion(r);
+            if (rec == null) return false;
+
+            string[] opts = DoctrineOptions[slotIndex];
+            string cur = rec.Doctrines[slotIndex];
+            int idx = Array.IndexOf(opts, cur);
+            int nextIdx = (idx + 1) % opts.Length;
+            string next = opts[nextIdx];
+            rec.Doctrines[slotIndex] = next;
+            RecalcReligionScores(rec);
+
+            int yr = Date.getCurrentYear();
+            string slotLbl = DoctrineSlotLabelsZh[slotIndex];
+            AddMetaEvent(rec.Events, yr, "教义改革",
+                string.Format("宗教会议修订「{0}」教义：由「{1}」改为「{2}」。", slotLbl, cur, next),
+                rec.SeeRealmId);
+
+            StateVersion++;
+            msg = string.Format("◆ 已修订【{0}】{1}教义 →「{2}」（{3}）", rec.Name, slotLbl, next, GetDoctrineEffectZh(next));
+            return true;
+        }
+
+        public static bool CycleRuleReform(Religion r, int ruleIndex, out string msg)
+        {
+            msg = string.Empty;
+            if (r == null || !r.isAlive() || ruleIndex < 0 || ruleIndex >= RuleOptions.Length)
+            {
+                msg = "无效的教规条目";
+                return false;
+            }
+            WanguoReligionRecord rec = GetOrCreateReligion(r);
+            if (rec == null) return false;
+
+            string[] opts = RuleOptions[ruleIndex];
+            string cur = rec.Rules[ruleIndex];
+            int idx = Array.IndexOf(opts, cur);
+            int nextIdx = (idx + 1) % opts.Length;
+            string next = opts[nextIdx];
+            rec.Rules[ruleIndex] = next;
+            RecalcReligionScores(rec);
+
+            int yr = Date.getCurrentYear();
+            string slotLbl = RuleSlotLabelsZh[ruleIndex];
+            AddMetaEvent(rec.Events, yr, "教规修订",
+                string.Format("颁布新教规「{0}」：由「{1}」改为「{2}」。", slotLbl, cur, next),
+                rec.SeeRealmId);
+
+            StateVersion++;
+            msg = string.Format("◆ 已修订【{0}】{1}教规 →「{2}」（{3}）", rec.Name, slotLbl, next, GetRuleEffectZh(next));
+            return true;
+        }
+
+        public static bool TriggerScriptReform(Language l, out string msg)
+        {
+            msg = string.Empty;
+            if (l == null || !l.isAlive())
+            {
+                msg = "语言对象无效";
+                return false;
+            }
+            WanguoLanguageRecord rec = GetOrCreateLanguage(l);
+            if (rec == null) return false;
+
+            if (rec.ReformCount >= 3)
+            {
+                msg = string.Format("【{0}】文字体系（{1}）已臻完备，无需继续大改。", rec.Name, rec.ScriptName);
+                return false;
+            }
+
+            string oldScript = rec.ScriptName;
+            int s = Mathf.Clamp(rec.NamingStyle, 0, CK3DynastySystem.StyleCount - 1);
+            if (string.IsNullOrEmpty(rec.ParentScript))
+            {
+                rec.ParentScript = oldScript;
+            }
+
+            rec.ReformCount++;
+            if (rec.ReformCount == 1)
+            {
+                rec.ScriptName = ReformedScriptNames[s];
+                if (rec.ScriptTypeKey == "ideograph" || rec.ScriptTypeKey == "abjad")
+                {
+                    rec.ScriptTypeKey = "syllabary";
+                    rec.ScriptTypeZh = "音节改良文";
+                    rec.ScriptEffectZh = "减省繁难字形并辅以标音，识字率显著跃升且兼通旧籍";
+                }
+                else
+                {
+                    rec.ScriptTypeKey = "alphabet";
+                    rec.ScriptTypeZh = "规范字母文";
+                    rec.ScriptEffectZh = "统一正字法与拼写规范，官民识字与典籍刊印大兴";
+                }
+            }
+            else if (rec.ReformCount == 2)
+            {
+                rec.ScriptName = "标准" + ReformedScriptNames[s];
+                rec.ScriptTypeKey = "alphabet";
+                rec.ScriptTypeZh = "通用正字文";
+                rec.ScriptEffectZh = "全面规范文法与字表，跨地域公文与学术交流无障";
+            }
+            else
+            {
+                rec.ScriptName = "大统" + ReformedScriptNames[s];
+                rec.ScriptTypeKey = "alphabet";
+                rec.ScriptTypeZh = "典范通文";
+                rec.ScriptEffectZh = "书同文之巅峰形态，识字普及率与典籍存续率臻至极境";
+            }
+
+            rec.LiteracyPct = ComputeLanguageLiteracy(l, rec);
+
+            int yr = Date.getCurrentYear();
+            AddMetaEvent(rec.Events, yr, "文字改革",
+                string.Format("第 {0} 年推行第 {1} 次文字改革：由「{2}」演进为「{3}」（识字率升至 {4}%）。",
+                    yr, rec.ReformCount, oldScript, rec.ScriptName, rec.LiteracyPct),
+                l.data != null ? l.data.creator_kingdom_id : -1L);
+
+            StateVersion++;
+            msg = string.Format("◆ 【{0}】文字改革成功：「{1}」→「{2}」（识字率 {3}%）", rec.Name, oldScript, rec.ScriptName, rec.LiteracyPct);
+            return true;
+        }
+
+        public static List<KinLanguageInfo> GetKinLanguages(Language l)
+        {
+            List<KinLanguageInfo> res = new List<KinLanguageInfo>(8);
+            if (l == null || World.world == null || World.world.languages == null || World.world.languages.list == null)
+                return res;
+
+            WanguoLanguageRecord self = GetOrCreateLanguage(l);
+            if (self == null) return res;
+
+            List<Language> all = World.world.languages.list;
+            for (int i = 0; i < all.Count; i++)
+            {
+                Language other = all[i];
+                if (other == null || !other.isAlive() || other.id == l.id) continue;
+                WanguoLanguageRecord oRec = GetOrCreateLanguage(other);
+                if (oRec == null) continue;
+
+                int pct = 0;
+                string rel = string.Empty;
+                if (!string.IsNullOrEmpty(self.ScriptName) && string.Equals(self.ScriptName, oRec.ScriptName, StringComparison.Ordinal))
+                {
+                    pct = 100;
+                    rel = "同文全通";
+                }
+                else if ((!string.IsNullOrEmpty(self.ParentScript) && string.Equals(self.ParentScript, oRec.ScriptName, StringComparison.Ordinal)) ||
+                         (!string.IsNullOrEmpty(oRec.ParentScript) && string.Equals(oRec.ParentScript, self.ScriptName, StringComparison.Ordinal)) ||
+                         (!string.IsNullOrEmpty(self.ParentScript) && string.Equals(self.ParentScript, oRec.ParentScript, StringComparison.Ordinal)))
+                {
+                    pct = 70;
+                    rel = "母子文字";
+                }
+                else if (string.Equals(self.FamilyZh, oRec.FamilyZh, StringComparison.Ordinal) || self.NamingStyle == oRec.NamingStyle)
+                {
+                    pct = 40;
+                    rel = "同语系亲属";
+                }
+
+                if (pct > 0)
+                {
+                    res.Add(new KinLanguageInfo
+                    {
+                        LanguageId = other.id,
+                        Name = other.name ?? oRec.Name,
+                        ScriptName = oRec.ScriptName,
+                        ComprehensionPct = pct,
+                        RelationZh = rel
+                    });
+                }
+            }
+
+            res.Sort(delegate (KinLanguageInfo a, KinLanguageInfo b)
+            {
+                int c = b.ComprehensionPct.CompareTo(a.ComprehensionPct);
+                return c != 0 ? c : a.LanguageId.CompareTo(b.LanguageId);
+            });
+            return res;
+        }
+
+        public static List<ScriptLegendEntry> GetWorldScriptLegend(int maxCount = 8)
+        {
+            List<ScriptLegendEntry> list = new List<ScriptLegendEntry>(8);
+            if (World.world == null || World.world.cities == null || World.world.cities.list == null)
+                return list;
+
+            EnsureLoaded();
+            Dictionary<string, ScriptLegendEntry> byScript = new Dictionary<string, ScriptLegendEntry>(16, StringComparer.Ordinal);
+            int totalPop = 0;
+
+            List<City> cities = World.world.cities.list;
+            for (int i = 0; i < cities.Count; i++)
+            {
+                City c = cities[i];
+                if (c == null || !c.isAlive()) continue;
+                string sName, sType, sEff, lName;
+                Color32 sCol;
+                int sKeyId;
+                if (!TryGetCityScriptInfo(c, out sName, out sType, out sEff, out lName, out sCol, out sKeyId))
+                    continue;
+                int pop = Math.Max(1, c.getPopulationPeople());
+                totalPop += pop;
+
+                ScriptLegendEntry entry;
+                if (!byScript.TryGetValue(sName, out entry))
+                {
+                    entry = new ScriptLegendEntry
+                    {
+                        ScriptName = sName,
+                        ScriptTypeZh = sType,
+                        Color = sCol,
+                        Pop = 0
+                    };
+                    byScript[sName] = entry;
+                }
+                entry.Pop += pop;
+            }
+
+            foreach (KeyValuePair<string, ScriptLegendEntry> kv in byScript)
+            {
+                kv.Value.WorldShare = totalPop > 0 ? (float)kv.Value.Pop / totalPop : 0f;
+                list.Add(kv.Value);
+            }
+
+            list.Sort(delegate (ScriptLegendEntry a, ScriptLegendEntry b)
+            {
+                int cmp = b.Pop.CompareTo(a.Pop);
+                return cmp != 0 ? cmp : string.CompareOrdinal(a.ScriptName, b.ScriptName);
+            });
+
+            if (maxCount > 0 && list.Count > maxCount)
+            {
+                list.RemoveRange(maxCount, list.Count - maxCount);
+            }
+            return list;
+        }
+
+        public static bool TryGetCityScriptInfo(
+            City c,
+            out string scriptName,
+            out string scriptTypeZh,
+            out string scriptEffectZh,
+            out string langName,
+            out Color32 scriptColor,
+            out int scriptKeyId)
+        {
+            scriptName = string.Empty;
+            scriptTypeZh = string.Empty;
+            scriptEffectZh = string.Empty;
+            langName = string.Empty;
+            scriptColor = new Color32(180, 160, 120, 255);
+            scriptKeyId = 0;
+            if (c == null || !c.isAlive()) return false;
+
+            EnsureLoaded();
+            Language lang = c.getLanguage();
+            if (lang == null && c.kingdom != null && c.kingdom.isAlive())
+                lang = c.kingdom.getLanguage();
+
+            if (lang != null && lang.isAlive())
+            {
+                WanguoLanguageRecord lrec = GetOrCreateLanguage(lang);
+                if (lrec != null && !string.IsNullOrEmpty(lrec.ScriptName))
+                {
+                    scriptName = lrec.ScriptName;
+                    scriptTypeZh = lrec.ScriptTypeZh ?? "文字";
+                    scriptEffectZh = lrec.ScriptEffectZh ?? string.Empty;
+                    langName = lang.name ?? lrec.Name ?? string.Empty;
+                    scriptColor = ParseHexColor32(lrec.ScriptColorHex, lrec.NamingStyle);
+                    scriptKeyId = ComputeStableScriptKeyId(scriptName);
+                    return true;
+                }
+            }
+
+            // Fallback to city's culture script when language has not yet emerged
+            Culture cult = c.getCulture() ?? (c.kingdom != null ? c.kingdom.getCulture() : null);
+            int style = CK3DynastySystem.GetOrAssignCultureNamingStyle(cult, c.kingdom);
+            int s = Mathf.Clamp(style, 0, CK3DynastySystem.StyleCount - 1);
+            NativeScriptSpec spec = NativeScripts[s];
+            scriptName = spec.Name;
+            scriptTypeZh = spec.TypeZh;
+            scriptEffectZh = spec.EffectZh;
+            langName = LanguageFamiliesZh[s];
+            scriptColor = ParseHexColor32(spec.ColorHex, s);
+            scriptKeyId = ComputeStableScriptKeyId(scriptName);
+            return true;
+        }
+
+        public static Color32 ParseHexColor32(string hex, int fallbackStyle)
+        {
+            if (!string.IsNullOrEmpty(hex))
+            {
+                string clean = hex.StartsWith("#", StringComparison.Ordinal) ? hex : ("#" + hex);
+                Color col;
+                if (ColorUtility.TryParseHtmlString(clean, out col))
+                    return (Color32)col;
+            }
+            return CK3DynastySystem.GetCultureSphereColor(fallbackStyle);
+        }
+
+        private static int ComputeStableScriptKeyId(string scriptName)
+        {
+            if (string.IsNullOrEmpty(scriptName)) return 1;
+            for (int i = 0; i < NativeScripts.Length; i++)
+            {
+                if (string.Equals(NativeScripts[i].Name, scriptName, StringComparison.Ordinal))
+                    return i + 1;
+            }
+            for (int i = 0; i < ReformedScriptNames.Length; i++)
+            {
+                if (string.Equals(ReformedScriptNames[i], scriptName, StringComparison.Ordinal))
+                    return 20 + i;
+            }
+            unchecked
+            {
+                uint h = 2166136261u;
+                for (int i = 0; i < scriptName.Length; i++)
+                {
+                    h ^= scriptName[i];
+                    h *= 16777619u;
+                }
+                return 40 + (int)(h % 60000u);
+            }
+        }
+
+        public static List<Kingdom> GetFollowersKingdoms(Religion r)
+        {
+            List<Kingdom> res = new List<Kingdom>(8);
+            if (r == null || World.world == null || World.world.kingdoms == null || World.world.kingdoms.list == null)
+                return res;
+            List<Kingdom> ks = World.world.kingdoms.list;
+            for (int i = 0; i < ks.Count; i++)
+            {
+                Kingdom k = ks[i];
+                if (k != null && k.isAlive() && k.isCiv() && !k.wild && k.getReligion() == r)
+                    res.Add(k);
+            }
+            res.Sort(CompareKingdomsByPopDesc);
+            return res;
+        }
+
+        public static List<Kingdom> GetSpeakerKingdoms(Language l)
+        {
+            List<Kingdom> res = new List<Kingdom>(8);
+            if (l == null || World.world == null || World.world.kingdoms == null || World.world.kingdoms.list == null)
+                return res;
+            List<Kingdom> ks = World.world.kingdoms.list;
+            for (int i = 0; i < ks.Count; i++)
+            {
+                Kingdom k = ks[i];
+                if (k == null || !k.isAlive() || !k.isCiv() || k.wild) continue;
+                Language kl = k.getLanguage();
+                if (kl == l || (k.capital != null && k.capital.isAlive() && k.capital.getLanguage() == l))
+                    res.Add(k);
+            }
+            res.Sort(CompareKingdomsByPopDesc);
+            return res;
+        }
+
+        public static List<Kingdom> GetCultureKingdoms(Culture c)
+        {
+            List<Kingdom> res = new List<Kingdom>(8);
+            if (c == null || World.world == null || World.world.kingdoms == null || World.world.kingdoms.list == null)
+                return res;
+            List<Kingdom> ks = World.world.kingdoms.list;
+            for (int i = 0; i < ks.Count; i++)
+            {
+                Kingdom k = ks[i];
+                if (k != null && k.isAlive() && k.isCiv() && !k.wild && k.getCulture() == c)
+                    res.Add(k);
+            }
+            res.Sort(CompareKingdomsByPopDesc);
+            return res;
+        }
+
+        public static string GenerateCulturalReligionName(int style, long seed)
+        {
+            int s = Mathf.Clamp(style, 0, CK3DynastySystem.StyleCount - 1);
+            string fromLib = CK3WordLibraryLoader.PickReligionName(s, seed, UsedReligionNames);
+            if (!string.IsNullOrEmpty(fromLib))
+            {
+                UsedReligionNames.Add(fromLib);
+                return fromLib;
+            }
+            string[] pool = ReligionNamePools[s];
+            int start = (int)(Hash64(seed, 41L) % (ulong)pool.Length);
+            for (int i = 0; i < pool.Length; i++)
+            {
+                string cand = pool[(start + i) % pool.Length];
+                if (!UsedReligionNames.Contains(cand))
+                {
+                    UsedReligionNames.Add(cand);
+                    return cand;
+                }
+            }
+            string[] prefs = { "古", "新", "正", "大", "圣", "真" };
+            string baseNm = pool[start];
+            for (int i = 0; i < prefs.Length; i++)
+            {
+                string cand = prefs[i] + baseNm;
+                if (!UsedReligionNames.Contains(cand))
+                {
+                    UsedReligionNames.Add(cand);
+                    return cand;
+                }
+            }
+            return baseNm;
+        }
+
+        public static string GenerateCulturalLanguageName(int style, Culture culture, long seed)
+        {
+            int s = Mathf.Clamp(style, 0, CK3DynastySystem.StyleCount - 1);
+            string fromLib = CK3WordLibraryLoader.PickLanguageName(s, seed, UsedLanguageNames);
+            if (!string.IsNullOrEmpty(fromLib))
+            {
+                UsedLanguageNames.Add(fromLib);
+                return fromLib;
+            }
+            // If culture already has a clean Chinese name, derive an idiomatic language name if unique
+            if (culture != null && !string.IsNullOrEmpty(culture.name) && !IsAsciiOnly(culture.name))
+            {
+                string cBase = culture.name.Length >= 2 ? culture.name.Substring(0, 2) : culture.name;
+                string derived = cBase + (s == CK3DynastySystem.StyleHuaxia ? "雅言" : "语");
+                if (!UsedLanguageNames.Contains(derived))
+                {
+                    UsedLanguageNames.Add(derived);
+                    return derived;
+                }
+            }
+
+            string[] pool = LanguageNamePools[s];
+            int start = (int)(Hash64(seed, 59L) % (ulong)pool.Length);
+            for (int i = 0; i < pool.Length; i++)
+            {
+                string cand = pool[(start + i) % pool.Length];
+                if (!UsedLanguageNames.Contains(cand))
+                {
+                    UsedLanguageNames.Add(cand);
+                    return cand;
+                }
+            }
+            string[] prefs = { "古", "北", "南", "东", "西", "雅" };
+            string baseNm = pool[start];
+            for (int i = 0; i < prefs.Length; i++)
+            {
+                string cand = prefs[i] + baseNm;
+                if (!UsedLanguageNames.Contains(cand))
+                {
+                    UsedLanguageNames.Add(cand);
+                    return cand;
+                }
+            }
+            return baseNm;
+        }
+
+        // =====================================================================
+        // Harmony Patches (Religion.newReligion & Language.newLanguage)
+        // =====================================================================
+
+        [HarmonyPatch(typeof(Religion), "newReligion", new Type[] { typeof(Actor), typeof(WorldTile), typeof(bool) })]
+        public static class Patch_Religion_NewReligion
+        {
+            public static void Postfix(Religion __instance, Actor pActor)
+            {
+                if (!TabletopConfig.Enabled || __instance == null || pActor == null || !pActor.isSapient()) return;
+                try
+                {
+                    EnsureLoaded();
+                    Culture effCult = pActor.culture ?? (pActor.city != null ? pActor.city.getCulture() : null) ?? (pActor.kingdom != null ? pActor.kingdom.getCulture() : null);
+                    int style = CK3DynastySystem.GetOrAssignCultureNamingStyle(effCult, pActor.kingdom);
+                    if (__instance.data != null && !__instance.data.custom_name &&
+                        (IsAsciiOnly(__instance.name) || IsMismatchedHuaxiaReligionName(__instance.name, style)))
+                    {
+                        string nm = GenerateCulturalReligionName(style, __instance.id);
+                        if (!string.IsNullOrEmpty(nm)) __instance.setName(nm, pTrack: false);
+                    }
+                    GetOrCreateReligion(__instance);
+                    StateVersion++;
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning("[CK3TabletopMod] Religion.newReligion patch warning: " + ex.Message);
+                }
+            }
+        }
+
+        [HarmonyPatch(typeof(Language), "newLanguage", new Type[] { typeof(Actor), typeof(bool) })]
+        public static class Patch_Language_NewLanguage
+        {
+            public static void Postfix(Language __instance, Actor pActor)
+            {
+                if (!TabletopConfig.Enabled || __instance == null || pActor == null || !pActor.isSapient()) return;
+                try
+                {
+                    EnsureLoaded();
+                    Culture effCult = pActor.culture ?? (pActor.city != null ? pActor.city.getCulture() : null) ?? (pActor.kingdom != null ? pActor.kingdom.getCulture() : null);
+                    int style = CK3DynastySystem.GetOrAssignCultureNamingStyle(effCult, pActor.kingdom);
+                    if (__instance.data != null && !__instance.data.custom_name &&
+                        (IsAsciiOnly(__instance.name) || IsMismatchedHuaxiaLanguageName(__instance.name, style)))
+                    {
+                        string nm = GenerateCulturalLanguageName(style, effCult, __instance.id);
+                        if (!string.IsNullOrEmpty(nm)) __instance.setName(nm, pTrack: false);
+                    }
+                    GetOrCreateLanguage(__instance);
+                    RefreshLinguaFrancaRanks();
+                    StateVersion++;
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning("[CK3TabletopMod] Language.newLanguage patch warning: " + ex.Message);
+                }
+            }
+        }
+
+        // =====================================================================
+        // Internal Helpers
+        // =====================================================================
+
+        private static int ResolveStyleForReligion(Religion r)
+        {
+            if (r == null) return CK3DynastySystem.StyleHuaxia;
+            if (r.kingdoms != null)
+            {
+                for (int i = 0; i < r.kingdoms.Count; i++)
+                {
+                    Kingdom k = r.kingdoms[i];
+                    if (k != null && k.isAlive()) return CK3DynastySystem.GetOrAssignCultureNamingStyle(k.getCulture(), k);
+                }
+            }
+            if (r.cities != null)
+            {
+                for (int i = 0; i < r.cities.Count; i++)
+                {
+                    City c = r.cities[i];
+                    if (c != null && c.isAlive()) return CK3DynastySystem.GetOrAssignCultureNamingStyle(c.getCulture(), c.kingdom);
+                }
+            }
+            if (r.data != null && r.data.creator_kingdom_id > 0L && World.world != null && World.world.kingdoms != null)
+            {
+                Kingdom fk = World.world.kingdoms.get(r.data.creator_kingdom_id);
+                if (fk != null && fk.isAlive()) return CK3DynastySystem.GetOrAssignCultureNamingStyle(fk.getCulture(), fk);
+            }
+            if (r.units != null)
+            {
+                for (int i = 0; i < r.units.Count; i++)
+                {
+                    Actor u = r.units[i];
+                    if (u != null && u.isAlive() && u.culture != null)
+                        return CK3DynastySystem.GetOrAssignCultureNamingStyle(u.culture, u.kingdom);
+                }
+            }
+            return (int)(Hash64(r.id, 13L) % (ulong)CK3DynastySystem.StyleCount);
+        }
+
+        private static int ResolveStyleForLanguage(Language l, out Culture sampleCulture)
+        {
+            sampleCulture = null;
+            if (l == null) return CK3DynastySystem.StyleHuaxia;
+            if (l.cities != null)
+            {
+                for (int i = 0; i < l.cities.Count; i++)
+                {
+                    City c = l.cities[i];
+                    if (c != null && c.isAlive())
+                    {
+                        sampleCulture = c.getCulture();
+                        return CK3DynastySystem.GetOrAssignCultureNamingStyle(sampleCulture, c.kingdom);
+                    }
+                }
+            }
+            if (l.kingdoms != null)
+            {
+                for (int i = 0; i < l.kingdoms.Count; i++)
+                {
+                    Kingdom k = l.kingdoms[i];
+                    if (k != null && k.isAlive())
+                    {
+                        sampleCulture = k.getCulture();
+                        return CK3DynastySystem.GetOrAssignCultureNamingStyle(sampleCulture, k);
+                    }
+                }
+            }
+            if (l.data != null && l.data.creator_kingdom_id > 0L && World.world != null && World.world.kingdoms != null)
+            {
+                Kingdom fk = World.world.kingdoms.get(l.data.creator_kingdom_id);
+                if (fk != null && fk.isAlive())
+                {
+                    sampleCulture = fk.getCulture();
+                    return CK3DynastySystem.GetOrAssignCultureNamingStyle(sampleCulture, fk);
+                }
+            }
+            if (l.units != null)
+            {
+                for (int i = 0; i < l.units.Count; i++)
+                {
+                    Actor u = l.units[i];
+                    if (u != null && u.isAlive() && u.culture != null)
+                    {
+                        sampleCulture = u.culture;
+                        return CK3DynastySystem.GetOrAssignCultureNamingStyle(sampleCulture, u.kingdom);
+                    }
+                }
+            }
+            return (int)(Hash64(l.id, 23L) % (ulong)CK3DynastySystem.StyleCount);
+        }
+
+        private static void ResolveReligionTypeForStyle(int style, long seed, out string typeKey, out string typeZh, out string descZh, out string headTitle)
+        {
+            ulong h = Hash64(seed, style * 17L + 5L);
+            switch (style)
+            {
+                case CK3DynastySystem.StyleHuaxia:
+                    if ((h & 1UL) == 0UL)
+                    {
+                        typeKey = "ances"; typeZh = "礼教祖灵"; descZh = "敬天法祖、制礼作乐，兼重宗法与伦理秩序"; headTitle = "太常祭酒";
+                    }
+                    else
+                    {
+                        typeKey = "phil"; typeZh = "哲理道统"; descZh = "清静无为或格物修身，以经典文教化育万民"; headTitle = "大天师";
+                    }
+                    break;
+                case CK3DynastySystem.StyleWestern:
+                    typeKey = "mono"; typeZh = "一神教"; descZh = "崇奉唯一至高主宰，教阶严密且具强烈普世传教精神"; headTitle = "教宗";
+                    break;
+                case CK3DynastySystem.StyleByzantine:
+                    typeKey = "mono"; typeZh = "一神教"; descZh = "承袭古圣城正统礼仪，皇权与圣座共治牧民"; headTitle = "普世牧首";
+                    break;
+                case CK3DynastySystem.StyleMena:
+                    typeKey = "mono"; typeZh = "一神教"; descZh = "遵循天启圣典与律法，商路经院遍布东西"; headTitle = "大伊玛目";
+                    break;
+                case CK3DynastySystem.StyleJapanese:
+                    if ((h & 1UL) == 0UL)
+                    {
+                        typeKey = "ances"; typeZh = "礼教祖灵"; descZh = "敬奉神明与氏族祖灵，山川社稷皆有灵护"; headTitle = "神主大宫司";
+                    }
+                    else
+                    {
+                        typeKey = "poly"; typeZh = "多神教"; descZh = "八百万诸神并祀，兼容并包各方神祇与禅道"; headTitle = "大僧正";
+                    }
+                    break;
+                case CK3DynastySystem.StyleSteppe:
+                    typeKey = "anim"; typeZh = "自然萨满"; descZh = "崇敬长生天与苍狼白鹿，巫祝沟通天地护佑铁骑"; headTitle = "大萨满";
+                    break;
+                case CK3DynastySystem.StyleIndian:
+                    if ((h & 1UL) == 0UL)
+                    {
+                        typeKey = "poly"; typeZh = "多神教"; descZh = "三神一体与诸天护法，重轮回因果与祭典仪轨"; headTitle = "大婆罗门";
+                    }
+                    else
+                    {
+                        typeKey = "phil"; typeZh = "哲理道统"; descZh = "倡言缘起寂灭与慈悲戒行，书院精舍林立"; headTitle = "大阿阇梨";
+                    }
+                    break;
+                case CK3DynastySystem.StyleSeAsia:
+                default:
+                    typeKey = "phil"; typeZh = "哲理道统"; descZh = "上座经律与神王礼制融合，佛寺金塔庇佑水乡"; headTitle = "国师大僧王";
+                    break;
+            }
+        }
+
+        private static string[] BuildDefaultDoctrines(int style, string relTypeKey, long seed)
+        {
+            ulong h = Hash64(seed, 101L);
+            string[] d = new string[7];
+            if (relTypeKey == "mono")
+            {
+                d[0] = (h & 1UL) == 0UL ? "预定" : "神谕";
+                d[1] = "末日审判";
+                d[2] = style == CK3DynastySystem.StyleMena ? "唯读圣语" : "封经";
+                d[3] = style == CK3DynastySystem.StyleMena ? "朝圣" : (style == CK3DynastySystem.StyleByzantine ? "圣像艺术" : "祈祷");
+                d[4] = (h & 2UL) == 0UL ? "传教热忱" : (style == CK3DynastySystem.StyleMena ? "异教税" : "护教");
+                d[5] = style == CK3DynastySystem.StyleWestern ? "教权至上" : (style == CK3DynastySystem.StyleMena ? "政教合一" : "神授君权");
+                d[6] = style == CK3DynastySystem.StyleMena ? "什一税" : "教阶制";
+            }
+            else if (relTypeKey == "ances")
+            {
+                d[0] = "天命";
+                d[1] = "祖灵";
+                d[2] = "译经";
+                d[3] = "礼乐教化";
+                d[4] = "宽容共存";
+                d[5] = "神授君权";
+                d[6] = "神职世袭";
+            }
+            else if (relTypeKey == "phil")
+            {
+                d[0] = style == CK3DynastySystem.StyleHuaxia ? "自然之道" : "宇宙循环";
+                d[1] = style == CK3DynastySystem.StyleHuaxia ? "祖灵" : "轮回";
+                d[2] = "译经";
+                d[3] = (h & 1UL) == 0UL ? "冥想" : "行善济世";
+                d[4] = (h & 2UL) == 0UL ? "和平主义" : "宽容共存";
+                d[5] = "政教分离";
+                d[6] = "会众自治";
+            }
+            else if (relTypeKey == "anim")
+            {
+                d[0] = "自然之道";
+                d[1] = "祖灵";
+                d[2] = "口传";
+                d[3] = "牲祭";
+                d[4] = "宽容共存";
+                d[5] = "政教分离";
+                d[6] = "萨满";
+            }
+            else // poly
+            {
+                d[0] = "宇宙循环";
+                d[1] = (h & 1UL) == 0UL ? "轮回" : "冥界";
+                d[2] = "口传";
+                d[3] = "牲祭";
+                d[4] = "宽容共存";
+                d[5] = "神授君权";
+                d[6] = "神职世袭";
+            }
+            return d;
+        }
+
+        private static string[] BuildDefaultRules(int style, string relTypeKey, long seed)
+        {
+            string[] r = new string[7];
+            r[0] = style == CK3DynastySystem.StyleMena ? "一夫多妻"
+                 : (style == CK3DynastySystem.StyleHuaxia || style == CK3DynastySystem.StyleJapanese ? "纳妾制" : "一夫一妻");
+            r[1] = relTypeKey == "mono" ? "教廷准许" : (style == CK3DynastySystem.StyleHuaxia ? "七出休妻" : "合意和离");
+            r[2] = style == CK3DynastySystem.StyleWestern ? "神职独身"
+                 : (style == CK3DynastySystem.StyleHuaxia ? "科举任官" : (relTypeKey == "ances" ? "世袭祭司" : "允许娶妻"));
+            r[3] = (style == CK3DynastySystem.StyleSteppe || style == CK3DynastySystem.StyleSeAsia) ? "男女平等" : "男主外女主内";
+            r[4] = style == CK3DynastySystem.StyleHuaxia ? "同姓不婚" : (style == CK3DynastySystem.StyleMena ? "表亲可婚" : "禁绝近亲");
+            r[5] = style == CK3DynastySystem.StyleMena ? "斋月禁食"
+                 : (style == CK3DynastySystem.StyleIndian ? "素食净口" : "无特别戒律");
+            r[6] = relTypeKey == "mono" ? "积极宣教"
+                 : (relTypeKey == "phil" ? "典籍教化" : (style == CK3DynastySystem.StyleMena ? "随商路远播" : "唯限本族"));
+            return r;
+        }
+
+        private static void RecalcReligionScores(WanguoReligionRecord rec)
+        {
+            if (rec == null || rec.Doctrines == null || rec.Rules == null) return;
+            int tol = 50;
+            int zeal = 50;
+
+            string att = rec.Doctrines.Length > 4 ? rec.Doctrines[4] : string.Empty;
+            if (att == "宽容共存") { tol += 32; zeal -= 16; }
+            else if (att == "和平主义") { tol += 28; zeal -= 22; }
+            else if (att == "异教税") { tol += 14; zeal -= 4; }
+            else if (att == "护教") { tol -= 10; zeal += 16; }
+            else if (att == "传教热忱") { tol -= 12; zeal += 24; }
+            else if (att == "圣战") { tol -= 30; zeal += 36; }
+            else if (att == "异端审判") { tol -= 34; zeal += 32; }
+
+            string pol = rec.Doctrines.Length > 5 ? rec.Doctrines[5] : string.Empty;
+            if (pol == "政教分离") { tol += 12; zeal -= 8; }
+            else if (pol == "教权至上" || pol == "政教合一") { tol -= 8; zeal += 12; }
+
+            string spr = rec.Rules.Length > 6 ? rec.Rules[6] : string.Empty;
+            if (spr == "积极宣教") zeal += 12;
+            else if (spr == "随商路远播") tol += 8;
+            else if (spr == "典籍教化") tol += 6;
+
+            rec.ToleranceScore = Mathf.Clamp(tol, 5, 100);
+            rec.ZealScore = Mathf.Clamp(zeal, 5, 100);
+        }
+
+        private static void RefreshReligionHeadAndHolyCity(Religion r, WanguoReligionRecord rec, int curYear, bool logSuccession)
+        {
+            if (r == null || rec == null || World.world == null) return;
+
+            // 1. Holy city: creator city if alive, else largest follower city
+            City holy = (rec.HolyCityId > 0L && World.world.cities != null) ? World.world.cities.get(rec.HolyCityId) : null;
+            if (holy == null || !holy.isAlive())
+            {
+                City best = null;
+                int bestPop = -1;
+                if (r.cities != null)
+                {
+                    for (int i = 0; i < r.cities.Count; i++)
+                    {
+                        City c = r.cities[i];
+                        if (c != null && c.isAlive() && c.getPopulationPeople() > bestPop)
+                        {
+                            bestPop = c.getPopulationPeople();
+                            best = c;
+                        }
+                    }
+                }
+                if (best != null)
+                {
+                    holy = best;
+                    rec.HolyCityId = best.id;
+                    rec.HolyCityName = best.name ?? string.Empty;
+                }
+            }
+            else
+            {
+                rec.HolyCityName = holy.name ?? rec.HolyCityName;
+            }
+
+            // 2. See Realm (controlling kingdom of holy city or strongest follower kingdom)
+            Kingdom seeK = (holy != null && holy.isAlive() && holy.kingdom != null && holy.kingdom.isAlive() && holy.kingdom.isCiv())
+                ? holy.kingdom : null;
+            if (seeK == null && r.kingdoms != null)
+            {
+                int bestP = -1;
+                for (int i = 0; i < r.kingdoms.Count; i++)
+                {
+                    Kingdom k = r.kingdoms[i];
+                    if (k != null && k.isAlive() && k.isCiv() && k.getPopulationTotal() > bestP)
+                    {
+                        bestP = k.getPopulationTotal();
+                        seeK = k;
+                    }
+                }
+            }
+            if (seeK != null)
+            {
+                rec.SeeRealmId = seeK.id;
+                rec.SeeRealmName = seeK.name ?? rec.SeeRealmName;
+            }
+
+            // 3. Religious Head (live actor: keep current if alive, else elect wise elder / leader / king in See)
+            Actor curHead = CK3DynastySystem.TryFindLiveActor(rec.HeadActorId);
+            if (curHead != null && curHead.isAlive())
+            {
+                rec.HeadName = curHead.getName() ?? rec.HeadName;
+                return;
+            }
+
+            Actor elected = null;
+            if (holy != null && holy.isAlive() && holy.leader != null && holy.leader.isAlive() && !holy.leader.isKing())
+            {
+                elected = holy.leader;
+            }
+            if (elected == null && r.units != null && r.units.Count > 0)
+            {
+                int bestScore = -1;
+                int limit = Math.Min(r.units.Count, 80);
+                for (int i = 0; i < limit; i++)
+                {
+                    Actor u = r.units[i];
+                    if (u == null || !u.isAlive() || !u.isAdult()) continue;
+                    int sc = u.intelligence * 3 + u.diplomacy * 2 + (u.hasTrait("wise") ? 30 : 0) + Math.Min(40, u.getAge() / 2);
+                    if (u.isCityLeader()) sc += 15;
+                    if (sc > bestScore) { bestScore = sc; elected = u; }
+                }
+            }
+            if (elected == null && seeK != null && seeK.hasKing() && seeK.king != null && seeK.king.isAlive())
+            {
+                elected = seeK.king;
+            }
+
+            if (elected != null)
+            {
+                bool hadPrev = rec.HeadActorId > 0L && rec.HeadActorId != elected.id;
+                rec.HeadActorId = elected.id;
+                rec.HeadName = elected.getName() ?? string.Empty;
+                if (logSuccession && hadPrev)
+                {
+                    AddMetaEvent(rec.Events, curYear, "继任",
+                        string.Format("{0} 继任【{1}】{2}，主持圣座教务。", rec.HeadName, rec.Name, rec.HeadTitleZh),
+                        rec.SeeRealmId);
+                }
+            }
+        }
+
+        private static int ComputeLanguageLiteracy(Language l, WanguoLanguageRecord rec)
+        {
+            int s = Mathf.Clamp(rec.NamingStyle, 0, CK3DynastySystem.StyleCount - 1);
+            int baseLit = NativeScripts[s].BaseLiteracy;
+            int books = l != null ? Math.Max(l.countWrittenBooks(), l.data != null ? l.data.books_written : 0) : 0;
+            int cities = (l != null && l.cities != null) ? l.cities.Count : 0;
+            int bonus = Math.Min(28, books * 3) + Math.Min(12, cities * 2) + rec.ReformCount * 11;
+            return Mathf.Clamp(baseLit + bonus, 15, 98);
+        }
+
+        private static void RefreshLinguaFrancaRanks()
+        {
+            if (World.world == null || World.world.languages == null || World.world.languages.list == null) return;
+            List<KeyValuePair<WanguoLanguageRecord, int>> ranked = new List<KeyValuePair<WanguoLanguageRecord, int>>(Languages.Count);
+            List<Language> list = World.world.languages.list;
+            for (int i = 0; i < list.Count; i++)
+            {
+                Language l = list[i];
+                if (l == null || !l.isAlive()) continue;
+                WanguoLanguageRecord rec;
+                if (!Languages.TryGetValue(l.id, out rec) || rec == null) continue;
+                int score = (l.units != null ? l.units.Count : 0)
+                          + (l.cities != null ? l.cities.Count * 25 : 0)
+                          + (l.kingdoms != null ? l.kingdoms.Count * 60 : 0)
+                          + l.countWrittenBooks() * 15;
+                ranked.Add(new KeyValuePair<WanguoLanguageRecord, int>(rec, score));
+            }
+            ranked.Sort(delegate (KeyValuePair<WanguoLanguageRecord, int> a, KeyValuePair<WanguoLanguageRecord, int> b)
+            {
+                return b.Value.CompareTo(a.Value);
+            });
+            for (int i = 0; i < ranked.Count; i++)
+            {
+                ranked[i].Key.LinguaFrancaRank = i + 1;
+            }
+        }
+
+        private static void SyncCultureRecordLive(Culture c, WanguoCultureRecord rec)
+        {
+            if (c == null || rec == null) return;
+            int style = CK3DynastySystem.GetOrAssignCultureNamingStyle(c, null);
+            int s = Mathf.Clamp(style, 0, CK3DynastySystem.StyleCount - 1);
+            rec.Name = c.name ?? rec.Name;
+            rec.NamingStyle = s;
+            rec.CivSphereZh = CK3DynastySystem.GetNamingStyleLabelZh(s);
+            rec.CultureCircleZh = CK3DynastySystem.GetCultureCircleName(s);
+            rec.EthnicityName = CK3DynastySystem.GetOrAssignEthnicityName(c, null);
+            if (rec.Traditions == null || rec.Traditions.Length != 3)
+                rec.Traditions = BuildDefaultTraditionsForStyle(s);
+            rec.EthosIdx = Mathf.Clamp(rec.EthosIdx, 0, CultureEthosNamesZh.Length - 1);
+            if (string.IsNullOrEmpty(rec.EthosZh))
+                rec.EthosZh = GetCultureEthosNameZh(rec.EthosIdx) + " · " + CultureEthosPool[s];
+            rec.GovTendencyZh = CultureGovTendencyPool[s];
+            rec.NamingSampleZh = CultureNamingSamplePool[s];
+
+            // Derive PrimaryScript & Literacy from dominant city's language if available
+            Language primaryLang = null;
+            int totalPop = 0;
+            int sameCultPop = 0;
+            if (c.cities != null)
+            {
+                for (int i = 0; i < c.cities.Count; i++)
+                {
+                    City ct = c.cities[i];
+                    if (ct == null || !ct.isAlive()) continue;
+                    if (primaryLang == null) primaryLang = ct.getLanguage();
+                    int cp = Math.Max(1, ct.getPopulationPeople());
+                    totalPop += cp;
+                    long domCid;
+                    string domEth;
+                    int domSt;
+                    float domShare;
+                    string bd;
+                    CK3DynastySystem.GetCityEthnicityStats(ct, out domCid, out domEth, out domSt, out domShare, out bd);
+                    if (domCid == c.id) sameCultPop += Mathf.RoundToInt(cp * domShare);
+                }
+            }
+            if (primaryLang != null)
+            {
+                WanguoLanguageRecord lRec = GetOrCreateLanguage(primaryLang);
+                if (lRec != null)
+                {
+                    rec.PrimaryScriptZh = lRec.ScriptName;
+                    rec.LiteracyPct = lRec.LiteracyPct;
+                }
+            }
+            else
+            {
+                rec.PrimaryScriptZh = NativeScripts[s].Name;
+                rec.LiteracyPct = NativeScripts[s].BaseLiteracy;
+            }
+            rec.LiteracyPct = ComputeCultureLiteracy(c, rec);
+
+            rec.AssimilationPct = totalPop > 0
+                ? Mathf.Clamp(Mathf.RoundToInt(100f * sameCultPop / totalPop), 15, 100)
+                : 75;
+        }
+
+        private static void AddMetaEvent(List<WanguoMetaEvent> list, int year, string kind, string summary, long relId)
+        {
+            if (list == null) return;
+            list.Add(new WanguoMetaEvent
+            {
+                Year = year,
+                Kind = kind ?? string.Empty,
+                SummaryZh = summary ?? string.Empty,
+                RelatedId = relId
+            });
+            if (list.Count > MaxSavedEventsPerEntry) list.RemoveAt(0);
+        }
+
+        private static void AppendEventsLines(StringBuilder sb, string tag, long ownerId, List<WanguoMetaEvent> evs)
+        {
+            if (evs == null || evs.Count == 0) return;
+            int st = Math.Max(0, evs.Count - MaxSavedEventsPerEntry);
+            for (int i = st; i < evs.Count; i++)
+            {
+                WanguoMetaEvent e = evs[i];
+                if (e == null) continue;
+                sb.Append(tag).Append('|').Append(ownerId)
+                  .Append('|').Append(e.Year)
+                  .Append('|').Append(Esc(e.Kind))
+                  .Append('|').Append(Esc(e.SummaryZh))
+                  .Append('|').Append(e.RelatedId)
+                  .Append('\n');
+            }
+        }
+
+        private static string JoinSubArray(string[] arr)
+        {
+            if (arr == null || arr.Length == 0) return string.Empty;
+            StringBuilder sb = new StringBuilder(64);
+            for (int i = 0; i < arr.Length; i++)
+            {
+                if (i > 0) sb.Append(',');
+                sb.Append(Esc(arr[i]).Replace(",", " "));
+            }
+            return sb.ToString();
+        }
+
+        private static string[] SplitFixedArray(string raw, int len, string[][] defaults)
+        {
+            string[] res = new string[len];
+            string[] parts = !string.IsNullOrEmpty(raw) ? raw.Split(',') : null;
+            for (int i = 0; i < len; i++)
+            {
+                if (parts != null && i < parts.Length && !string.IsNullOrEmpty(parts[i]))
+                    res[i] = parts[i];
+                else
+                    res[i] = defaults[i][0];
+            }
+            return res;
+        }
+
+        private static int CompareKingdomsByPopDesc(Kingdom a, Kingdom b)
+        {
+            if (a == null && b == null) return 0;
+            if (a == null) return 1;
+            if (b == null) return -1;
+            return b.getPopulationTotal().CompareTo(a.getPopulationTotal());
+        }
+
+        private static bool IsMismatchedHuaxiaReligionName(string name, int style)
+        {
+            if (style == CK3DynastySystem.StyleHuaxia || string.IsNullOrEmpty(name)) return false;
+            string[] hx = ReligionNamePools[CK3DynastySystem.StyleHuaxia];
+            for (int i = 0; i < hx.Length; i++)
+            {
+                if (name.IndexOf(hx[i], StringComparison.Ordinal) >= 0) return true;
+            }
+            return false;
+        }
+
+        private static bool IsMismatchedHuaxiaLanguageName(string name, int style)
+        {
+            if (style == CK3DynastySystem.StyleHuaxia || string.IsNullOrEmpty(name)) return false;
+            string[] hx = LanguageNamePools[CK3DynastySystem.StyleHuaxia];
+            for (int i = 0; i < hx.Length; i++)
+            {
+                if (name.IndexOf(hx[i], StringComparison.Ordinal) >= 0) return true;
+            }
+            if (name.EndsWith("雅言", StringComparison.Ordinal) && style != CK3DynastySystem.StyleJapanese && style != CK3DynastySystem.StyleSeAsia)
+                return true;
+            return false;
+        }
+
+        private static bool IsAsciiOnly(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return true;
+            for (int i = 0; i < s.Length; i++)
+            {
+                if (s[i] >= 0x2E80) return false;
+            }
+            return true;
+        }
+
+        private static ulong Hash64(long a, long b)
+        {
+            unchecked
+            {
+                ulong v = (ulong)(a * 2654435761L) ^ ((ulong)b * 2246822519UL) ^ 0x9E3779B97F4A7C15UL;
+                v ^= v >> 33;
+                v *= 0xff51afd7ed558ccdUL;
+                v ^= v >> 33;
+                return v;
+            }
+        }
+
+        private static string Esc(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return string.Empty;
+            return s.Replace("|", " ").Replace("\n", " ").Replace("\r", " ").Trim();
+        }
+
+        private static int ParseInt(string s, int defVal)
+        {
+            int v;
+            return int.TryParse(s, out v) ? v : defVal;
+        }
+
+        private static long ParseLong(string s, long defVal)
+        {
+            long v;
+            return long.TryParse(s, out v) ? v : defVal;
+        }
+    }
+}

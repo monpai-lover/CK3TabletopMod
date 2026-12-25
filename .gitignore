@@ -1,0 +1,27 @@
+# Build & IDE outputs
+bin/
+obj/
+.vs/
+.vscode/
+.idea/
+*.dll
+*.pdb
+*.user
+*.suo
+*.cache
+*.log
+*.tmp
+
+# Unity asset builder project & heavy raw assets (800+ MB; not needed for NeoModLoader runtime)
+UnityAssetBuilder/
+
+# Heavy Unity AssetBundle (>100 MB GitHub plain-Git limit — distributed via GitHub Releases)
+ABPackages/*.bundle
+ABPackages/*.manifest
+
+# OS & misc clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+__pycache__/
+*.pyc
