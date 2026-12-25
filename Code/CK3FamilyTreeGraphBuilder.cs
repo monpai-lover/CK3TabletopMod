@@ -89,7 +89,6 @@ namespace CK3TabletopMod
             public RectTransform NodesLayer;
             public Text ZoomLabel;
             public Text ModeToggleLabel;
-            public Text CountBadgeLabel;
             public Action<Actor> OnJumpLiveActor;
             public Action OnRequestRebuild;
 
@@ -261,10 +260,6 @@ namespace CK3TabletopMod
                 }
 
                 List<DynastyMemberRecord> filtered = FilterMembers(House, AllMembers, TrunkOnly);
-                if (CountBadgeLabel != null)
-                {
-                    CountBadgeLabel.text = string.Format("展示 {0}/{1} 人", filtered.Count, AllMembers.Count);
-                }
 
                 if (filtered.Count == 0)
                 {
