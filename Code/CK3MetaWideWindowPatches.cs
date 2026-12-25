@@ -24,6 +24,7 @@ namespace CK3TabletopMod
 
         private static readonly HashSet<int> WidenedWindowIds = new HashSet<int>();
         private static readonly HashSet<int> WiredTabWindowIds = new HashSet<int>();
+        private static readonly HashSet<long> ExpandedClanEventsIds = new HashSet<long>();
 
         private static readonly string[] RedundantOverviewNames =
         {
@@ -503,36 +504,37 @@ namespace CK3TabletopMod
                   : (allMembers.Count > 0 ? allMembers[0] : null));
 
             // -----------------------------------------------------------------
-            // Top 2-Column Overview: [Left: Head Portrait + House Tier] | [Right: Ruled Realms + Marriages]
+            // Compact Single-Card Clan Header (streamlined: zero redundant stats!)
             // -----------------------------------------------------------------
-            RectTransform leftCol, rightCol;
-            CreateTwoColRow(root, 4f, out leftCol, out rightCol, 0.50f, 0.50f);
+            RectTransform topCard = CK3DeJureNativeWindow.CreateNativeBox(root, 5, 3);
+            RectTransform topRow = CK3DeJureNativeWindow.CreateHRow(topCard, 6f);
+            CreateNativeActorPortraitBox(topRow, headLive, headRec, headRec != null ? headRec.ActorId : -1L, 36f);
 
-            // Left Card: Head & House Summary
-            RectTransform leftBox = CK3DeJureNativeWindow.CreateNativeBox(leftCol, 4, 3);
-            RectTransform headRow = CK3DeJureNativeWindow.CreateHRow(leftBox, 5f);
-            CreateNativeActorPortraitBox(headRow, headLive, headRec, headRec != null ? headRec.ActorId : -1L, 40f);
-
-            RectTransform headInfo = CK3DeJureNativeWindow.CreateVCol(headRow, 1f, flexibleWidth: true);
-            string headLabel = headLive != null ? headLive.getName() : (headRec != null && !string.IsNullOrEmpty(headRec.Name) ? headRec.Name : "无在世族长");
-            CK3DeJureNativeWindow.CreateText(headInfo,
-                string.Format("{0}  <color=#D3B26A>[{1}]</color>", clan.name, tierZh),
+            RectTransform infoCol = CK3DeJureNativeWindow.CreateVCol(topRow, 1f, flexibleWidth: true);
+            string headLabel = headLive != null ? headLive.getName() : (headRec != null && !string.IsNullOrEmpty(headRec.Name) ? headRec.Name : "无在世家主");
+            CK3DeJureNativeWindow.CreateText(infoCol,
+                string.Format("{0}  <color=#D3B26A>[{1}]</color>  <color=#8FD6E0>{2}</color>", clan.name, tierZh, circleName),
                 8, CK3DeJureNativeWindow.ColGold, TextAnchor.MiddleLeft, FontStyle.Bold);
-            CK3DeJureNativeWindow.CreateText(headInfo,
-                string.Format("家主：{0}{1}", headLabel, headLive != null ? " (点头像定位)" : " [殁]"),
-                7, headLive != null ? CK3DeJureNativeWindow.ColCream : ColDeadName, TextAnchor.MiddleLeft);
-            CK3DeJureNativeWindow.CreateText(headInfo,
-                string.Format("{0} · 创族第{1}年", circleName, foundedYear),
-                6, CK3DeJureNativeWindow.ColMuted, TextAnchor.MiddleLeft);
+            CK3DeJureNativeWindow.CreateText(infoCol,
+                string.Format("家主：{0}{1} · 存 {2} / 祖 {3} · 声望 {4}",
+                    headLabel, headLive != null ? "" : "[殁]", aliveCount, deadCount, renown),
+                7, CK3DeJureNativeWindow.ColCream, TextAnchor.MiddleLeft);
 
-            CK3DeJureNativeWindow.CreateStatRow(leftBox, 0, "家族声望",
-                string.Format("{0}  ({1})", renown, isRoyal ? "王室宗族" : "名门望族"),
-                isRoyal ? CK3DeJureNativeWindow.ColGold : CK3DeJureNativeWindow.ColCream, "iconCrown");
-            CK3DeJureNativeWindow.CreateStatRow(leftBox, 1, "族人统计",
-                string.Format("在世 {0} 人 · 先祖 {1} 人", aliveCount, deadCount),
-                CK3DeJureNativeWindow.ColGreen, "iconClan");
+            // Right compact action column: Governing Realm chip + Wiki button
+            RectTransform actCol = CK3DeJureNativeWindow.CreateVCol(topRow, 2f, flexibleWidth: false);
+            long wikiHouseId = clan.id;
+            CK3DeJureNativeWindow.CreateIconTextButton(actCol, "iconClock", "世家百科", 64f, 16f, () =>
+            {
+                if (sw != null) sw.clickHide();
+                CK3WanguoModalShell.OpenHouseWiki(wikiHouseId);
+            }, flexibleWidth: false, activeHighlight: true);
+            if (leadRealm != null && leadRealm.isAlive())
+            {
+                Kingdom capRealm = leadRealm;
+                CK3DeJureNativeWindow.CreateButton(actCol, capRealm.name, 64f, 15f, () => JumpToKingdom(capRealm));
+            }
 
-            // Royal Succession Heir live row when viewing a ruling dynasty!
+            // Optional 1-line compact chips ONLY when meaningful (Royal Heir / Historical Realms / Marriages)
             if (isRoyal && leadRealm != null && leadRealm.isAlive())
             {
                 SuccessionPreviewResult sprev = CK3SuccessionPatches.ComputeSuccessionPreview(leadRealm, 2);
@@ -542,8 +544,8 @@ namespace CK3TabletopMod
                     if (first != null && first.Actor != null && first.Actor.isAlive())
                     {
                         Actor capHeir = first.Actor;
-                        string partTag = sprev.WillPartition ? string.Format(" · 裂{0}城", sprev.PartitionCityCount) : " · 无裂土";
-                        CK3DeJureNativeWindow.CreateClickableRow(leftBox, 0, "iconKings",
+                        string partTag = sprev.WillPartition ? string.Format(" · 裂{0}城", sprev.PartitionCityCount) : "";
+                        CK3DeJureNativeWindow.CreateClickableRow(topCard, 0, "iconKings",
                             string.Format("王位继承 ({0})", sprev.LawNameZh),
                             string.Format("{0}{1} ▸", first.Name, partTag),
                             CK3DeJureNativeWindow.ColMuted,
@@ -553,95 +555,48 @@ namespace CK3TabletopMod
                 }
             }
 
-            long wikiHouseId = clan.id;
-            CK3DeJureNativeWindow.CreateIconTextButton(leftBox, "iconClock", "◆ 查阅家族 Wiki 百科（完整世系/联姻/传记）",
-                0f, 17f, () =>
-                {
-                    if (sw != null) sw.clickHide();
-                    CK3WanguoModalShell.OpenHouseWiki(wikiHouseId);
-                }, flexibleWidth: true, activeHighlight: true);
-
-            // Right Card: Ruled Realms + Marriages
-            RectTransform rightBox = CK3DeJureNativeWindow.CreateNativeBox(rightCol, 4, 2);
-            CK3DeJureNativeWindow.CreateText(rightBox, "◆ 统治过的国家", 7, CK3DeJureNativeWindow.ColGold, TextAnchor.MiddleLeft, FontStyle.Bold);
-
             List<DynastyRealmTenure> tenures = house != null ? house.RuledRealms : null;
-            int realmShown = 0;
-            if (tenures != null && tenures.Count > 0)
-            {
-                for (int i = tenures.Count - 1; i >= 0 && realmShown < 4; i--)
-                {
-                    DynastyRealmTenure rt = tenures[i];
-                    if (rt == null || rt.RealmId <= 0L) continue;
-                    Kingdom liveK = (World.world != null && World.world.kingdoms != null) ? World.world.kingdoms.get(rt.RealmId) : null;
-                    bool kAlive = liveK != null && liveK.isAlive();
-                    string span = rt.ToYear <= 0
-                        ? string.Format("第{0}年—今", rt.FromYear)
-                        : string.Format("第{0}–{1}年", rt.FromYear, rt.ToYear);
-                    long capRid = rt.RealmId;
-                    CreateFlagClickableRow(rightBox, realmShown, liveK, rt.RealmId, rt.RealmName,
-                        house != null ? house.ColorHex : "C8A85A", style, Math.Max(1, rt.MaxTier),
-                        string.IsNullOrEmpty(rt.RealmName) ? "历代邦国" : rt.RealmName,
-                        kAlive ? span : (span + " [亡]"),
-                        kAlive ? CK3DeJureNativeWindow.ColCream : ColDeadName,
-                        kAlive ? CK3DeJureNativeWindow.ColGold : CK3DeJureNativeWindow.ColMuted,
-                        () =>
-                        {
-                            if (liveK != null && liveK.isAlive()) JumpToKingdom(liveK);
-                            else { if (sw != null) sw.clickHide(); CK3WanguoModalShell.OpenNationWiki(capRid); }
-                        });
-                    realmShown++;
-                }
-            }
-            if (realmShown == 0 && leadRealm != null && leadRealm.isAlive())
-            {
-                Kingdom capK = leadRealm;
-                CreateFlagClickableRow(rightBox, 0, capK, capK.id, capK.name, "C8A85A", style, 3,
-                    capK.name, "现执政国", CK3DeJureNativeWindow.ColCream, CK3DeJureNativeWindow.ColGold,
-                    () => JumpToKingdom(capK));
-                realmShown = 1;
-            }
-            if (realmShown == 0)
-            {
-                CK3DeJureNativeWindow.CreateText(rightBox, "尚未入主王座（地方名门）", 6, CK3DeJureNativeWindow.ColMuted, TextAnchor.MiddleLeft);
-            }
-
-            CK3DeJureNativeWindow.CreateText(rightBox, "◆ 家族联姻", 7, CK3DeJureNativeWindow.ColGold, TextAnchor.MiddleLeft, FontStyle.Bold);
             List<DynastyMarriageRecord> marriages = house != null ? house.Marriages : null;
-            int marShown = 0;
-            if (marriages != null && marriages.Count > 0)
+            bool hasMultiRealms = tenures != null && tenures.Count > 1;
+            bool hasMarriages = marriages != null && marriages.Count > 0;
+            if (hasMultiRealms || hasMarriages)
             {
-                for (int i = marriages.Count - 1; i >= 0 && marShown < 4; i--)
+                RectTransform relRow = CK3DeJureNativeWindow.CreateHRow(topCard, 4f);
+                if (hasMultiRealms)
                 {
-                    DynastyMarriageRecord mr = marriages[i];
-                    if (mr == null) continue;
-                    Clan otherClan = (mr.OtherHouseId > 0L && World.world != null && World.world.clans != null)
-                        ? World.world.clans.get(mr.OtherHouseId) : null;
-                    bool otherAlive = otherClan != null && otherClan.isAlive();
-                    long capOtherId = mr.OtherHouseId;
-                    CK3DeJureNativeWindow.CreateClickableRow(rightBox, marShown, "iconClan",
-                        string.IsNullOrEmpty(mr.OtherHouseName) ? "外戚世家" : mr.OtherHouseName,
-                        string.Format("第{0}年{1}", mr.Year, otherAlive ? " ▸" : " [绝]"),
-                        otherAlive ? CK3DeJureNativeWindow.ColCream : ColDeadName,
-                        otherAlive ? ColCyan : CK3DeJureNativeWindow.ColMuted,
-                        () =>
-                        {
-                            if (otherClan != null && otherClan.isAlive()) JumpToClanInPlace(win, sw, otherClan);
-                            else if (capOtherId > 0L) { if (sw != null) sw.clickHide(); CK3WanguoModalShell.OpenHouseWiki(capOtherId); }
-                        });
-                    marShown++;
+                    System.Text.StringBuilder rsb = new System.Text.StringBuilder("历治：");
+                    int rAdded = 0;
+                    for (int i = tenures.Count - 1; i >= 0 && rAdded < 3; i--)
+                    {
+                        if (tenures[i] == null || string.IsNullOrEmpty(tenures[i].RealmName)) continue;
+                        if (rAdded++ > 0) rsb.Append(" · ");
+                        rsb.Append(tenures[i].RealmName);
+                    }
+                    CK3DeJureNativeWindow.CreateText(relRow, rsb.ToString(), 6, CK3DeJureNativeWindow.ColMuted, TextAnchor.MiddleLeft);
                 }
-            }
-            if (marShown == 0)
-            {
-                CK3DeJureNativeWindow.CreateText(rightBox, "暂无跨族联姻记载", 6, CK3DeJureNativeWindow.ColMuted, TextAnchor.MiddleLeft);
+                if (hasMarriages)
+                {
+                    DynastyMarriageRecord latestM = marriages[marriages.Count - 1];
+                    string mName = (latestM != null && !string.IsNullOrEmpty(latestM.OtherHouseName)) ? latestM.OtherHouseName : "外戚";
+                    Clan mClan = (latestM != null && latestM.OtherHouseId > 0L && World.world != null && World.world.clans != null)
+                        ? World.world.clans.get(latestM.OtherHouseId) : null;
+                    if (mClan != null && mClan.isAlive())
+                    {
+                        Clan capMc = mClan;
+                        CK3DeJureNativeWindow.CreateButton(relRow, string.Format("联姻:{0}({1}) ▸", mName, marriages.Count), 0f, 14f,
+                            () => JumpToClanInPlace(win, sw, capMc), flexibleWidth: false);
+                    }
+                    else
+                    {
+                        CK3DeJureNativeWindow.CreateText(relRow, string.Format("联姻：{0} 等 {1} 门", mName, marriages.Count), 6, ColCyan, TextAnchor.MiddleLeft);
+                    }
+                }
             }
 
             // -----------------------------------------------------------------
-            // Core Section: 2D Visual Family Tree Graph (1:1 《萬國沙盤》 genTree)
+            // Core Section: 2D Visual Family Tree Graph (Front & Center on Screen 1!)
             // -----------------------------------------------------------------
-            CK3DeJureNativeWindow.CreateFlankedSectionTitle(root,
-                string.Format("世系树图（共{0}人 · 拖拽平移/滚轮缩放/点在世卡片定位本人）", allMembers.Count), "iconClan");
+            CK3DeJureNativeWindow.CreateFlankedSectionTitle(root, string.Format("世系族谱 · {0}人", allMembers.Count), "iconClan");
 
             RectTransform pedBox = CK3DeJureNativeWindow.CreateNativeBox(root, 4, 2);
             DynastyHouseRecord effectiveHouse = house ?? new DynastyHouseRecord
@@ -651,47 +606,39 @@ namespace CK3TabletopMod
                 HeadActorId = headLive != null ? headLive.id : -1L,
                 Members = allMembers
             };
-            CK3FamilyTreeGraphBuilder.BuildFamilyTreeSection(pedBox, effectiveHouse, 358f, 246f, nativeStoneStyle: true, JumpToLiveActor);
+            CK3FamilyTreeGraphBuilder.BuildFamilyTreeSection(pedBox, effectiveHouse, 358f, 268f, nativeStoneStyle: true, JumpToLiveActor);
 
             // -----------------------------------------------------------------
-            // Core Section: Clan Chronicle History (族内大事记)
+            // Compact Chronicle (latest 5 by default; 1-click expand when > 5)
             // -----------------------------------------------------------------
-            CK3DeJureNativeWindow.CreateFlankedSectionTitle(root, "族内大事记", "iconClock");
-            RectTransform evBox = CK3DeJureNativeWindow.CreateNativeBox(root, 4, 2);
             List<DynastyEventRecord> events = house != null ? house.Events : null;
-            if (events == null || events.Count == 0)
+            int totalEvs = events != null ? events.Count : 0;
+            if (totalEvs > 0)
             {
-                CK3DeJureNativeWindow.CreateText(evBox,
-                    string.Format("第{0}年 [立族] {1} 初立门第，定籍于 {2}。", foundedYear, clan.name, circleName),
-                    7, CK3DeJureNativeWindow.ColMuted, TextAnchor.MiddleLeft);
-            }
-            else
-            {
+                CK3DeJureNativeWindow.CreateFlankedSectionTitle(root, string.Format("族内大事记 ({0})", totalEvs), "iconClock");
+                RectTransform evBox = CK3DeJureNativeWindow.CreateNativeBox(root, 4, 2);
+                bool showAll = ExpandedClanEventsIds.Contains(clan.id);
+                int maxShow = showAll ? Math.Min(totalEvs, MaxEventsShown) : Math.Min(totalEvs, 5);
                 int shown = 0;
-                for (int i = events.Count - 1; i >= 0 && shown < MaxEventsShown; i--)
+                for (int i = events.Count - 1; i >= 0 && shown < maxShow; i--)
                 {
                     DynastyEventRecord ev = events[i];
                     if (ev == null) continue;
                     string leftTxt = string.Format("<color=#D3B26A>第{0}年</color> [{1}] {2}", ev.Year, ev.Kind ?? "记事", ev.SummaryZh ?? string.Empty);
-                    if (ev.RelatedRealmId > 0L)
-                    {
-                        long capRid = ev.RelatedRealmId;
-                        Kingdom relK = (World.world != null && World.world.kingdoms != null) ? World.world.kingdoms.get(capRid) : null;
-                        bool rkAlive = relK != null && relK.isAlive();
-                        CK3DeJureNativeWindow.CreateClickableRow(evBox, shown, "iconKingdomList",
-                            leftTxt, rkAlive ? (relK.name + " ▸") : "史志 ▸",
-                            CK3DeJureNativeWindow.ColCream, rkAlive ? CK3DeJureNativeWindow.ColGold : ColCyan,
-                            () =>
-                            {
-                                if (relK != null && relK.isAlive()) JumpToKingdom(relK);
-                                else { if (sw != null) sw.clickHide(); CK3WanguoModalShell.OpenNationWiki(capRid); }
-                            });
-                    }
-                    else
-                    {
-                        CreateChronicleTextRow(evBox, shown, leftTxt);
-                    }
+                    CreateChronicleTextRow(evBox, shown, leftTxt);
                     shown++;
+                }
+                if (totalEvs > 5)
+                {
+                    long capCid = clan.id;
+                    CK3DeJureNativeWindow.CreateButton(evBox,
+                        showAll ? "收起大事记 ▲" : string.Format("展开更多 ({0} 条) ▼", totalEvs - 5),
+                        0f, 15f, () =>
+                        {
+                            if (ExpandedClanEventsIds.Contains(capCid)) ExpandedClanEventsIds.Remove(capCid);
+                            else ExpandedClanEventsIds.Add(capCid);
+                            RenderClanWideWindow(win, sw, clan, preserveScroll: true);
+                        }, flexibleWidth: true);
                 }
             }
 
@@ -1478,89 +1425,41 @@ namespace CK3TabletopMod
                 ? (CK3DynastySystem.GetMemberRecord(alphaLive.id) ?? CK3DynastySystem.BuildTransientSnapshotFromLiveActor(alphaLive))
                 : (famHouse != null && famHouse.Members != null && famHouse.Members.Count > 0 ? famHouse.Members[0] : null);
 
-            // Top 2-Column Overview
-            RectTransform leftCol, rightCol;
-            CreateTwoColRow(root, 4f, out leftCol, out rightCol, 0.52f, 0.48f);
-
-            RectTransform leftBox = CK3DeJureNativeWindow.CreateNativeBox(leftCol, 4, 2);
-            RectTransform headRow = CK3DeJureNativeWindow.CreateHRow(leftBox, 5f);
-            CreateNativeActorPortraitBox(headRow, alphaLive, alphaRec, alphaRec != null ? alphaRec.ActorId : -1L, 40f);
+            // Compact Single-Card Family Header (clean & immediate tree!)
+            RectTransform topCard = CK3DeJureNativeWindow.CreateNativeBox(root, 5, 3);
+            RectTransform headRow = CK3DeJureNativeWindow.CreateHRow(topCard, 6f);
+            CreateNativeActorPortraitBox(headRow, alphaLive, alphaRec, alphaRec != null ? alphaRec.ActorId : -1L, 36f);
             RectTransform hCol = CK3DeJureNativeWindow.CreateVCol(headRow, 1f, flexibleWidth: true);
+            string alphaNm = alphaLive != null ? alphaLive.getName() : (alphaRec != null && !string.IsNullOrEmpty(alphaRec.Name) ? alphaRec.Name : "家长");
+            string realmTxt = originRealm != null && originRealm.isAlive() ? originRealm.name : (originCity != null && originCity.isAlive() ? originCity.name : circleName);
             CK3DeJureNativeWindow.CreateText(hCol,
-                string.Format("{0}  <color=#D3B26A>[家庭世系]</color>", family.name ?? "地方家族"),
+                string.Format("{0}  <color=#8FD6E0>{1}</color>", family.name ?? "地方家族", realmTxt),
                 8, CK3DeJureNativeWindow.ColGold, TextAnchor.MiddleLeft, FontStyle.Bold);
-            string alphaNm = alphaLive != null ? alphaLive.getName() : (alphaRec != null && !string.IsNullOrEmpty(alphaRec.Name) ? alphaRec.Name : "族长");
             CK3DeJureNativeWindow.CreateText(hCol,
-                string.Format("家长：{0}{1}", alphaNm, alphaLive != null ? " (点头像定位)" : " [殁]"),
-                7, alphaLive != null ? CK3DeJureNativeWindow.ColCream : ColDeadName, TextAnchor.MiddleLeft);
-            CK3DeJureNativeWindow.CreateText(hCol,
-                string.Format("{0} · 始于第{1}年", circleName, foundedYear),
-                6, CK3DeJureNativeWindow.ColMuted, TextAnchor.MiddleLeft);
+                string.Format("家长：{0}{1} · 存 {2} / 祖 {3} · 第{4}年",
+                    alphaNm, alphaLive != null ? "" : "[殁]", aliveMem, deadMem, foundedYear),
+                7, CK3DeJureNativeWindow.ColCream, TextAnchor.MiddleLeft);
 
-            CK3DeJureNativeWindow.CreateStatRow(leftBox, 0, "家庭成员",
-                string.Format("在世 {0} 人 · 先祖 {1} 人", aliveMem, deadMem),
-                CK3DeJureNativeWindow.ColGreen, "iconClan");
-
+            RectTransform fActCol = CK3DeJureNativeWindow.CreateVCol(headRow, 2f, flexibleWidth: false);
             if (linkedClan != null)
             {
                 Clan capClan = linkedClan;
-                CK3DeJureNativeWindow.CreateIconTextButton(leftBox, "iconClan",
-                    string.Format("▸ 前往氏族宽窗：{0}（完整族史/联姻）", capClan.name),
-                    0f, 17f, () =>
-                    {
-                        SelectedMetas.selected_clan = capClan;
-                        ScrollWindow.showWindow("clan");
-                    }, flexibleWidth: true, activeHighlight: true);
+                CK3DeJureNativeWindow.CreateIconTextButton(fActCol, "iconClan", "所属氏族", 64f, 16f, () =>
+                {
+                    SelectedMetas.selected_clan = capClan;
+                    ScrollWindow.showWindow("clan");
+                }, flexibleWidth: false, activeHighlight: true);
             }
-
-            // Right Box: Origin Realm + Origin City + House Wiki shortcut
-            RectTransform rightBox = CK3DeJureNativeWindow.CreateNativeBox(rightCol, 4, 2);
-            CK3DeJureNativeWindow.CreateText(rightBox, "◆ 籍贯与归属", 7, CK3DeJureNativeWindow.ColGold, TextAnchor.MiddleLeft, FontStyle.Bold);
             if (originRealm != null && originRealm.isAlive())
             {
                 Kingdom capR = originRealm;
-                CreateFlagClickableRow(rightBox, 0, capR, capR.id, capR.name, "C8A85A", style, 2,
-                    capR.name, "所属邦国 ▸", CK3DeJureNativeWindow.ColCream, CK3DeJureNativeWindow.ColGold,
-                    () => JumpToKingdom(capR));
-            }
-            else
-            {
-                CK3DeJureNativeWindow.CreateStatRow(rightBox, 0, "所属邦国",
-                    (family.data != null && !string.IsNullOrEmpty(family.data.founder_kingdom_name)) ? family.data.founder_kingdom_name : "在野望族",
-                    CK3DeJureNativeWindow.ColMuted, "iconKingdomList");
-            }
-
-            if (originCity != null && originCity.isAlive())
-            {
-                City capC = originCity;
-                CK3DeJureNativeWindow.CreateClickableRow(rightBox, 1, "iconCity",
-                    "籍贯县邑", capC.name + " ▸",
-                    CK3DeJureNativeWindow.ColMuted, CK3DeJureNativeWindow.ColCream,
-                    () => JumpToCity(capC));
-            }
-            else
-            {
-                CK3DeJureNativeWindow.CreateStatRow(rightBox, 1, "籍贯县邑",
-                    (family.data != null && !string.IsNullOrEmpty(family.data.founder_city_name)) ? family.data.founder_city_name : "流寓四方",
-                    CK3DeJureNativeWindow.ColMuted, "iconCity");
-            }
-
-            if (linkedClan != null)
-            {
-                long capWikiId = linkedClan.id;
-                CK3DeJureNativeWindow.CreateIconTextButton(rightBox, "iconClock", "◆ 查阅所属世家 Wiki 百科",
-                    0f, 16f, () =>
-                    {
-                        if (sw != null) sw.clickHide();
-                        CK3WanguoModalShell.OpenHouseWiki(capWikiId);
-                    }, flexibleWidth: true, activeHighlight: false);
+                CK3DeJureNativeWindow.CreateButton(fActCol, capR.name, 64f, 15f, () => JumpToKingdom(capR));
             }
 
             // Core Section: 2D Interactive Draggable & Zoomable Family Tree Graph!
-            CK3DeJureNativeWindow.CreateFlankedSectionTitle(root,
-                string.Format("家庭世系树图（共{0}人 · 拖拽平移/滚轮缩放/短点在世卡定位本人）", totalMem), "iconClan");
+            CK3DeJureNativeWindow.CreateFlankedSectionTitle(root, string.Format("家庭世系 · {0}人", totalMem), "iconClan");
             RectTransform pedBox = CK3DeJureNativeWindow.CreateNativeBox(root, 4, 2);
-            CK3FamilyTreeGraphBuilder.BuildFamilyTreeSection(pedBox, famHouse, 358f, 250f, nativeStoneStyle: true, JumpToLiveActor);
+            CK3FamilyTreeGraphBuilder.BuildFamilyTreeSection(pedBox, famHouse, 358f, 272f, nativeStoneStyle: true, JumpToLiveActor);
 
             FinalizeMetaLayout(sw, root, preserveScroll, savedScroll);
         }

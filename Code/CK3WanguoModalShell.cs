@@ -88,6 +88,7 @@ namespace CK3TabletopMod
 
         // Dynasty / House Encyclopedia state (#231)
         private long _focusHouseId = -1L;
+        private int _houseDetailTab;        // 0=Family Tree (Default), 1=Living Members, 2=Monarchs & Ancestors
         private int _houseStyleFilter = -1; // -1=All, 0..7
         private int _houseStatusFilter;     // 0=All, 1=Alive, 2=Royal, 3=Extinct
         private int _houseSortMode;         // 0=Renown, 1=FoundedYear, 2=MemberCount
@@ -1857,68 +1858,75 @@ namespace CK3TabletopMod
             });
             deceased.Sort((a, b) => b.DeathYear.CompareTo(a.DeathYear));
 
-            // LEFT 1: 历代君主（48x48 Actor 像素框，活彩死黑白）
-            RectTransform mSec = CreateSectionPanel(left, string.Format("一、历代君主（共 {0} 位 · 活人彩色可点观察 / 故人黑白）", monarchs.Count));
-            if (monarchs.Count == 0)
+            // Clean Segmented 3-Tab View: [世系族谱 (默认)] | [在世族人] | [君主与先祖] — zero endless scrolling!
+            RectTransform tabRow = CreateHRow(left, 6f);
+            CreateBtn(tabRow, string.Format("世系族谱 ({0})", members.Count), 0f, 26f, _houseDetailTab == 0, false,
+                () => { _houseDetailTab = 0; RebuildModal(resetScroll: true); }, flexW: 1f);
+            CreateBtn(tabRow, string.Format("在世族人 ({0})", living.Count), 0f, 26f, _houseDetailTab == 1, false,
+                () => { _houseDetailTab = 1; RebuildModal(resetScroll: true); }, flexW: 1f);
+            CreateBtn(tabRow, string.Format("君主 ({0}) · 先祖 ({1})", monarchs.Count, deceased.Count), 0f, 26f, _houseDetailTab == 2, false,
+                () => { _houseDetailTab = 2; RebuildModal(resetScroll: true); }, flexW: 1f);
+
+            if (_houseDetailTab == 0)
             {
-                CreateText(mSec, "本族尚未出任王国以上君主，系地方望族或在野世家。", 12, CK3WanguoTheme.ColDim, TextAnchor.MiddleLeft);
-            }
-            else
-            {
-                for (int i = 0; i < monarchs.Count; i += 2)
+                RectTransform treeSec = CreateSectionPanel(left, string.Format("■ 世系族谱（共 {0} 人 · 拖拽平移 / 滚轮缩放 / 点击在世卡片定位本人）", members.Count));
+                if (members.Count == 0)
                 {
-                    RectTransform row = CreateHRow(mSec, 8f);
-                    BuildHouseMemberCard(row, h, monarchs[i], 48f, showReign: true);
-                    if (i + 1 < monarchs.Count) BuildHouseMemberCard(row, h, monarchs[i + 1], 48f, showReign: true);
-                    else CreateFlexSpacer(row);
+                    CreateText(treeSec, "暂未录得族谱脉络。", 12, CK3WanguoTheme.ColDim, TextAnchor.MiddleLeft);
+                }
+                else
+                {
+                    CK3FamilyTreeGraphBuilder.BuildFamilyTreeSection(treeSec, h, 660f, 388f, nativeStoneStyle: false, InspectActorFromWiki);
                 }
             }
-
-            // LEFT 2: 在世族人（彩色 44x44 Actor 像素框，点击直跳游戏内观察该小人！）
-            RectTransform lSec = CreateSectionPanel(left, string.Format("二、在世族人（共 {0} 位 · 点击小人头像直跳游戏内观察）", living.Count));
-            if (living.Count == 0)
+            else if (_houseDetailTab == 1)
             {
-                CreateText(lSec, "本族当前已无在世族人。", 12, CK3WanguoTheme.ColDim, TextAnchor.MiddleLeft);
-            }
-            else
-            {
-                int lLim = Math.Min(living.Count, 24);
-                for (int i = 0; i < lLim; i += 2)
+                RectTransform lSec = CreateSectionPanel(left, string.Format("■ 在世族人（共 {0} 位 · 点击头像直跳游戏内观察）", living.Count));
+                if (living.Count == 0)
                 {
-                    RectTransform row = CreateHRow(lSec, 8f);
-                    BuildHouseMemberCard(row, h, living[i], 44f, showReign: false);
-                    if (i + 1 < lLim) BuildHouseMemberCard(row, h, living[i + 1], 44f, showReign: false);
-                    else CreateFlexSpacer(row);
+                    CreateText(lSec, "本族当前已无在世族人。", 12, CK3WanguoTheme.ColDim, TextAnchor.MiddleLeft);
+                }
+                else
+                {
+                    int lLim = Math.Min(living.Count, 24);
+                    for (int i = 0; i < lLim; i += 2)
+                    {
+                        RectTransform row = CreateHRow(lSec, 8f);
+                        BuildHouseMemberCard(row, h, living[i], 44f, showReign: false);
+                        if (i + 1 < lLim) BuildHouseMemberCard(row, h, living[i + 1], 44f, showReign: false);
+                        else CreateFlexSpacer(row);
+                    }
                 }
             }
-
-            // LEFT 3: 已故先祖（黑白灰度 44x44 Actor 像素框 + 殁角标 + 享年与死因！）
-            RectTransform dSec = CreateSectionPanel(left, string.Format("三、已故先祖（共 {0} 位 · 留影青史）", deceased.Count));
-            if (deceased.Count == 0)
-            {
-                CreateText(dSec, "本族尚无已故先祖记录。", 12, CK3WanguoTheme.ColDim, TextAnchor.MiddleLeft);
-            }
             else
             {
-                int dLim = Math.Min(deceased.Count, 24);
-                for (int i = 0; i < dLim; i += 2)
+                if (monarchs.Count > 0)
                 {
-                    RectTransform row = CreateHRow(dSec, 8f);
-                    BuildHouseMemberCard(row, h, deceased[i], 44f, showReign: false);
-                    if (i + 1 < dLim) BuildHouseMemberCard(row, h, deceased[i + 1], 44f, showReign: false);
-                    else CreateFlexSpacer(row);
+                    RectTransform mSec = CreateSectionPanel(left, string.Format("■ 历代君主（共 {0} 位）", monarchs.Count));
+                    for (int i = 0; i < monarchs.Count; i += 2)
+                    {
+                        RectTransform row = CreateHRow(mSec, 8f);
+                        BuildHouseMemberCard(row, h, monarchs[i], 46f, showReign: true);
+                        if (i + 1 < monarchs.Count) BuildHouseMemberCard(row, h, monarchs[i + 1], 46f, showReign: true);
+                        else CreateFlexSpacer(row);
+                    }
                 }
-            }
-
-            // LEFT 4: 世系族谱（1:1 《萬國沙盤》genTree 2D 可视化世系树图，活彩点击直跳本人 / 亡者黑白带殁）
-            RectTransform treeSec = CreateSectionPanel(left, string.Format("四、世系族谱树图（代际承传 · 共录 {0} 人）", members.Count));
-            if (members.Count == 0)
-            {
-                CreateText(treeSec, "暂未录得族谱脉络。", 12, CK3WanguoTheme.ColDim, TextAnchor.MiddleLeft);
-            }
-            else
-            {
-                CK3FamilyTreeGraphBuilder.BuildFamilyTreeSection(treeSec, h, 660f, 320f, nativeStoneStyle: false, InspectActorFromWiki);
+                RectTransform dSec = CreateSectionPanel(left, string.Format("■ 已故先祖（共 {0} 位 · 黑白留影）", deceased.Count));
+                if (deceased.Count == 0)
+                {
+                    CreateText(dSec, "本族尚无已故先祖记录。", 12, CK3WanguoTheme.ColDim, TextAnchor.MiddleLeft);
+                }
+                else
+                {
+                    int dLim = Math.Min(deceased.Count, 24);
+                    for (int i = 0; i < dLim; i += 2)
+                    {
+                        RectTransform row = CreateHRow(dSec, 8f);
+                        BuildHouseMemberCard(row, h, deceased[i], 44f, showReign: false);
+                        if (i + 1 < dLim) BuildHouseMemberCard(row, h, deceased[i + 1], 44f, showReign: false);
+                        else CreateFlexSpacer(row);
+                    }
+                }
             }
 
             // =================================================================

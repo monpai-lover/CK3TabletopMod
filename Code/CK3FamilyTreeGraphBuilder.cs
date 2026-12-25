@@ -513,8 +513,8 @@ namespace CK3TabletopMod
             ctrl.OnJumpLiveActor = onJumpLiveActor;
             ctrl.OnRequestRebuild = onRequestRebuild;
 
-            // 1. Top Control Bar (gbar): [主干 ⇄ 全族] | [－] [100%] [＋] [全览] [君主/家主]
-            float barH = nativeStoneStyle ? 18f : 26f;
+            // 1. Streamlined Single-Row Control Bar (zero separate legend bloat!)
+            float barH = nativeStoneStyle ? 17f : 24f;
             GameObject gbar = new GameObject("TreeControlBar", typeof(RectTransform), typeof(Image), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
             gbar.transform.SetParent(sectionGo.transform, false);
             Image gbarImg = gbar.GetComponent<Image>();
@@ -526,7 +526,7 @@ namespace CK3TabletopMod
             gbarLe.flexibleHeight = 0f;
 
             HorizontalLayoutGroup ghlg = gbar.GetComponent<HorizontalLayoutGroup>();
-            ghlg.padding = nativeStoneStyle ? new RectOffset(3, 3, 2, 2) : new RectOffset(6, 6, 3, 3);
+            ghlg.padding = nativeStoneStyle ? new RectOffset(4, 3, 2, 2) : new RectOffset(6, 6, 2, 2);
             ghlg.spacing = nativeStoneStyle ? 2f : 4f;
             ghlg.childAlignment = TextAnchor.MiddleLeft;
             ghlg.childControlWidth = true;
@@ -534,48 +534,32 @@ namespace CK3TabletopMod
             ghlg.childForceExpandWidth = false;
             ghlg.childForceExpandHeight = false;
 
-            float btnH = nativeStoneStyle ? 14f : 20f;
-            Button modeBtn = BuildControlBtn(gbar.transform, "主干 ⇄ 全族", nativeStoneStyle ? 74f : 112f, btnH, nativeStoneStyle, true, () => ctrl.ToggleTrunkMode());
-            ctrl.ModeToggleLabel = modeBtn.GetComponentInChildren<Text>(true);
+            float btnH = nativeStoneStyle ? 13f : 19f;
+            if (allMembers.Count > 12)
+            {
+                Button modeBtn = BuildControlBtn(gbar.transform, "主干/全族", nativeStoneStyle ? 54f : 86f, btnH, nativeStoneStyle, true, () => ctrl.ToggleTrunkMode());
+                ctrl.ModeToggleLabel = modeBtn.GetComponentInChildren<Text>(true);
+            }
 
-            ctrl.CountBadgeLabel = BuildSimpleLabel(gbar.transform, string.Format("共 {0} 人", allMembers.Count),
-                nativeStoneStyle ? 6 : 10, ColSubMuted, TextAnchor.MiddleLeft, nativeStoneStyle, false);
-            LayoutElement cntLe = ctrl.CountBadgeLabel.gameObject.AddComponent<LayoutElement>();
-            cntLe.flexibleWidth = 1f;
+            string miniHint = "<color=#F2CF6B>■君主</color> · <color=#74AB94>■在世(点定位)</color> · <color=#9FA5A8>殁=已故</color>";
+            Text hintLbl = BuildSimpleLabel(gbar.transform, miniHint, nativeStoneStyle ? 6 : 10, ColSubMuted, TextAnchor.MiddleLeft, nativeStoneStyle, false);
+            hintLbl.resizeTextForBestFit = true;
+            hintLbl.resizeTextMinSize = nativeStoneStyle ? 5 : 8;
+            hintLbl.resizeTextMaxSize = nativeStoneStyle ? 6 : 10;
+            LayoutElement hintLe = hintLbl.gameObject.AddComponent<LayoutElement>();
+            hintLe.flexibleWidth = 1f;
 
-            BuildControlBtn(gbar.transform, "－", nativeStoneStyle ? 18f : 26f, btnH, nativeStoneStyle, false, () => ctrl.StepZoom(-0.15f));
-            Button zBtn = BuildControlBtn(gbar.transform, "100%", nativeStoneStyle ? 30f : 44f, btnH, nativeStoneStyle, false, () => ctrl.ResetZoom100());
+            BuildControlBtn(gbar.transform, "－", nativeStoneStyle ? 16f : 24f, btnH, nativeStoneStyle, false, () => ctrl.StepZoom(-0.15f));
+            Button zBtn = BuildControlBtn(gbar.transform, "100%", nativeStoneStyle ? 28f : 42f, btnH, nativeStoneStyle, false, () => ctrl.ResetZoom100());
             ctrl.ZoomLabel = zBtn.GetComponentInChildren<Text>(true);
-            BuildControlBtn(gbar.transform, "＋", nativeStoneStyle ? 18f : 26f, btnH, nativeStoneStyle, false, () => ctrl.StepZoom(0.15f));
-            BuildControlBtn(gbar.transform, "全览", nativeStoneStyle ? 28f : 44f, btnH, nativeStoneStyle, false, () => ctrl.FitAll());
-            BuildControlBtn(gbar.transform, "君主/家主", nativeStoneStyle ? 46f : 72f, btnH, nativeStoneStyle, true, () => ctrl.FocusMonarchOrHead());
+            BuildControlBtn(gbar.transform, "＋", nativeStoneStyle ? 16f : 24f, btnH, nativeStoneStyle, false, () => ctrl.StepZoom(0.15f));
+            BuildControlBtn(gbar.transform, "全览", nativeStoneStyle ? 26f : 40f, btnH, nativeStoneStyle, false, () => ctrl.FitAll());
+            if (allMembers.Count > 6)
+            {
+                BuildControlBtn(gbar.transform, "家主", nativeStoneStyle ? 28f : 44f, btnH, nativeStoneStyle, true, () => ctrl.FocusMonarchOrHead());
+            }
 
-            // 2. Compact Legend Strip
-            float legH = nativeStoneStyle ? 13f : 19f;
-            GameObject legGo = new GameObject("TreeLegend", typeof(RectTransform), typeof(Image), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
-            legGo.transform.SetParent(sectionGo.transform, false);
-            Image legImg = legGo.GetComponent<Image>();
-            legImg.sprite = GetWhiteSprite(nativeStoneStyle);
-            legImg.color = new Color(0.065f, 0.102f, 0.110f, 0.92f);
-            LayoutElement legLe = legGo.GetComponent<LayoutElement>();
-            legLe.minHeight = legH;
-            legLe.preferredHeight = legH;
-            legLe.flexibleHeight = 0f;
-            HorizontalLayoutGroup lhlg = legGo.GetComponent<HorizontalLayoutGroup>();
-            lhlg.padding = nativeStoneStyle ? new RectOffset(4, 4, 1, 1) : new RectOffset(8, 8, 2, 2);
-            lhlg.childAlignment = TextAnchor.MiddleLeft;
-            lhlg.childControlWidth = true;
-            lhlg.childControlHeight = true;
-            lhlg.childForceExpandWidth = true;
-            lhlg.childForceExpandHeight = false;
-
-            string legendText = "<color=#F2CF6B>■金框=现任君主/家主</color> · <color=#C48B45>■铜框=先王</color> · <color=#E6A3C4>粉名=女性</color> · <color=#9FA5A8>黑白/殁=已故</color> · <color=#8FD6E0>按住拖拽平移 / 滚轮指针缩放 / 短点在世卡直跳本人</color>";
-            Text legTxt = BuildSimpleLabel(legGo.transform, legendText, nativeStoneStyle ? 6 : 10, ColSubMuted, TextAnchor.MiddleLeft, nativeStoneStyle, false);
-            legTxt.resizeTextForBestFit = true;
-            legTxt.resizeTextMinSize = nativeStoneStyle ? 5 : 8;
-            legTxt.resizeTextMaxSize = nativeStoneStyle ? 6 : 10;
-
-            // 3. 2D Pannable / Cursor-Zoomable Viewport (RectMask2D + TreeDragZoomForwarder)
+            // 2. 2D Pannable / Cursor-Zoomable Viewport (RectMask2D + TreeDragZoomForwarder)
             GameObject vpOuter = new GameObject("TreeViewportFrame", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
             vpOuter.transform.SetParent(sectionGo.transform, false);
             Image vpBorderImg = vpOuter.GetComponent<Image>();

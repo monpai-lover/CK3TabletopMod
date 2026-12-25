@@ -863,12 +863,14 @@ namespace CK3TabletopMod
                 }
                 else if (item.CustomKind == 6)
                 {
-                    isActive = customMode == CustomMapMode.Ethnicity;
+                    isActive = customMode == CustomMapMode.Ethnicity
+                            || (customMode == CustomMapMode.Replay && CK3MapReplaySystem.ReplayLayer == CK3MapReplaySystem.LayerEthnicity);
                 }
                 else if (item.CustomKind == 7)
                 {
-                    isActive = customMode == CustomMapMode.CultureSphere;
-                    int cIdx = isActive ? (CK3InstitutionSystem.CultureSphereSubMode == 1 ? 2 : 1) : 0;
+                    bool replayCult = customMode == CustomMapMode.Replay && CK3MapReplaySystem.ReplayLayer == CK3MapReplaySystem.LayerCulture;
+                    isActive = customMode == CustomMapMode.CultureSphere || replayCult;
+                    int cIdx = customMode == CustomMapMode.CultureSphere ? (CK3InstitutionSystem.CultureSphereSubMode == 1 ? 2 : 1) : 0;
                     content = _cultureSphereContents[cIdx];
                 }
                 else if (item.CustomKind == 8)
@@ -877,20 +879,51 @@ namespace CK3TabletopMod
                 }
                 else
                 {
-                    isActive = customMode == CustomMapMode.None && currentMode == item.Mode;
+                    isActive = (customMode == CustomMapMode.None && currentMode == item.Mode)
+                            || (customMode == CustomMapMode.Replay && item.Mode == MetaType.Kingdom && CK3MapReplaySystem.ReplayLayer == CK3MapReplaySystem.LayerPolitical);
                 }
 
                 float w = QuickItemWidth(item);
                 if (GUI.Button(new Rect(x, y, w, h), content, isActive ? _activeBtnStyle : _btnStyle))
                 {
-                    if (item.CustomKind == 1) CK3InstitutionSystem.CycleDeJureMode();
-                    else if (item.CustomKind == 2) CK3InstitutionSystem.ToggleGovernmentMode();
-                    else if (item.CustomKind == 3) CK3InstitutionSystem.ToggleVassalProvinceMode();
-                    else if (item.CustomKind == 4) CK3InstitutionSystem.ToggleSuccessionPreviewMode();
-                    else if (item.CustomKind == 6) CK3InstitutionSystem.ToggleEthnicityMode();
-                    else if (item.CustomKind == 7) CK3InstitutionSystem.CycleCultureSphereMode();
-                    else if (item.CustomKind == 8) CK3InstitutionSystem.ToggleScriptMode();
-                    else SwitchMapMode(item.Mode);
+                    if (CK3MapReplaySystem.IsReplaying)
+                    {
+                        if (item.CustomKind == 0 && item.Mode == MetaType.Kingdom)
+                        {
+                            CK3MapReplaySystem.SetReplayLayer(CK3MapReplaySystem.LayerPolitical);
+                        }
+                        else if (item.CustomKind == 7)
+                        {
+                            CK3MapReplaySystem.SetReplayLayer(CK3MapReplaySystem.LayerCulture);
+                        }
+                        else if (item.CustomKind == 6)
+                        {
+                            CK3MapReplaySystem.SetReplayLayer(CK3MapReplaySystem.LayerEthnicity);
+                        }
+                        else
+                        {
+                            // Live-only mapmode clicked during replay: pause playback & let user inspect live layer;
+                            // clicking "继续回放", dragging timeline, stepping, or pressing Space seamlessly resumes Replay!
+                            CK3MapReplaySystem.SetPlaying(false);
+                            if (item.CustomKind == 1) CK3InstitutionSystem.CycleDeJureMode();
+                            else if (item.CustomKind == 2) CK3InstitutionSystem.ToggleGovernmentMode();
+                            else if (item.CustomKind == 3) CK3InstitutionSystem.ToggleVassalProvinceMode();
+                            else if (item.CustomKind == 4) CK3InstitutionSystem.ToggleSuccessionPreviewMode();
+                            else if (item.CustomKind == 8) CK3InstitutionSystem.ToggleScriptMode();
+                            else SwitchMapMode(item.Mode);
+                        }
+                    }
+                    else
+                    {
+                        if (item.CustomKind == 1) CK3InstitutionSystem.CycleDeJureMode();
+                        else if (item.CustomKind == 2) CK3InstitutionSystem.ToggleGovernmentMode();
+                        else if (item.CustomKind == 3) CK3InstitutionSystem.ToggleVassalProvinceMode();
+                        else if (item.CustomKind == 4) CK3InstitutionSystem.ToggleSuccessionPreviewMode();
+                        else if (item.CustomKind == 6) CK3InstitutionSystem.ToggleEthnicityMode();
+                        else if (item.CustomKind == 7) CK3InstitutionSystem.CycleCultureSphereMode();
+                        else if (item.CustomKind == 8) CK3InstitutionSystem.ToggleScriptMode();
+                        else SwitchMapMode(item.Mode);
+                    }
                 }
                 x += w + gap;
             }

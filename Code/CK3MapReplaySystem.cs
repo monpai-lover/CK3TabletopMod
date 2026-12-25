@@ -348,7 +348,7 @@ namespace CK3TabletopMod
                 return false;
             }
 
-            ReplayLayer = (layer == LayerCulture) ? LayerCulture : LayerPolitical;
+            ReplayLayer = (layer == LayerCulture || layer == LayerEthnicity) ? layer : LayerPolitical;
             if (!IsReplaying)
             {
                 _savedPausedBeforeReplay = Config.paused;
@@ -384,14 +384,80 @@ namespace CK3TabletopMod
             RefreshVisuals();
         }
 
+        public static void EnsureReplayVisualActive()
+        {
+            if (!IsReplaying) return;
+            EnsureLoaded();
+            if (Frames.Count == 0) return;
+            if (CK3InstitutionSystem.ActiveCustomMode != CustomMapMode.Replay)
+            {
+                Config.paused = true;
+                CK3InstitutionSystem.SetCustomMode(CustomMapMode.Replay);
+                EnsureDecodedCurrentFrame();
+                RefreshVisuals();
+            }
+        }
+
+        public static void SetPlaying(bool playing)
+        {
+            if (!IsReplaying) return;
+            EnsureLoaded();
+            if (Frames.Count == 0) return;
+            if (playing)
+            {
+                if (CurrentFrameIndex >= Frames.Count - 1)
+                {
+                    CurrentFrameIndex = 0;
+                    _decodedFrameIdx = -1;
+                }
+                _playAccum = 0f;
+                EnsureReplayVisualActive();
+                if (_decodedFrameIdx != CurrentFrameIndex || _decodedLayer != ReplayLayer)
+                {
+                    EnsureDecodedCurrentFrame();
+                    RefreshVisuals();
+                }
+                IsPlaying = Frames.Count > 1;
+            }
+            else
+            {
+                IsPlaying = false;
+            }
+        }
+
+        public static void SetReplayLayer(int layer)
+        {
+            if (!IsReplaying) return;
+            int clamped = (layer == LayerCulture || layer == LayerEthnicity) ? layer : LayerPolitical;
+            bool layerChanged = (ReplayLayer != clamped);
+            ReplayLayer = clamped;
+            bool detached = (CK3InstitutionSystem.ActiveCustomMode != CustomMapMode.Replay);
+            if (detached)
+            {
+                EnsureReplayVisualActive();
+            }
+            if (layerChanged || detached || _decodedLayer != ReplayLayer)
+            {
+                _decodedLayer = -1;
+                EnsureDecodedCurrentFrame();
+                RefreshVisuals();
+            }
+        }
+
         public static void SetFrameIndex(int idx)
         {
             EnsureLoaded();
             if (Frames.Count == 0) return;
             int clamped = Mathf.Clamp(idx, 0, Frames.Count - 1);
+            bool detached = IsReplaying && CK3InstitutionSystem.ActiveCustomMode != CustomMapMode.Replay;
             bool layerChanged = (_decodedLayer != ReplayLayer);
-            if (clamped == CurrentFrameIndex && _decodedFrameIdx == clamped && !layerChanged) return;
+            if (!detached && clamped == CurrentFrameIndex && _decodedFrameIdx == clamped && !layerChanged) return;
             CurrentFrameIndex = clamped;
+            if (detached)
+            {
+                Config.paused = true;
+                CK3InstitutionSystem.SetCustomMode(CustomMapMode.Replay);
+            }
             EnsureDecodedCurrentFrame();
             RefreshVisuals();
         }
@@ -406,6 +472,10 @@ namespace CK3TabletopMod
         public static void UpdateReplayTick(float unscaledDt)
         {
             if (!IsReplaying || !IsPlaying || Frames.Count <= 1) return;
+            if (CK3InstitutionSystem.ActiveCustomMode != CustomMapMode.Replay)
+            {
+                EnsureReplayVisualActive();
+            }
             float spd = Mathf.Clamp(PlaySpeed, 0.25f, 12f);
             _playAccum += unscaledDt * spd;
             if (_playAccum >= 1.0f)
@@ -633,6 +703,7 @@ namespace CK3TabletopMod
         private int _lastLayer = -1;
         private float _lastSpeed = -1f;
         private bool _lastBottomCollapsed;
+        private CustomMapMode _lastActiveCustomMode = CustomMapMode.None;
 
         public static bool IsPointerOverUI()
         {
@@ -687,7 +758,8 @@ namespace CK3TabletopMod
             }
             if (Input.GetKeyDown(KeyCode.Space))
             {
-                CK3MapReplaySystem.IsPlaying = !CK3MapReplaySystem.IsPlaying;
+                bool detached = CK3InstitutionSystem.ActiveCustomMode != CustomMapMode.Replay;
+                CK3MapReplaySystem.SetPlaying(detached ? true : !CK3MapReplaySystem.IsPlaying);
                 RefreshControls();
             }
             else if (Input.GetKeyDown(KeyCode.LeftArrow))
@@ -707,6 +779,7 @@ namespace CK3TabletopMod
                 _lastCount != CK3MapReplaySystem.FrameCount ||
                 _lastPlaying != CK3MapReplaySystem.IsPlaying ||
                 _lastLayer != CK3MapReplaySystem.ReplayLayer ||
+                _lastActiveCustomMode != CK3InstitutionSystem.ActiveCustomMode ||
                 !Mathf.Approximately(_lastSpeed, CK3MapReplaySystem.PlaySpeed))
             {
                 RefreshControls();
@@ -743,8 +816,10 @@ namespace CK3TabletopMod
             _lastPlaying = CK3MapReplaySystem.IsPlaying;
             _lastLayer = CK3MapReplaySystem.ReplayLayer;
             _lastSpeed = CK3MapReplaySystem.PlaySpeed;
+            _lastActiveCustomMode = CK3InstitutionSystem.ActiveCustomMode;
+            bool detached = _lastActiveCustomMode != CustomMapMode.Replay;
 
-            if (_playBtnText != null) _playBtnText.text = CK3MapReplaySystem.IsPlaying ? "暂停" : "播放";
+            if (_playBtnText != null) _playBtnText.text = detached ? "继续回放" : (CK3MapReplaySystem.IsPlaying ? "暂停" : "播放");
             if (_yearText != null) _yearText.text = string.Format("第 {0} 年", CK3MapReplaySystem.CurrentReplayYear);
             if (_layerText != null)
             {
@@ -754,8 +829,10 @@ namespace CK3TabletopMod
             }
             if (_headlineText != null)
             {
-                _headlineText.text = string.Format("{0}   ({1}/{2} 帧 · Space 播放/暂停 · 方向键步进 · Esc 退出)",
-                    CK3MapReplaySystem.CurrentFrameHeadline, cur + 1, count);
+                _headlineText.text = detached
+                    ? "当前查看实况图层 · 点「继续回放」或拖动时间轴恢复回放"
+                    : string.Format("{0}   ({1}/{2} 帧 · Space 播放/暂停 · 方向键步进 · Esc 退出)",
+                        CK3MapReplaySystem.CurrentFrameHeadline, cur + 1, count);
             }
 
             if (_slider != null)
@@ -838,11 +915,10 @@ namespace CK3TabletopMod
             r1Hlg.childForceExpandWidth = false;
             r1Hlg.childForceExpandHeight = false;
 
-            _playBtnText = CreateBarBtn(row1Go.transform, "暂停", 54f, 28f, true, false, () =>
+            _playBtnText = CreateBarBtn(row1Go.transform, "暂停", 68f, 28f, true, false, () =>
             {
-                if (!CK3MapReplaySystem.IsPlaying && CK3MapReplaySystem.CurrentFrameIndex >= CK3MapReplaySystem.FrameCount - 1)
-                    CK3MapReplaySystem.SetFrameIndex(0);
-                CK3MapReplaySystem.IsPlaying = !CK3MapReplaySystem.IsPlaying;
+                bool detached = CK3InstitutionSystem.ActiveCustomMode != CustomMapMode.Replay;
+                CK3MapReplaySystem.SetPlaying(detached ? true : !CK3MapReplaySystem.IsPlaying);
                 RefreshControls();
             });
             CreateBarBtn(row1Go.transform, "◀", 28f, 28f, false, false, () => { CK3MapReplaySystem.StepFrame(-1); RefreshControls(); });
@@ -873,8 +949,7 @@ namespace CK3TabletopMod
 
             _layerText = CreateBarBtn(row1Go.transform, "图层：政区", 78f, 28f, false, false, () =>
             {
-                CK3MapReplaySystem.ReplayLayer = (CK3MapReplaySystem.ReplayLayer + 1) % 3;
-                CK3MapReplaySystem.SetFrameIndex(CK3MapReplaySystem.CurrentFrameIndex);
+                CK3MapReplaySystem.SetReplayLayer((CK3MapReplaySystem.ReplayLayer + 1) % 3);
                 RefreshControls();
             });
 
