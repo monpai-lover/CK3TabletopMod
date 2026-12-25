@@ -122,8 +122,11 @@ namespace CK3TabletopMod
         private static readonly Dictionary<long, int> _warKinds = new Dictionary<long, int>(16);
         private static bool _warKindsLoaded;
         private static bool _migratedLegacyAlliances;
+        private static bool _syncingVassalAlliances;
         private static bool _logRegistered;
         private static string _locLang = string.Empty;
+
+        public static bool IsSyncingAlliances { get { return _syncingVassalAlliances; } }
 
         // O(1) Feudal Hierarchy Cache (eliminates O(K^2) full-world string dictionary scans!)
         private static readonly Dictionary<long, long> _cachedLiegeId = new Dictionary<long, long>(128);
@@ -160,6 +163,7 @@ namespace CK3TabletopMod
             _warKinds.Clear();
             _warKindsLoaded = false;
             _migratedLegacyAlliances = false;
+            _syncingVassalAlliances = false;
             ActivePlayerFactionUltimatum = null;
             FactionCooldownUntilYear.Clear();
             VassalSubsidyCalmUntilYear.Clear();
@@ -326,6 +330,200 @@ namespace CK3TabletopMod
             catch (Exception ex)
             {
                 Debug.LogWarning("[CK3TabletopMod] Legacy alliance migration warning: " + ex.Message);
+            }
+
+            // Immediately sync all existing vassals into their Top Sovereign's Alliance (heals loaded saves on frame 1!)
+            SyncAllVassalAlliances();
+        }
+
+        // =====================================================================
+        // Automatic Vassal <-> Sovereign Alliance Synchronization
+        // - Non-rebelling vassals (at all depth tiers) automatically join their Top Sovereign's Alliance!
+        // - Leaving/dissolving Sovereign's Alliance brings vassals out cleanly (zero stranded vassals!).
+        // - Rebelling vassals leave the Sovereign's Alliance before starting Feudal Wars so rebel coalitions work cleanly.
+        // =====================================================================
+
+        private static void CollectAllDescendantVassals(Kingdom root, List<Kingdom> outList, HashSet<long> visited)
+        {
+            if (root == null || !root.isAlive() || outList == null || visited == null) return;
+            List<Kingdom> direct = GetVassals(root);
+            for (int i = 0; i < direct.Count; i++)
+            {
+                Kingdom v = direct[i];
+                if (v == null || !v.isAlive() || !visited.Add(v.id)) continue;
+                outList.Add(v);
+                CollectAllDescendantVassals(v, outList, visited);
+            }
+        }
+
+        private static bool IsRebellingAgainstAnySuperior(Kingdom vassal)
+        {
+            if (vassal == null || !vassal.isAlive()) return false;
+            Kingdom cur = GetHegemon(vassal);
+            int guard = 0;
+            while (cur != null && cur.isAlive() && guard++ < 8)
+            {
+                if (vassal.isEnemy(cur)) return true;
+                cur = GetHegemon(cur);
+            }
+            return false;
+        }
+
+        private static void LeaveAllianceCleanly(Kingdom k, Alliance al)
+        {
+            if (k == null || al == null || !al.isAlive()) return;
+            if (!al.hasKingdom(k)) return;
+            al.leave(k, true);
+        }
+
+        public static void CheckDissolveSingleRealmAlliance(Alliance al)
+        {
+            if (_syncingVassalAlliances || al == null || !al.isAlive()) return;
+            _syncingVassalAlliances = true;
+            try
+            {
+                DissolveIfSingleRealmNormalAlliance(al);
+            }
+            finally
+            {
+                _syncingVassalAlliances = false;
+            }
+        }
+
+        private static void DissolveIfSingleRealmNormalAlliance(Alliance al)
+        {
+            if (al == null || !al.isAlive() || al.isForcedType() || World.world == null || World.world.alliances == null)
+                return;
+            if (al.kingdoms_list == null || al.kingdoms_list.Count == 0) return;
+
+            long firstTopId = -1L;
+            bool hasMultipleSovereigns = false;
+            for (int i = 0; i < al.kingdoms_list.Count; i++)
+            {
+                Kingdom m = al.kingdoms_list[i];
+                if (m == null || !m.isAlive()) continue;
+                Kingdom top = GetTopSovereign(m) ?? m;
+                if (firstTopId < 0L) firstTopId = top.id;
+                else if (top.id != firstTopId) { hasMultipleSovereigns = true; break; }
+            }
+            if (!hasMultipleSovereigns)
+            {
+                World.world.alliances.dissolveAlliance(al);
+            }
+        }
+
+        /// <summary>
+        /// Synchronizes every non-rebelling descendant vassal under the Top Sovereign of <paramref name="anyRealm"/>
+        /// so all vassals automatically join (or leave with) their Sovereign's Alliance!
+        /// </summary>
+        public static void SyncRealmAllianceWithVassals(Kingdom anyRealm)
+        {
+            if (_syncingVassalAlliances || anyRealm == null || !anyRealm.isAlive() || World.world == null || World.world.alliances == null)
+                return;
+            if (!TabletopConfig.Enabled || !TabletopConfig.EnableInstitutions) return;
+
+            _syncingVassalAlliances = true;
+            try
+            {
+                Kingdom top = GetTopSovereign(anyRealm) ?? anyRealm;
+                if (top == null || !top.isAlive()) return;
+
+                List<Kingdom> descendants = new List<Kingdom>(12);
+                HashSet<long> visited = new HashSet<long> { top.id };
+                CollectAllDescendantVassals(top, descendants, visited);
+                if (descendants.Count == 0) return;
+
+                Alliance topAl = top.hasAlliance() ? top.getAlliance() : null;
+                if (topAl != null && !topAl.isAlive()) topAl = null;
+
+                List<Alliance> touchedOldAlliances = null;
+
+                for (int i = 0; i < descendants.Count; i++)
+                {
+                    Kingdom v = descendants[i];
+                    if (v == null || !v.isAlive()) continue;
+                    if (IsRebellingAgainstAnySuperior(v)) continue;
+
+                    Alliance vAl = v.hasAlliance() ? v.getAlliance() : null;
+                    if (vAl != null && !vAl.isAlive()) vAl = null;
+
+                    if (topAl != null)
+                    {
+                        if (vAl == topAl) continue;
+                        if (vAl != null)
+                        {
+                            LeaveAllianceCleanly(v, vAl);
+                            if (touchedOldAlliances == null) touchedOldAlliances = new List<Alliance>(2);
+                            if (!touchedOldAlliances.Contains(vAl)) touchedOldAlliances.Add(vAl);
+                        }
+                        topAl.join(v, pRecalc: true, pForce: true);
+                    }
+                    else
+                    {
+                        // Sovereign is not in any alliance -> loyal vassal must not stay stranded in a foreign alliance!
+                        if (vAl != null)
+                        {
+                            LeaveAllianceCleanly(v, vAl);
+                            if (touchedOldAlliances == null) touchedOldAlliances = new List<Alliance>(2);
+                            if (!touchedOldAlliances.Contains(vAl)) touchedOldAlliances.Add(vAl);
+                        }
+                    }
+                }
+
+                if (topAl != null && topAl.isAlive())
+                {
+                    DissolveIfSingleRealmNormalAlliance(topAl);
+                }
+                if (touchedOldAlliances != null)
+                {
+                    for (int i = 0; i < touchedOldAlliances.Count; i++)
+                    {
+                        DissolveIfSingleRealmNormalAlliance(touchedOldAlliances[i]);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[CK3TabletopMod] SyncRealmAllianceWithVassals warning: " + ex.Message);
+            }
+            finally
+            {
+                _syncingVassalAlliances = false;
+            }
+        }
+
+        public static void SyncAllVassalAlliances()
+        {
+            if (_syncingVassalAlliances || World.world == null || World.world.kingdoms == null || World.world.kingdoms.list == null)
+                return;
+            List<Kingdom> ks = World.world.kingdoms.list;
+            for (int i = 0; i < ks.Count; i++)
+            {
+                Kingdom k = ks[i];
+                if (k == null || !k.isAlive() || !k.isCiv() || k.wild) continue;
+                if (GetHegemon(k) != null) continue; // Only drive from each independent Top Sovereign
+                if (CountTributaries(k) <= 0) continue;
+                SyncRealmAllianceWithVassals(k);
+            }
+        }
+
+        private static void LeaveLiegeAllianceForRebellion(Kingdom rebel, Kingdom liege)
+        {
+            if (rebel == null || !rebel.isAlive() || !rebel.hasAlliance()) return;
+            Alliance rAl = rebel.getAlliance();
+            if (rAl == null || !rAl.isAlive()) return;
+            Kingdom top = liege != null ? (GetTopSovereign(liege) ?? liege) : null;
+            if ((liege != null && rAl.hasKingdom(liege)) || (top != null && rAl.hasKingdom(top)))
+            {
+                _syncingVassalAlliances = true;
+                try
+                {
+                    LeaveAllianceCleanly(rebel, rAl);
+                }
+                finally
+                {
+                    _syncingVassalAlliances = false;
+                }
             }
         }
 
@@ -990,6 +1188,8 @@ namespace CK3TabletopMod
             SetLiegeFields(vassal, liege.id, kind, obligation);
             HierarchyVersion++;
             LogTributaryEvent("ck3_tributary_joined", vassal.name, liege.name, string.Empty);
+            // Automatically enroll the new vassal (and any of its sub-vassals) into its Sovereign's Alliance!
+            SyncRealmAllianceWithVassals(liege);
             CK3InstitutionSystem.NotifyExternalStateChanged();
             return true;
         }
@@ -1007,9 +1207,29 @@ namespace CK3TabletopMod
             Kingdom heg = GetHegemon(vassal);
             if (heg == null) return false;
 
+            Kingdom oldTop = GetTopSovereign(heg) ?? heg;
+            Alliance oldTopAl = (oldTop != null && oldTop.isAlive() && oldTop.hasAlliance()) ? oldTop.getAlliance() : null;
+
             string hegName = heg.name;
             SetLiegeFields(vassal, -1L, KindTributary, ObligationStandard);
             HierarchyVersion++;
+
+            // Newly independent ex-vassal cleanly leaves its former Sovereign's Alliance (along with its own sub-vassals)
+            if (oldTopAl != null && oldTopAl.isAlive() && vassal.hasAlliance() && vassal.getAlliance() == oldTopAl)
+            {
+                _syncingVassalAlliances = true;
+                try
+                {
+                    LeaveAllianceCleanly(vassal, oldTopAl);
+                    DissolveIfSingleRealmNormalAlliance(oldTopAl);
+                }
+                finally
+                {
+                    _syncingVassalAlliances = false;
+                }
+                SyncRealmAllianceWithVassals(vassal);
+            }
+
             LogTributaryEvent("ck3_tributary_released", vassal.name, hegName, string.Empty);
             CK3InstitutionSystem.NotifyExternalStateChanged();
             return true;
@@ -1478,6 +1698,9 @@ namespace CK3TabletopMod
             if (leaderVassal.isEnemy(liege)) { msg = "已在与宗主交战中！"; return false; }
             if (World.world == null || World.world.wars == null) { msg = "战争系统未就绪"; return false; }
 
+            // Detach leader vassal from liege's alliance BEFORE starting war & forming rebel coalition!
+            LeaveLiegeAllianceForRebellion(leaderVassal, liege);
+
             WarTypeAsset wt = WarTypeLibrary.rebellion ?? WarTypeLibrary.normal;
             War war = World.world.wars.newWar(leaderVassal, liege, wt);
             if (war == null) { msg = "宣战失败"; return false; }
@@ -1497,12 +1720,21 @@ namespace CK3TabletopMod
                     {
                         Kingdom a = allies[i];
                         if (a == null || !a.isAlive() || a.isEnemy(liege)) continue;
+                        LeaveLiegeAllianceForRebellion(a, liege);
                         war.joinAttackers(a);
                         joined++;
                         if (!a.hasAlliance())
                         {
-                            if (facAl == null) facAl = World.world.alliances.newAlliance(leaderVassal, a);
-                            else facAl.join(a, true, true);
+                            _syncingVassalAlliances = true;
+                            try
+                            {
+                                if (facAl == null) facAl = World.world.alliances.newAlliance(leaderVassal, a);
+                                else facAl.join(a, true, true);
+                            }
+                            finally
+                            {
+                                _syncingVassalAlliances = false;
+                            }
                         }
                     }
                 }
@@ -1643,6 +1875,9 @@ namespace CK3TabletopMod
             }
 
             HierarchyVersion++;
+            // Re-sync alliances for pacified / newly-subjugated vassals after feudal war ends!
+            if (def.isAlive()) SyncRealmAllianceWithVassals(def);
+            if (atk.isAlive()) SyncRealmAllianceWithVassals(atk);
             CK3InstitutionSystem.NotifyExternalStateChanged();
         }
 
@@ -1770,6 +2005,7 @@ namespace CK3TabletopMod
             if (World.world == null || World.world.kingdoms == null || World.world.kingdoms.list == null) return;
             EnsureLogsAndLocalization();
             EnsureLoadedAndMigrated();
+            SyncAllVassalAlliances();
 
             List<Kingdom> kList = World.world.kingdoms.list;
             _payersByLiegeScratch.Clear();

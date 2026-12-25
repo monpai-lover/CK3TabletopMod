@@ -123,6 +123,110 @@ namespace CK3TabletopMod
             }
         }
 
+        // =====================================================================
+        // Automatic Vassal <-> Sovereign Alliance Synchronization Hooks
+        // - Non-rebelling vassals automatically follow their Top Sovereign into & out of Alliances.
+        // - AI vassals cannot independently create or join foreign Alliances behind their Sovereign's back.
+        // =====================================================================
+        [HarmonyPatch(typeof(AllianceManager), nameof(AllianceManager.newAlliance))]
+        public static class Patch_AllianceManager_NewAlliance
+        {
+            public static bool Prefix(ref Kingdom pKingdom, ref Kingdom pKingdom2, ref Alliance __result)
+            {
+                if (!TabletopConfig.Enabled || !TabletopConfig.EnableInstitutions || !CK3InstitutionSystem.Ready) return true;
+                if (CK3TributarySystem.IsSyncingAlliances) return true;
+                if (pKingdom == null || pKingdom2 == null) return true;
+
+                // Redirect non-rebelling vassal alliance founders to their Top Sovereign (or block if same realm)
+                Kingdom k1 = pKingdom;
+                Kingdom k2 = pKingdom2;
+                if (CK3TributarySystem.GetHegemon(k1) != null && !CK3TributarySystem.IsRebellingAgainstLiege(k1))
+                    k1 = CK3TributarySystem.GetTopSovereign(k1) ?? k1;
+                if (CK3TributarySystem.GetHegemon(k2) != null && !CK3TributarySystem.IsRebellingAgainstLiege(k2))
+                    k2 = CK3TributarySystem.GetTopSovereign(k2) ?? k2;
+
+                if (k1 == k2 || k1.isEnemy(k2))
+                {
+                    __result = null;
+                    return false;
+                }
+                if (k1.hasAlliance() || k2.hasAlliance())
+                {
+                    if (k1.hasAlliance() && k2.hasAlliance() && k1.getAlliance() == k2.getAlliance())
+                    {
+                        __result = k1.getAlliance();
+                        return false;
+                    }
+                    if (k1 != pKingdom || k2 != pKingdom2)
+                    {
+                        __result = null;
+                        return false;
+                    }
+                }
+                pKingdom = k1;
+                pKingdom2 = k2;
+                return true;
+            }
+
+            public static void Postfix(Kingdom pKingdom, Kingdom pKingdom2, Alliance __result)
+            {
+                if (__result == null || CK3TributarySystem.IsSyncingAlliances) return;
+                if (!TabletopConfig.Enabled || !TabletopConfig.EnableInstitutions || !CK3InstitutionSystem.Ready) return;
+                if (pKingdom != null) CK3TributarySystem.SyncRealmAllianceWithVassals(pKingdom);
+                if (pKingdom2 != null) CK3TributarySystem.SyncRealmAllianceWithVassals(pKingdom2);
+            }
+        }
+
+        [HarmonyPatch(typeof(Alliance), nameof(Alliance.join))]
+        public static class Patch_Alliance_Join
+        {
+            public static bool Prefix(Alliance __instance, Kingdom pKingdom, bool pForce, ref bool __result)
+            {
+                if (!TabletopConfig.Enabled || !TabletopConfig.EnableInstitutions || !CK3InstitutionSystem.Ready) return true;
+                if (CK3TributarySystem.IsSyncingAlliances || __instance == null || pKingdom == null) return true;
+
+                // Block non-rebelling vassals from independently joining a foreign alliance their Sovereign is NOT in!
+                if (!pForce && CK3TributarySystem.GetHegemon(pKingdom) != null && !CK3TributarySystem.IsRebellingAgainstLiege(pKingdom))
+                {
+                    Kingdom top = CK3TributarySystem.GetTopSovereign(pKingdom);
+                    if (top != null && top.getAlliance() != __instance)
+                    {
+                        __result = false;
+                        return false;
+                    }
+                }
+                return true;
+            }
+
+            public static void Postfix(Alliance __instance, Kingdom pKingdom, bool __result)
+            {
+                if (!__result || CK3TributarySystem.IsSyncingAlliances || pKingdom == null) return;
+                if (!TabletopConfig.Enabled || !TabletopConfig.EnableInstitutions || !CK3InstitutionSystem.Ready) return;
+                if (CK3TributarySystem.CountTributaries(pKingdom) > 0)
+                {
+                    CK3TributarySystem.SyncRealmAllianceWithVassals(pKingdom);
+                }
+            }
+        }
+
+        [HarmonyPatch(typeof(Alliance), nameof(Alliance.leave))]
+        public static class Patch_Alliance_Leave
+        {
+            public static void Postfix(Alliance __instance, Kingdom pKingdom)
+            {
+                if (CK3TributarySystem.IsSyncingAlliances || pKingdom == null) return;
+                if (!TabletopConfig.Enabled || !TabletopConfig.EnableInstitutions || !CK3InstitutionSystem.Ready) return;
+                if (CK3TributarySystem.CountTributaries(pKingdom) > 0)
+                {
+                    CK3TributarySystem.SyncRealmAllianceWithVassals(pKingdom);
+                }
+                if (__instance != null && __instance.isAlive())
+                {
+                    CK3TributarySystem.CheckDissolveSingleRealmAlliance(__instance);
+                }
+            }
+        }
+
         [HarmonyPatch(typeof(WarManager), nameof(WarManager.newWar))]
         public static class Patch_WarManager_NewWar
         {
