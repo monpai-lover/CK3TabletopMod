@@ -238,9 +238,15 @@ namespace CK3TabletopMod
         private const int WikiMapW = 440;
         private const int WikiMapH = 260;
         private const int MaxWikiMapCache = 32;
-        private const int MaxInteractiveMapCache = 20;
-        private const int MaxWorldHistMapCache = 12;
+        private const int MaxInteractiveMapCache = 12;
+        private const int MaxWorldHistMapCache = 8;
         private const int MaxNationDataCache = 16;
+
+        // 像素级水文分类：0=陆地, 1=开阔海洋/海峡, 2=内陆河流/支流, 3=宽阔江河核心/内陆湖泊
+        private const byte HydroLand = 0;
+        private const byte HydroOcean = 1;
+        private const byte HydroRiver = 2;
+        private const byte HydroLake = 3;
 
         private sealed class CachedMapEntry
         {
@@ -278,10 +284,22 @@ namespace CK3TabletopMod
         private static int _cachedHomeInstVer = -1;
         private static int _cachedHomeWarCount = -1;
 
-        // Static reusable pixel buffers (eliminates 4MB LOH allocations when building Wiki maps)
+        // Static reusable pixel buffers (eliminates LOH allocations when building Wiki maps)
         private static Color32[] _fullPxScratch;
         private static Color32[] _insetPxScratch;
         private static int[] _pixZoneIdxScratch;
+
+        // Cached tile-accurate world hydrology raster (separates open ocean vs continuous rivers & lakes)
+        private static byte[] _hydroMask;
+        private static byte[] _hydroWaterDist;
+        private static byte[] _hydroRawScratch;
+        private static byte[] _hydroBudgetScratch;
+        private static bool[] _insetOceanScratch;
+        private static int _hydroW;
+        private static int _hydroH;
+        private static int _hydroMapW;
+        private static int _hydroMapH;
+        private static float _hydroBuildRealtime = -999f;
 
         // 反射只读访问 CK3MapReplaySystem 历史帧与调色板，用于渲染已亡古国/极盛疆域缩略图
         private static readonly FieldInfo ReplayFramesField = AccessTools.Field(typeof(CK3MapReplaySystem), "Frames");
@@ -303,6 +321,11 @@ namespace CK3TabletopMod
             _cachedHomeYear = -1;
             _cachedHomeInstVer = -1;
             _cachedHomeWarCount = -1;
+            _hydroW = 0;
+            _hydroH = 0;
+            _hydroMapW = 0;
+            _hydroMapH = 0;
+            _hydroBuildRealtime = -999f;
             ClearMapCache();
         }
 
@@ -1613,6 +1636,272 @@ namespace CK3TabletopMod
             return _pixZoneIdxScratch;
         }
 
+        private static bool[] RentInsetOcean(int count)
+        {
+            if (_insetOceanScratch == null || _insetOceanScratch.Length != count) _insetOceanScratch = new bool[count];
+            return _insetOceanScratch;
+        }
+
+        /// <summary>
+        /// 构建/复用全图像素级真实水文掩码（1:1 采样 WorldTile，完整保留 1 格细河流并分离海洋与内陆河湖）。
+        /// 采用数学形态学开运算（8邻域切比雪夫距离 + 等步长 geodesic 扩张），使海岸线精确贴岸且河流从源头到入海口连续不断裂。
+        /// </summary>
+        private static void EnsureWorldHydrology(int zw, int zh, out int texW, out int texH, out byte[] hydro, out byte[] waterDist)
+        {
+            int mapW = MapBox.width > 0 ? MapBox.width : Math.Max(8, zw * 8);
+            int mapH = MapBox.height > 0 ? MapBox.height : Math.Max(8, zh * 8);
+            int maxMap = Math.Max(mapW, mapH);
+            int longSide = Mathf.Clamp(maxMap, 512, 1024);
+
+            if (mapW >= mapH)
+            {
+                texW = longSide;
+                texH = Mathf.Clamp(Mathf.RoundToInt((float)longSide * mapH / Math.Max(1, mapW)), 256, 1024);
+            }
+            else
+            {
+                texH = longSide;
+                texW = Mathf.Clamp(Mathf.RoundToInt((float)longSide * mapW / Math.Max(1, mapH)), 256, 1024);
+            }
+
+            float nowRt = Time.realtimeSinceStartup;
+            if (_hydroMask != null && _hydroWaterDist != null &&
+                _hydroW == texW && _hydroH == texH &&
+                _hydroMapW == mapW && _hydroMapH == mapH &&
+                (nowRt - _hydroBuildRealtime) < 12f)
+            {
+                hydro = _hydroMask;
+                waterDist = _hydroWaterDist;
+                return;
+            }
+
+            int pixTotal = texW * texH;
+            if (_hydroMask == null || _hydroMask.Length != pixTotal) _hydroMask = new byte[pixTotal];
+            if (_hydroWaterDist == null || _hydroWaterDist.Length != pixTotal) _hydroWaterDist = new byte[pixTotal];
+            if (_hydroRawScratch == null || _hydroRawScratch.Length != pixTotal) _hydroRawScratch = new byte[pixTotal];
+            if (_hydroBudgetScratch == null || _hydroBudgetScratch.Length != pixTotal) _hydroBudgetScratch = new byte[pixTotal];
+
+            byte[] raw = _hydroRawScratch;
+            byte[] dist = _hydroWaterDist;
+            byte[] budget = _hydroBudgetScratch;
+            hydro = _hydroMask;
+
+            TileType deepType = TileLibrary.deep_ocean;
+            TileType closeType = TileLibrary.close_ocean;
+            bool canSampleTiles = (World.world != null && MapBox.width > 0 && MapBox.height > 0 && World.world.GetTile(0, 0) != null);
+            int tileW = canSampleTiles ? MapBox.width : mapW;
+            int tileH = canSampleTiles ? MapBox.height : mapH;
+            float tileScale = Math.Max(1f, (float)texW / Math.Max(1, tileW));
+            int minDeepDist = Mathf.Max(2, Mathf.RoundToInt(2f * tileScale));
+            int minCloseDist = Mathf.Max(3, Mathf.RoundToInt(3f * tileScale));
+            int minFallbackDist = Mathf.Max(4, Mathf.RoundToInt(4f * tileScale));
+            int maxBudget = Mathf.Clamp(Mathf.RoundToInt(6f * tileScale), 6, 12);
+            byte initDistCap = (byte)Math.Min(32, maxBudget + 6);
+
+            // 1) 真实 WorldTile 采样（raw: 0=陆地, 1=浅水/河流, 2=近海, 3=深海），大地图下采样时优先保留细河流不丢像素
+            for (int py = 0; py < texH; py++)
+            {
+                int ty0 = (int)((long)py * tileH / texH);
+                int ty1 = Math.Max(ty0 + 1, (int)((long)(py + 1) * tileH / texH));
+                if (ty1 > tileH) ty1 = tileH;
+                int rowOff = py * texW;
+
+                for (int px = 0; px < texW; px++)
+                {
+                    int tx0 = (int)((long)px * tileW / texW);
+                    int tx1 = Math.Max(tx0 + 1, (int)((long)(px + 1) * tileW / texW));
+                    if (tx1 > tileW) tx1 = tileW;
+
+                    int total = 0;
+                    int waterCnt = 0;
+                    int deepCnt = 0;
+                    int closeCnt = 0;
+
+                    if (canSampleTiles)
+                    {
+                        for (int ty = ty0; ty < ty1; ty++)
+                        {
+                            for (int tx = tx0; tx < tx1; tx++)
+                            {
+                                WorldTile t = World.world.GetTileSimple(tx, ty);
+                                if (t == null) continue;
+                                TileType mt = t.main_type;
+                                if (mt == null) continue;
+                                total++;
+                                if (mt.ocean || (mt.liquid && !mt.lava))
+                                {
+                                    waterCnt++;
+                                    if (mt == deepType) deepCnt++;
+                                    else if (mt == closeType) closeCnt++;
+                                }
+                            }
+                        }
+                    }
+
+                    int pIdx = rowOff + px;
+                    byte rc;
+                    if (waterCnt == 0)
+                    {
+                        rc = 0;
+                    }
+                    else if (deepCnt * 2 >= total)
+                    {
+                        rc = 3;
+                    }
+                    else if ((deepCnt + closeCnt) * 2 >= total)
+                    {
+                        rc = 2;
+                    }
+                    else if (waterCnt * 2 >= total || deepCnt == 0)
+                    {
+                        // 细小河道（1格浅水/近海河道）在 2x2 下采样块内始终保留为连续水道
+                        rc = 1;
+                    }
+                    else
+                    {
+                        rc = 0;
+                    }
+
+                    raw[pIdx] = rc;
+                    dist[pIdx] = rc == 0 ? (byte)0 : initDistCap;
+                    hydro[pIdx] = HydroLand;
+                    budget[pIdx] = 0;
+                }
+            }
+
+            // 2) 两遍精确 8 邻域切比雪夫距离变换（按真实瓦片比例缩放，各尺寸世界河宽判定完全一致）
+            for (int py = 0; py < texH; py++)
+            {
+                int rowOff = py * texW;
+                int prevRow = rowOff - texW;
+                for (int px = 0; px < texW; px++)
+                {
+                    int pIdx = rowOff + px;
+                    byte d = dist[pIdx];
+                    if (d == 0) continue;
+                    int best = d;
+                    if (px > 0) { int v = dist[pIdx - 1] + 1; if (v < best) best = v; }
+                    if (py > 0)
+                    {
+                        int v = dist[prevRow + px] + 1; if (v < best) best = v;
+                        if (px > 0) { int v2 = dist[prevRow + px - 1] + 1; if (v2 < best) best = v2; }
+                        if (px + 1 < texW) { int v3 = dist[prevRow + px + 1] + 1; if (v3 < best) best = v3; }
+                    }
+                    dist[pIdx] = (byte)best;
+                }
+            }
+
+            for (int py = texH - 1; py >= 0; py--)
+            {
+                int rowOff = py * texW;
+                int nextRow = rowOff + texW;
+                for (int px = texW - 1; px >= 0; px--)
+                {
+                    int pIdx = rowOff + px;
+                    byte d = dist[pIdx];
+                    if (d == 0) continue;
+                    int best = d;
+                    if (px + 1 < texW) { int v = dist[pIdx + 1] + 1; if (v < best) best = v; }
+                    if (py + 1 < texH)
+                    {
+                        int v = dist[nextRow + px] + 1; if (v < best) best = v;
+                        if (px + 1 < texW) { int v2 = dist[nextRow + px + 1] + 1; if (v2 < best) best = v2; }
+                        if (px > 0) { int v3 = dist[nextRow + px - 1] + 1; if (v3 < best) best = v3; }
+                    }
+                    dist[pIdx] = (byte)best;
+                }
+            }
+
+            // 3) 标记开阔海域种子（深海海峡 >=2 瓦片宽，近海/深海海域 >=3 瓦片宽；纯浅水自定义图兜底 >=4 瓦片宽）
+            int oceanSeedCount = 0;
+            for (int i = 0; i < pixTotal; i++)
+            {
+                byte rc = raw[i];
+                if (rc == 0) continue;
+                byte d = dist[i];
+                if ((rc == 3 && d >= minDeepDist) || (rc >= 2 && d >= minCloseDist))
+                {
+                    hydro[i] = HydroOcean;
+                    budget[i] = (byte)(d > maxBudget ? maxBudget : d);
+                    oceanSeedCount++;
+                }
+            }
+
+            if (oceanSeedCount == 0)
+            {
+                for (int i = 0; i < pixTotal; i++)
+                {
+                    if (raw[i] > 0 && dist[i] >= minFallbackDist)
+                    {
+                        hydro[i] = HydroOcean;
+                        byte d = dist[i];
+                        budget[i] = (byte)(d > maxBudget ? maxBudget : d);
+                    }
+                }
+            }
+
+            // 4) 零队列无分配等步长 8 邻域扩张：把海域边缘浅水带准确还原至真实海岸线，同时在河口精确止步不吞噬河流
+            for (int b = maxBudget; b >= 2; b--)
+            {
+                byte nb = (byte)(b - 1);
+                for (int py = 0; py < texH; py++)
+                {
+                    int rowOff = py * texW;
+                    for (int px = 0; px < texW; px++)
+                    {
+                        int pIdx = rowOff + px;
+                        if (budget[pIdx] != b) continue;
+
+                        int y0 = py > 0 ? py - 1 : 0;
+                        int y1 = py + 1 < texH ? py + 1 : texH - 1;
+                        int x0 = px > 0 ? px - 1 : 0;
+                        int x1 = px + 1 < texW ? px + 1 : texW - 1;
+
+                        for (int ny = y0; ny <= y1; ny++)
+                        {
+                            int nRow = ny * texW;
+                            for (int nx = x0; nx <= x1; nx++)
+                            {
+                                int nIdx = nRow + nx;
+                                if (raw[nIdx] > 0 && budget[nIdx] < nb)
+                                {
+                                    budget[nIdx] = nb;
+                                    hydro[nIdx] = HydroOcean;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 5) 其余全部内陆水体归类为连续河道 (HydroRiver) 与宽江/湖泊核心 (HydroLake)
+            int lakeDistThresh = Mathf.Max(2, Mathf.RoundToInt(2f * tileScale));
+            for (int i = 0; i < pixTotal; i++)
+            {
+                if (raw[i] > 0 && hydro[i] != HydroOcean)
+                {
+                    hydro[i] = dist[i] >= lakeDistThresh ? HydroLake : HydroRiver;
+                }
+            }
+
+            _hydroW = texW;
+            _hydroH = texH;
+            _hydroMapW = mapW;
+            _hydroMapH = mapH;
+            _hydroBuildRealtime = nowRt;
+            waterDist = _hydroWaterDist;
+        }
+
+        private static Color32 Blend32(Color32 a, Color32 b, int weightB256)
+        {
+            int inv = 256 - weightB256;
+            return new Color32(
+                (byte)((a.r * inv + b.r * weightB256) >> 8),
+                (byte)((a.g * inv + b.g * weightB256) >> 8),
+                (byte)((a.b * inv + b.b * weightB256) >> 8),
+                255);
+        }
+
         private static InteractiveWikiMapBundle BuildInteractiveMapBundle(long realmId, int mapMode, int curYear, int instVer)
         {
             ZoneCalculator zc = World.world.zone_calculator;
@@ -1654,14 +1943,9 @@ namespace CK3TabletopMod
                     {
                         TileZone z = zc.getZone(zx, zy);
                         int idx = zy * zw + zx;
-                        if (z == null || z.centerTile == null) continue;
-                        bool isOcean = z.centerTile.Type.ocean || z.centerTile.Type.liquid;
-                        if (isOcean)
-                        {
-                            zoneState[idx] = 0;
-                            continue;
-                        }
+                        if (z == null) continue;
 
+                        // 先判断城市与王国归属（杜绝穿境河流把中心瓦片判为海洋而在国内挖出黑洞！）
                         if (z.city != null && z.city.isAlive() && z.city.kingdom != null && z.city.kingdom.isAlive())
                         {
                             long kid = z.city.kingdom.id;
@@ -1672,9 +1956,13 @@ namespace CK3TabletopMod
                             else if (vassalIds.Contains(kid)) zoneState[idx] = 3;
                             else zoneState[idx] = 2;
                         }
-                        else
+                        else if (z.tiles_with_ground > 0)
                         {
                             zoneState[idx] = 1;
+                        }
+                        else
+                        {
+                            zoneState[idx] = 0;
                         }
                     }
                 }
@@ -1692,7 +1980,7 @@ namespace CK3TabletopMod
                         }
                         if (zoneState[idx] != 0) continue;
                         TileZone z = zc.getZone(zx, zy);
-                        if (z != null && z.centerTile != null && !z.centerTile.Type.ocean && !z.centerTile.Type.liquid)
+                        if (z != null && z.tiles_with_ground > 0)
                         {
                             zoneState[idx] = 1;
                         }
@@ -1740,9 +2028,10 @@ namespace CK3TabletopMod
                 defZoom = Mathf.Clamp(0.46f / maxSpan, 1.2f, 3.6f);
             }
 
-            // 1) 渲染全图高对比古舆图（像素级 1px 矢量边框 + 复用 Color32[] 零 LOH 分配，4x 放大无黑十字！）
-            int texW = 512;
-            int texH = Mathf.Clamp(Mathf.RoundToInt(512f * zh / Math.Max(1f, zw)), 256, 512);
+            // 1) 渲染高分辨率全图古舆图（真实瓦片级海岸线与连续水系河流 + 像素级 1px 矢量国界 + 零 LOH 复用）
+            int texW, texH;
+            byte[] hydro, waterDist;
+            EnsureWorldHydrology(zw, zh, out texW, out texH, out hydro, out waterDist);
             int pixTotal = texW * texH;
             Color32[] fullPx = RentFullPx(pixTotal);
             int[] pixZone = RentPixZoneIdx(pixTotal);
@@ -1785,40 +2074,62 @@ namespace CK3TabletopMod
             Color32 colEmeraldEdge = new Color32(94, 214, 156, 255);
             Color32 colVassalDark = new Color32(31, 84, 66, 255);
 
+            // 舆图水系色板：邻国/荒野清冽天青河道 + 本国翠绿境内的深蔚蓝水脉，彻底告别方点断河
+            Color32 colRiverLand = new Color32(42, 106, 146, 255);
+            Color32 colRiverLandDeep = new Color32(28, 76, 110, 255);
+            Color32 colRiverFocus = new Color32(22, 76, 116, 255);
+            Color32 colRiverFocusDeep = new Color32(16, 56, 88, 255);
+
             for (int y = 0; y < texH; y++)
             {
                 int rowOff = y * texW;
                 for (int x = 0; x < texW; x++)
                 {
                     int pIdx = rowOff + x;
+                    byte hy = hydro[pIdx];
                     int zIdx = pixZone[pIdx];
                     byte st = zoneState[zIdx];
 
-                    if (st == 0)
+                    // 1) 真实开阔海洋/海峡（仅离岸海域绘经纬网，海岸与小湖清爽无杂线）
+                    if (hy == HydroOcean)
                     {
-                        bool grid = ((x & 31) == 0) || ((y & 31) == 0);
+                        bool grid = (waterDist[pIdx] >= 3) && (((x & 31) == 0) || ((y & 31) == 0));
                         fullPx[pIdx] = grid ? colGrid : colOcean;
                         continue;
                     }
 
-                    // 像素级 1px 海岸线检测（仅 1px 贴岸，4x 放大绝无黑斑！）
-                    bool coastPx =
-                        (x > 0 && zoneState[pixZone[pIdx - 1]] == 0) ||
-                        (x + 1 < texW && zoneState[pixZone[pIdx + 1]] == 0) ||
-                        (y > 0 && zoneState[pixZone[pIdx - texW]] == 0) ||
-                        (y + 1 < texH && zoneState[pixZone[pIdx + texW]] == 0);
+                    // 2) 真实连续内陆河流与湖泊（始终不断裂，不被国界/高亮框切碎！）
+                    if (hy == HydroRiver || hy == HydroLake)
+                    {
+                        bool isDeep = (hy == HydroLake);
+                        if (st == 4 || st == 3)
+                        {
+                            fullPx[pIdx] = isDeep ? colRiverFocusDeep : colRiverFocus;
+                        }
+                        else
+                        {
+                            fullPx[pIdx] = isDeep ? colRiverLandDeep : colRiverLand;
+                        }
+                        continue;
+                    }
 
-                    if (st == 1)
+                    // 3) 真实陆地像素：仅贴靠开阔海域处绘海岸线（内陆河道绝不包黑边/绿边！）
+                    bool coastPx =
+                        (x > 0 && hydro[pIdx - 1] == HydroOcean) ||
+                        (x + 1 < texW && hydro[pIdx + 1] == HydroOcean) ||
+                        (y > 0 && hydro[pIdx - texW] == HydroOcean) ||
+                        (y + 1 < texH && hydro[pIdx + texW] == HydroOcean);
+
+                    if (st <= 1)
                     {
                         fullPx[pIdx] = coastPx ? colCoast : colWildLand;
                         continue;
                     }
 
                     long oid = zoneOwner[zIdx];
-                    // 像素级 1px 国界线检测（仅左/下相邻像素归属不同时绘 1px 细线，锐如矢量！）
                     bool borderPx =
-                        (x > 0 && zoneOwner[pixZone[pIdx - 1]] != oid) ||
-                        (y > 0 && zoneOwner[pixZone[pIdx - texW]] != oid);
+                        (x > 0 && hydro[pIdx - 1] != HydroOcean && zoneOwner[pixZone[pIdx - 1]] != oid) ||
+                        (y > 0 && hydro[pIdx - texW] != HydroOcean && zoneOwner[pixZone[pIdx - texW]] != oid);
 
                     if (st == 2)
                     {
@@ -1833,8 +2144,8 @@ namespace CK3TabletopMod
                     else
                     {
                         bool rimPx = coastPx || borderPx ||
-                            (x + 1 < texW && zoneOwner[pixZone[pIdx + 1]] != oid) ||
-                            (y + 1 < texH && zoneOwner[pixZone[pIdx + texW]] != oid);
+                            (x + 1 < texW && hydro[pIdx + 1] != HydroOcean && zoneOwner[pixZone[pIdx + 1]] != oid) ||
+                            (y + 1 < texH && hydro[pIdx + texW] != HydroOcean && zoneOwner[pixZone[pIdx + texW]] != oid);
                         if (rimPx)
                         {
                             fullPx[pIdx] = colEmeraldEdge;
@@ -1843,8 +2154,8 @@ namespace CK3TabletopMod
                         {
                             long cid = zoneCityId[zIdx];
                             bool cityBorderPx =
-                                (x > 0 && zoneCityId[pixZone[pIdx - 1]] != cid) ||
-                                (y > 0 && zoneCityId[pixZone[pIdx - texW]] != cid);
+                                (x > 0 && hydro[pIdx - 1] != HydroOcean && zoneCityId[pixZone[pIdx - 1]] != cid) ||
+                                (y > 0 && hydro[pIdx - texW] != HydroOcean && zoneCityId[pixZone[pIdx - texW]] != cid);
                             fullPx[pIdx] = cityBorderPx ? colCityBorder : colDistrictShades[(int)(Math.Abs(cid) % colDistrictShades.Length)];
                         }
                         else
@@ -1855,40 +2166,43 @@ namespace CK3TabletopMod
                 }
             }
 
+            float markerScale = Mathf.Clamp(texW / 512f, 1f, 1.85f);
+
             // 若本国在全图投影很小，加清晰金环辅助辨识
             if (coreCount > 0 && maxZx >= minZx && maxZy >= minZy)
             {
                 float fullSpanX = ((maxZx - minZx + 1f) / zw) * texW;
                 float fullSpanY = ((maxZy - minZy + 1f) / zh) * texH;
-                if (fullSpanX < 24f && fullSpanY < 24f)
+                if (fullSpanX < 24f * markerScale && fullSpanY < 24f * markerScale)
                 {
-                    DrawGoldLocatorRing32(fullPx, texW, texH, focusU * texW, focusV * texH, 13f);
+                    DrawGoldLocatorRing32(fullPx, texW, texH, focusU * texW, focusV * texH, 13f * markerScale);
                 }
             }
 
-            // 首都金色五角星
+            // 首都金色五角星（按高分辨率等比缩放，大小保持一致）
             if (live != null && live.capital != null && live.capital.isAlive() && MapBox.width > 0 && MapBox.height > 0)
             {
                 float capU = Mathf.Clamp01(live.capital.city_center.x / MapBox.width);
                 float capV = Mathf.Clamp01(live.capital.city_center.y / MapBox.height);
-                DrawGoldenCapitalStar32(fullPx, texW, texH, capU * texW, capV * texH);
+                DrawGoldenCapitalStar32(fullPx, texW, texH, capU * texW, capV * texH, markerScale);
             }
 
-            Texture2D fullTex = new Texture2D(texW, texH, TextureFormat.RGBA32, false);
+            Texture2D fullTex = new Texture2D(texW, texH, TextureFormat.RGBA32, true);
             fullTex.hideFlags = HideFlags.HideAndDontSave;
             fullTex.filterMode = FilterMode.Bilinear;
             fullTex.anisoLevel = 4;
+            fullTex.mipMapBias = -0.35f;
             fullTex.wrapMode = TextureWrapMode.Clamp;
             fullTex.SetPixels32(fullPx);
-            fullTex.Apply(false, false);
+            fullTex.Apply(true, false);
 
             Sprite fullSp = Sprite.Create(fullTex, new Rect(0f, 0f, texW, texH), new Vector2(0.5f, 0.5f), 1f, 0u, SpriteMeshType.FullRect);
             fullSp.hideFlags = HideFlags.HideAndDontSave;
 
-            // 2) 渲染独立等比全球定位底图纹理（<=108x84，复用 Color32[]）
+            // 2) 渲染独立等比全球定位底图纹理（同步真实海岸线与纤细河流水系，告别黑斑噪点！）
             Texture2D locTex;
             Sprite locSp;
-            BuildLocatorInsetTexture(zw, zh, zoneState, coreCount, minZx, maxZx, minZy, maxZy, focusU, focusV, out locTex, out locSp);
+            BuildLocatorInsetTexture(zw, zh, zoneState, hydro, texW, texH, coreCount, minZx, maxZx, minZy, maxZy, focusU, focusV, out locTex, out locSp);
 
             return new InteractiveWikiMapBundle
             {
@@ -1943,8 +2257,7 @@ namespace CK3TabletopMod
                     {
                         TileZone z = zc.getZone(zx, zy);
                         int idx = zy * zw + zx;
-                        if (z == null || z.centerTile == null) continue;
-                        if (z.centerTile.Type.ocean || z.centerTile.Type.liquid) { zoneState[idx] = 0; continue; }
+                        if (z == null) continue;
                         if (z.city != null && z.city.isAlive() && z.city.kingdom != null && z.city.kingdom.isAlive())
                         {
                             Kingdom k = z.city.kingdom;
@@ -1957,7 +2270,8 @@ namespace CK3TabletopMod
                                 ownerColors[k.id] = ca != null ? ca.getColorMain32() : new Color32(156, 134, 88, 255);
                             }
                         }
-                        else zoneState[idx] = 1;
+                        else if (z.tiles_with_ground > 0) zoneState[idx] = 1;
+                        else zoneState[idx] = 0;
                     }
                 }
             }
@@ -1970,7 +2284,7 @@ namespace CK3TabletopMod
                         int idx = zy * zw + zx;
                         if (zoneState[idx] != 0) continue;
                         TileZone z = zc.getZone(zx, zy);
-                        if (z != null && z.centerTile != null && !z.centerTile.Type.ocean && !z.centerTile.Type.liquid)
+                        if (z != null && z.tiles_with_ground > 0)
                             zoneState[idx] = 1;
                     }
                 }
@@ -1978,8 +2292,9 @@ namespace CK3TabletopMod
 
             PopulateOwnerNames(ownerNames);
 
-            int texW = 512;
-            int texH = Mathf.Clamp(Mathf.RoundToInt(512f * zh / Math.Max(1f, zw)), 256, 512);
+            int texW, texH;
+            byte[] hydro, waterDist;
+            EnsureWorldHydrology(zw, zh, out texW, out texH, out hydro, out waterDist);
             int pixTotal = texW * texH;
             Color32[] fullPx = RentFullPx(pixTotal);
             int[] pixZone = RentPixZoneIdx(pixTotal);
@@ -2001,6 +2316,10 @@ namespace CK3TabletopMod
             Color32 colWildLand = new Color32(48, 60, 58, 255);
             Color32 colBorder = new Color32(18, 24, 26, 255);
             Color32 colCoast = new Color32(12, 21, 27, 255);
+            Color32 colRiverStd = new Color32(34, 88, 124, 255);
+            Color32 colRiverDeep = new Color32(22, 60, 90, 255);
+            Color32 colRiverAltDark = new Color32(16, 44, 72, 255);
+            Color32 colRiverAltBright = new Color32(72, 146, 190, 255);
 
             for (int y = 0; y < texH; y++)
             {
@@ -2008,21 +2327,48 @@ namespace CK3TabletopMod
                 for (int x = 0; x < texW; x++)
                 {
                     int pIdx = rowOff + x;
+                    byte hy = hydro[pIdx];
                     int zIdx = pixZone[pIdx];
                     byte st = zoneState[zIdx];
-                    if (st == 0)
+
+                    if (hy == HydroOcean)
                     {
-                        fullPx[pIdx] = (((x & 31) == 0) || ((y & 31) == 0)) ? colGrid : colOcean;
+                        bool grid = (waterDist[pIdx] >= 3) && (((x & 31) == 0) || ((y & 31) == 0));
+                        fullPx[pIdx] = grid ? colGrid : colOcean;
+                        continue;
+                    }
+
+                    if (hy == HydroRiver || hy == HydroLake)
+                    {
+                        Color32 rc = (hy == HydroLake) ? colRiverDeep : colRiverStd;
+                        if (st >= 2)
+                        {
+                            long roid = zoneOwner[zIdx];
+                            Color32 kc;
+                            if (ownerColors.TryGetValue(roid, out kc))
+                            {
+                                int kr = (kc.r * 200 + 46 * 55) >> 8;
+                                int kg = (kc.g * 200 + 54 * 55) >> 8;
+                                int kb = (kc.b * 200 + 48 * 55) >> 8;
+                                int dr = kr - rc.r, dg = kg - rc.g, db = kb - rc.b;
+                                if (dr * dr + dg * dg + db * db < 3800)
+                                {
+                                    // 若某王国底色本身接近水蓝，自动拉开明度对比确保河流仍清晰可见
+                                    rc = (kg + kb > 180) ? colRiverAltDark : colRiverAltBright;
+                                }
+                            }
+                        }
+                        fullPx[pIdx] = rc;
                         continue;
                     }
 
                     bool coastPx =
-                        (x > 0 && zoneState[pixZone[pIdx - 1]] == 0) ||
-                        (x + 1 < texW && zoneState[pixZone[pIdx + 1]] == 0) ||
-                        (y > 0 && zoneState[pixZone[pIdx - texW]] == 0) ||
-                        (y + 1 < texH && zoneState[pixZone[pIdx + texW]] == 0);
+                        (x > 0 && hydro[pIdx - 1] == HydroOcean) ||
+                        (x + 1 < texW && hydro[pIdx + 1] == HydroOcean) ||
+                        (y > 0 && hydro[pIdx - texW] == HydroOcean) ||
+                        (y + 1 < texH && hydro[pIdx + texW] == HydroOcean);
 
-                    if (st == 1)
+                    if (st <= 1)
                     {
                         fullPx[pIdx] = coastPx ? colCoast : colWildLand;
                         continue;
@@ -2030,8 +2376,8 @@ namespace CK3TabletopMod
 
                     long oid = zoneOwner[zIdx];
                     bool borderPx =
-                        (x > 0 && zoneOwner[pixZone[pIdx - 1]] != oid) ||
-                        (y > 0 && zoneOwner[pixZone[pIdx - texW]] != oid);
+                        (x > 0 && hydro[pIdx - 1] != HydroOcean && zoneOwner[pixZone[pIdx - 1]] != oid) ||
+                        (y > 0 && hydro[pIdx - texW] != HydroOcean && zoneOwner[pixZone[pIdx - texW]] != oid);
                     if (coastPx) fullPx[pIdx] = colCoast;
                     else if (borderPx) fullPx[pIdx] = colBorder;
                     else
@@ -2049,20 +2395,21 @@ namespace CK3TabletopMod
                 }
             }
 
-            Texture2D fullTex = new Texture2D(texW, texH, TextureFormat.RGBA32, false);
+            Texture2D fullTex = new Texture2D(texW, texH, TextureFormat.RGBA32, true);
             fullTex.hideFlags = HideFlags.HideAndDontSave;
             fullTex.filterMode = FilterMode.Bilinear;
             fullTex.anisoLevel = 4;
+            fullTex.mipMapBias = -0.35f;
             fullTex.wrapMode = TextureWrapMode.Clamp;
             fullTex.SetPixels32(fullPx);
-            fullTex.Apply(false, false);
+            fullTex.Apply(true, false);
 
             Sprite fullSp = Sprite.Create(fullTex, new Rect(0f, 0f, texW, texH), new Vector2(0.5f, 0.5f), 1f, 0u, SpriteMeshType.FullRect);
             fullSp.hideFlags = HideFlags.HideAndDontSave;
 
             Texture2D locTex;
             Sprite locSp;
-            BuildLocatorInsetTexture(zw, zh, zoneState, 0, 0, -1, 0, -1, 0.5f, 0.5f, out locTex, out locSp);
+            BuildLocatorInsetTexture(zw, zh, zoneState, hydro, texW, texH, 0, 0, -1, 0, -1, 0.5f, 0.5f, out locTex, out locSp);
 
             return new InteractiveWikiMapBundle
             {
@@ -2111,34 +2458,106 @@ namespace CK3TabletopMod
         }
 
         private static void BuildLocatorInsetTexture(
-            int zw, int zh, byte[] zoneState, int coreCount,
+            int zw, int zh, byte[] zoneState, byte[] hydro, int hydroW, int hydroH, int coreCount,
             int minZx, int maxZx, int minZy, int maxZy, float focusU, float focusV,
             out Texture2D locTex, out Sprite locSp)
         {
             int iw, ih;
             ComputeLocatorInsetSize(zw, zh, out iw, out ih);
-            Color32[] insPx = RentInsetPx(iw * ih);
+            int insTotal = iw * ih;
+            Color32[] insPx = RentInsetPx(insTotal);
+            bool[] insOcean = RentInsetOcean(insTotal);
+
             Color32 bgOcean = new Color32(18, 30, 44, 255);
             Color32 bgLand = new Color32(108, 118, 124, 255);
             Color32 bgCoast = new Color32(56, 66, 74, 255);
+            Color32 bgRiverTint = new Color32(38, 92, 126, 255);
             Color32 hlGold = new Color32(244, 206, 86, 255);
             Color32 hlVassal = new Color32(192, 174, 108, 255);
             Color32 shadowCol = new Color32(8, 13, 18, 255);
 
+            // 先基于真实水文掩码计算小地图海陆分布，杜绝陆地黑斑
+            for (int iy = 0; iy < ih; iy++)
+            {
+                int hy0 = (int)((long)iy * hydroH / ih);
+                int hy1 = Math.Max(hy0 + 1, (int)((long)(iy + 1) * hydroH / ih));
+                if (hy1 > hydroH) hy1 = hydroH;
+                int rowOff = iy * iw;
+
+                for (int ix = 0; ix < iw; ix++)
+                {
+                    int hx0 = (int)((long)ix * hydroW / iw);
+                    int hx1 = Math.Max(hx0 + 1, (int)((long)(ix + 1) * hydroW / iw));
+                    if (hx1 > hydroW) hx1 = hydroW;
+
+                    int tot = 0, oc = 0;
+                    for (int hy = hy0; hy < hy1; hy++)
+                    {
+                        int hRow = hy * hydroW;
+                        for (int hx = hx0; hx < hx1; hx++)
+                        {
+                            tot++;
+                            if (hydro[hRow + hx] == HydroOcean) oc++;
+                        }
+                    }
+                    insOcean[rowOff + ix] = (oc * 2 >= tot);
+                }
+            }
+
             for (int iy = 0; iy < ih; iy++)
             {
                 int zy = Mathf.Clamp((int)((iy + 0.5f) / ih * zh), 0, zh - 1);
+                int hy0 = (int)((long)iy * hydroH / ih);
+                int hy1 = Math.Max(hy0 + 1, (int)((long)(iy + 1) * hydroH / ih));
+                if (hy1 > hydroH) hy1 = hydroH;
                 int rowOff = iy * iw;
+
                 for (int ix = 0; ix < iw; ix++)
                 {
+                    int idx = rowOff + ix;
+                    if (insOcean[idx])
+                    {
+                        insPx[idx] = bgOcean;
+                        continue;
+                    }
+
                     int zx = Mathf.Clamp((int)((ix + 0.5f) / iw * zw), 0, zw - 1);
                     byte st = zoneState[zy * zw + zx];
+
+                    bool coast =
+                        (ix > 0 && insOcean[idx - 1]) ||
+                        (ix + 1 < iw && insOcean[idx + 1]) ||
+                        (iy > 0 && insOcean[idx - iw]) ||
+                        (iy + 1 < ih && insOcean[idx + iw]);
+
                     Color32 c;
-                    if (st == 0) c = bgOcean;
-                    else if (st == 4) c = hlGold;
+                    if (st == 4) c = hlGold;
                     else if (st == 3) c = hlVassal;
-                    else c = IsCoastlineZone(zx, zy, zw, zh, zoneState) ? bgCoast : bgLand;
-                    insPx[rowOff + ix] = c;
+                    else c = coast ? bgCoast : bgLand;
+
+                    // 统计对应水文块内河流/湖泊占比，在小地图上柔绘清晰蓝色水脉
+                    int hx0 = (int)((long)ix * hydroW / iw);
+                    int hx1 = Math.Max(hx0 + 1, (int)((long)(ix + 1) * hydroW / iw));
+                    if (hx1 > hydroW) hx1 = hydroW;
+                    int tot = 0, riv = 0;
+                    for (int hy = hy0; hy < hy1; hy++)
+                    {
+                        int hRow = hy * hydroW;
+                        for (int hx = hx0; hx < hx1; hx++)
+                        {
+                            tot++;
+                            byte hv = hydro[hRow + hx];
+                            if (hv == HydroRiver || hv == HydroLake) riv++;
+                        }
+                    }
+                    if (riv > 0 && tot > 0)
+                    {
+                        int frac256 = Math.Min(256, (riv * 512) / tot);
+                        int wgt = (st == 4) ? ((frac256 * 64) >> 8) : Math.Max(52, (frac256 * 164) >> 8);
+                        c = Blend32(c, bgRiverTint, wgt);
+                    }
+
+                    insPx[idx] = c;
                 }
             }
 
@@ -2251,11 +2670,12 @@ namespace CK3TabletopMod
             }
         }
 
-        private static void DrawGoldenCapitalStar32(Color32[] px, int w, int h, float cx, float cy)
+        private static void DrawGoldenCapitalStar32(Color32[] px, int w, int h, float cx, float cy, float scale = 1f)
         {
             Color32 starGold = new Color32(245, 214, 92, 255);
             Color32 starHalo = new Color32(20, 15, 8, 255);
-            int r = 7;
+            float sc = Mathf.Clamp(scale, 0.8f, 2.2f);
+            int r = Mathf.CeilToInt(7f * sc) + 1;
             int minX = Math.Max(2, (int)cx - r);
             int maxX = Math.Min(w - 3, (int)cx + r);
             int minY = Math.Max(2, (int)cy - r);
@@ -2269,9 +2689,9 @@ namespace CK3TabletopMod
                     float dy = y - cy;
                     float dist = Mathf.Sqrt(dx * dx + dy * dy);
                     float ang = Mathf.Atan2(dy, dx);
-                    float starR = 4.2f + Mathf.Cos(ang * 5f - 1.5708f) * 2.1f;
+                    float starR = (4.2f + Mathf.Cos(ang * 5f - 1.5708f) * 2.1f) * sc;
                     if (dist <= starR) px[y * w + x] = starGold;
-                    else if (dist <= starR + 1.3f) px[y * w + x] = starHalo;
+                    else if (dist <= starR + 1.3f * sc) px[y * w + x] = starHalo;
                 }
             }
         }
@@ -2338,13 +2758,7 @@ namespace CK3TabletopMod
                     {
                         TileZone z = zc.getZone(zx, zy);
                         int idx = zy * zw + zx;
-                        if (z == null || z.centerTile == null) continue;
-                        bool isOcean = z.centerTile.Type.ocean || z.centerTile.Type.liquid;
-                        if (isOcean)
-                        {
-                            zoneState[idx] = 0;
-                            continue;
-                        }
+                        if (z == null) continue;
 
                         if (z.city != null && z.city.isAlive() && z.city.kingdom != null && z.city.kingdom.isAlive())
                         {
@@ -2354,9 +2768,13 @@ namespace CK3TabletopMod
                             else if (vassalIds.Contains(kid)) zoneState[idx] = 3;
                             else zoneState[idx] = 2;
                         }
-                        else
+                        else if (z.tiles_with_ground > 0)
                         {
                             zoneState[idx] = 1;
+                        }
+                        else
+                        {
+                            zoneState[idx] = 0;
                         }
                     }
                 }
@@ -2371,7 +2789,7 @@ namespace CK3TabletopMod
                         int idx = zy * zw + zx;
                         if (zoneState[idx] != 0) continue;
                         TileZone z = zc.getZone(zx, zy);
-                        if (z != null && z.centerTile != null && !z.centerTile.Type.ocean && !z.centerTile.Type.liquid)
+                        if (z != null && z.tiles_with_ground > 0)
                         {
                             zoneState[idx] = 1;
                         }
@@ -2461,12 +2879,23 @@ namespace CK3TabletopMod
             Color colVassalDark = new Color(0.122f, 0.328f, 0.258f, 1f);
             Color colBrass = CK3WanguoTheme.ColBrass;
 
+            int hydroW, hydroH;
+            byte[] hydro, hydroDist;
+            EnsureWorldHydrology(zw, zh, out hydroW, out hydroH, out hydro, out hydroDist);
+
+            Color colRiverLand = new Color(42f / 255f, 106f / 255f, 146f / 255f, 1f);
+            Color colRiverLandDeep = new Color(28f / 255f, 76f / 255f, 110f / 255f, 1f);
+            Color colRiverFocus = new Color(22f / 255f, 76f / 255f, 116f / 255f, 1f);
+            Color colRiverFocusDeep = new Color(16f / 255f, 56f / 255f, 88f / 255f, 1f);
+
             Color[] px = new Color[WikiMapW * WikiMapH];
 
             for (int y = 0; y < WikiMapH; y++)
             {
                 float fzy = Mathf.Lerp(viewMinY, viewMaxY, (y + 0.5f) / WikiMapH);
                 int zy = Mathf.Clamp((int)fzy, 0, zh - 1);
+                int hy = Mathf.Clamp((int)((fzy / zh) * hydroH), 0, hydroH - 1);
+                int hRow = hy * hydroW;
                 for (int x = 0; x < WikiMapW; x++)
                 {
                     if (x == 0 || y == 0 || x == WikiMapW - 1 || y == WikiMapH - 1)
@@ -2477,19 +2906,32 @@ namespace CK3TabletopMod
 
                     float fzx = Mathf.Lerp(viewMinX, viewMaxX, (x + 0.5f) / WikiMapW);
                     int zx = Mathf.Clamp((int)fzx, 0, zw - 1);
+                    int hx = Mathf.Clamp((int)((fzx / zw) * hydroW), 0, hydroW - 1);
+                    int hIdx = hRow + hx;
+                    byte hType = hydro[hIdx];
                     int idx = zy * zw + zx;
                     byte st = zoneState[idx];
 
                     Color c;
-                    if (st == 0)
+                    if (hType == HydroOcean)
                     {
-                        bool grid = (x % 36 == 0) || (y % 36 == 0);
+                        bool grid = (hydroDist[hIdx] >= 3) && ((x % 36 == 0) || (y % 36 == 0));
                         c = grid ? colGrid : colOcean;
+                    }
+                    else if (hType == HydroRiver || hType == HydroLake)
+                    {
+                        bool isDeep = (hType == HydroLake);
+                        if (st == 4 || st == 3) c = isDeep ? colRiverFocusDeep : colRiverFocus;
+                        else c = isDeep ? colRiverLandDeep : colRiverLand;
                     }
                     else
                     {
-                        bool coast = IsCoastlineZone(zx, zy, zw, zh, zoneState);
-                        if (st == 1)
+                        bool coast =
+                            (hx > 0 && hydro[hIdx - 1] == HydroOcean) ||
+                            (hx + 1 < hydroW && hydro[hIdx + 1] == HydroOcean) ||
+                            (hy > 0 && hydro[hIdx - hydroW] == HydroOcean) ||
+                            (hy + 1 < hydroH && hydro[hIdx + hydroW] == HydroOcean);
+                        if (st <= 1)
                         {
                             c = coast ? colCoast : colWildLand;
                         }
