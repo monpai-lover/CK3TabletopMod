@@ -12,8 +12,16 @@ obj/
 *.log
 *.tmp
 
-# Unity asset builder project & heavy raw assets (800+ MB; not needed for NeoModLoader runtime)
-UnityAssetBuilder/
+# Unity asset builder cache & heavy raw binary assets (keep custom Shaders & Editor scripts tracked!)
+UnityAssetBuilder/*
+!UnityAssetBuilder/Assets/
+UnityAssetBuilder/Assets/*
+!UnityAssetBuilder/Assets/Editor/
+!UnityAssetBuilder/Assets/CK3Tabletop/
+UnityAssetBuilder/Assets/CK3Tabletop/*
+!UnityAssetBuilder/Assets/CK3Tabletop/Shaders/
+!UnityAssetBuilder/Packages/
+!UnityAssetBuilder/ProjectSettings/
 
 # Heavy Unity AssetBundle (>100 MB GitHub plain-Git limit — distributed via GitHub Releases)
 ABPackages/*.bundle

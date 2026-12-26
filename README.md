@@ -13,15 +13,21 @@
   - 4 大文字体系实效 + 文字改革 + 书同文外交好感加成 + 改用世界通用文；
   - 三档民族国策（怀柔融汇 / 羁縻自治 / 迁民同化）与城邑逐年真实民族同化；
   - 7 栏教义 + 7 条教规实时改革与宽容/狂热实效。
+- **古籍宣纸双页国家历史 Wiki & 手绘舆图**：摊开的紫檀革面铜角精装大典，内置书眉朱砂「史館」印、垂坠红丝书签、双页中缝「魚尾 · 卷次」、双边乌丝栏目录与信息框；交互疆域图采用瓦片级连续水文算法与古籍手绘设色舆图（完整还原连续河湖与海岸线），配宣纸账册国势曲线与木刻 2D 宗谱树。
 - **高清五层纹章国旗 & 世家 2D 族谱**：支持国旗工坊实时调整与历代国旗演变画廊；原版风格石框宽窗改造（氏族 / 家庭 / 文化 / 宗教 / 语言），支持亡故先祖黑白像素头像与在世成员点击直跳本人。
+- **宗藩自动同盟联动 & 流畅疆域回放**：全部非叛乱直属/多级附庸自动与最高宗主同步进出原版联盟；历史疆域回放无缝联动地图模式切换与暂停恢复。
 - **108 份多文明词库（28,565+ 词条）**：覆盖华夏、西欧、拜占庭/罗斯、大食/波斯/埃及、东瀛、草原游牧、天竺、交南东南亚以及精灵/矮人/兽人。
 
 ## 安装与使用
 
+### 方式一：一键完整包（推荐）
 1. 安装 [NeoModLoader](https://github.com/WorldBoxOpenMods/NeoModLoader)（适配 WorldBox `0.51.2`）。
-2. 将本仓库内容放入 `<WorldBox>/Mods/CK3TabletopMod/`（注意不要在模组根目录放置预编译 `.dll`，NeoModLoader 会直接编译 `Code/`）。
-3. 从本仓库的 **[Releases (`v1.0.0`)](https://github.com/monpai-lover/CK3TabletopMod/releases)** 下载 3D 桌面资源包 **`ck3_tabletop.bundle`**（156 MB），放入 `<WorldBox>/Mods/CK3TabletopMod/ABPackages/ck3_tabletop.bundle`。
-4. 启动 WorldBox，在模组列表中启用 **CK3 3D Antique Tabletop** 即可。
+2. 从 **[Releases (`v1.1.0`)](https://github.com/monpai-lover/CK3TabletopMod/releases)** 下载 **`CK3TabletopMod-v1.1.0-Full.zip`**（已内置全部源码、108 份词库、数据与 156 MB 3D 桌面资源包），解压到 `<WorldBox>/Mods/CK3TabletopMod/`。
+3. 启动 WorldBox，在模组列表中启用 **CK3 3D Antique Tabletop** 即可。
+
+### 方式二：源码仓库 + 资源包
+1. 克隆本仓库至 `<WorldBox>/Mods/CK3TabletopMod/`（注意不要在模组根目录放置预编译 `.dll`，NeoModLoader 会直接编译 `Code/`）。
+2. 从 **[Releases (`v1.1.0`)](https://github.com/monpai-lover/CK3TabletopMod/releases)** 下载 **`ck3_tabletop.bundle`**（156 MB），放入 `<WorldBox>/Mods/CK3TabletopMod/ABPackages/ck3_tabletop.bundle`。
 
 ## 本地开发构建
 

@@ -1,7 +1,7 @@
 {
   "name": "CK3 3D Antique Tabletop",
   "author": "CK3TabletopTeam",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Displays the WorldBox map on a 3D Crusader Kings III antique tabletop (East Asian TGP & Medieval Western themes) with true 3D perspective camera, parchment scroll framing, and pixel-accurate raycast input.",
   "iconPath": "icon.png",
   "RepoUrl": "https://github.com/monpai-lover/CK3TabletopMod",
