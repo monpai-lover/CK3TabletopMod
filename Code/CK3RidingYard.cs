@@ -5,7 +5,6 @@ using Folio = CK3TabletopMod.CK3FolioUI;
 using Native = CK3TabletopMod.CK3DeJureNativeWindow;
 using Exercise = CK3TabletopMod.CK3RidingExercise;
 using Group = CK3TabletopMod.CK3RidingExercise.Group;
-using Rules = CK3TabletopMod.CK3CavalryRules;
 
 namespace CK3TabletopMod
 {
@@ -174,31 +173,22 @@ namespace CK3TabletopMod
             bool found = CK3Cavalry.TryPracticeFrame(p.Body, p.Column, sheet.Dye,
                 sheet.Tab == Group.Bow, p.Draw, p.Loose, out body, out overlay);
             status.text = found ? captions[sheet.Frame] : "图集缺失，请检查 Data";
-            const float ground = 84, tile = 14;
-            bool shooting = sheet.Tab == Group.Bow && sheet.Current.Samples.Length > Rules.Columns;
-            float zoom = demo ? 1 : 2.75f;
-            float rider = demo ? 34 + p.Travel * tile : shooting ? 89 : 122;
-            float soldier = 34 + (sheet.Target + p.Flight) * tile;
-            float shade = Math.Max(2, 6 - p.Height * 1.7f);
+            const float ground = Exercise.Ground;
+            var placement = sheet.Place(p);
+            float zoom = placement.Scale, rider = placement.RiderX;
+            float soldier = placement.SoldierX, shade = placement.Shadow;
             Sprite shadow = CK3Cavalry.PracticeArt(1);
             Put(mountShadow, found ? shadow : null, rider - 14 * zoom, ground - 1, 28 * zoom, 3 * zoom);
             Put(footShadow, demo ? shadow : null, soldier - shade, ground - 1, 2 * shade, 3);
             Put(infantry, demo ? CK3Cavalry.PracticeArt(p.Soldier) : null,
-                soldier - 16, ground - 28 - tile * p.Height, 32, 32);
+                soldier - 16, placement.SoldierY, 32, 32);
             Put(dust, p.Dust == 0 ? null : CK3Cavalry.PracticeArt(p.Dust),
                 p.Dust >= 52 ? soldier - 24 : rider - 43, ground - 28, 48, 32);
             Put(horse, body, rider - 24 * zoom, ground - 28 * zoom, 48 * zoom, 32 * zoom);
             Put(gear, overlay, rider - 24 * zoom, ground - 28 * zoom, 48 * zoom, 32 * zoom);
 
-            // Stay level with the release pose, independent of the next hoof beat.
-            if (found && shooting && p.Loose >= 0)
-            {
-                var origin = sheet.Current.Samples[Exercise.LooseFrame];
-                int pose = Rules.RangedPose((int)origin.Body * Rules.Columns + origin.Column);
-                float x = rider + (Rules.ShoulderX[pose] - 20) * zoom + (float)p.Loose * 285;
-                float y = ground - (32 - Rules.ShoulderY[pose]) * zoom;
-                Put(arrow, CK3Cavalry.PracticeArt(60), x, y, zoom * 16, zoom * 4);
-            }
+            if (found && placement.ArrowX > 0)
+                Put(arrow, CK3Cavalry.PracticeArt(60), placement.ArrowX, placement.ArrowY, zoom * 16, zoom * 4);
             else arrow.enabled = false;
         }
 

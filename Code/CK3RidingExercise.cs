@@ -179,6 +179,39 @@ namespace CK3TabletopMod
         internal int Frame { get; private set; }
         internal Pose Now { get { return Current.Samples[Frame]; } }
         internal float Target { get { return Pages[(int)Group.Charge][0].Samples[ImpactFrame].Travel + 1.68f; } }
+        // Pixel coordinates in the 244 x 96 yard. Both the Unity controls
+        // and the standalone sprite viewer use the same projection.
+        internal const float Ground = 84;
+        internal struct Placement
+        {
+            internal float Scale, RiderX, SoldierX, SoldierY, Shadow;
+            internal float ArrowX, ArrowY;
+        }
+
+        internal Placement Place(Pose pose)
+        {
+            const float tile = 14;
+            bool demo = Tab == Group.Charge;
+            bool shooting = Tab == Group.Bow && Current.Samples.Length > Rules.Columns;
+            var place = new Placement
+            {
+                Scale = demo ? 1 : 2.75f,
+                RiderX = demo ? 34 + pose.Travel * tile : shooting ? 89 : 122,
+                SoldierX = 34 + (Target + pose.Flight) * tile,
+                SoldierY = Ground - 28 - tile * pose.Height,
+                Shadow = Math.Max(2, 6 - pose.Height * 1.7f)
+            };
+            if (shooting && pose.Loose >= 0)
+            {
+                // Anchor the projectile at release, independent of subsequent hoof beats.
+                Pose origin = Current.Samples[LooseFrame];
+                int index = Rules.RangedPose((int)origin.Body * Rules.Columns + origin.Column);
+                place.ArrowX = place.RiderX + (Rules.ShoulderX[index] - 20) * place.Scale + (float)pose.Loose * 285;
+                place.ArrowY = Ground - (32 - Rules.ShoulderY[index]) * place.Scale;
+            }
+            return place;
+        }
+
         internal int Divisor { get; private set; } = 1;
         internal bool Playing { get; private set; } = true;
         private double accrued;

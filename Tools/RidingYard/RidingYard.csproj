@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <DefineConstants>$(DefineConstants);CK3_YARD_TOOL</DefineConstants>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Code/CK3RidingExercise.cs" />
+    <Compile Include="../../Code/CK3CavalryRules.cs" />
+    <EmbeddedResource Include="Viewer.html" LogicalName="Viewer.html" />
+    <EmbeddedResource Include="../../Data/CK3Cavalry.png;../../Data/CK3RangedCavalry.png;../../Data/CK3Practice.png;../../Data/CK3Liveries.png">
+      <LogicalName>%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+</Project>

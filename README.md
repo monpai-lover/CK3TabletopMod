@@ -77,3 +77,9 @@ python3 Tools/package_mod.py ../CK3TabletopMod-Civilizations.zip
 ```
 
 [骑兵图集生成器](Tools/bake_cavalry.py) 和 [演武场图集生成器](Tools/bake_practice.py) 可用 Python 与 Pillow 重绘像素动作。游戏运行时直接使用仓库中的 PNG。
+
+用 .NET 8 可以从游戏的演武动作和四张图集生成可离线打开的 [演武预览](Tools/RidingYard/)。在浏览器中选动作和军色，按空格播放、方向键逐帧、F 转向、T 切换透明背景。支持保存画面和导出透明图集。最后一个参数可省略，加上时会另存动作与位置数据。
+
+```sh
+dotnet run --project Tools/RidingYard/RidingYard.csproj -c Release -- ../CK3-Riding-Yard.html ../Motion.json
+```

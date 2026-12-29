@@ -1,0 +1,1158 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>骑营演武 · 万国桌面</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        --ink: #111e21;
+        --paper: #e8e0c7;
+        --sand: #e7c072;
+        --muted: #93aaa2;
+        --fg: #e6ebe0;
+        --line: #395153;
+        --cut: #293e3f;
+        --jade: #8fd4b1;
+        --panel: #1b3031;
+        --serif: "Noto Serif CJK SC", "Songti SC", "STSong", serif;
+      }
+      body {
+        background: radial-gradient(ellipse at 36% -7%, #293f40 0%, #132628 40%, #0c191c 80%) fixed;
+        color: var(--fg);
+        margin: 0;
+        font:
+          14px "Noto Sans CJK SC",
+          "PingFang SC",
+          "Microsoft Yahei",
+          system-ui,
+          sans-serif;
+      }
+      button,
+      input {
+        font: inherit;
+        cursor: pointer;
+      }
+      button {
+        background: none;
+        color: inherit;
+        border: none;
+        outline-offset: 3px;
+        padding: 0;
+        line-height: 1.25;
+        transition:
+          background 0.16s,
+          color 0.16s,
+          border-color 0.16s;
+      }
+      button:focus-visible,
+      input:focus-visible,
+      summary:focus-visible {
+        outline: 2px solid var(--jade);
+        outline-offset: 3px;
+      }
+      button[disabled] {
+        opacity: 0.44;
+        cursor: default;
+      }
+      button:hover:not(:disabled) {
+        color: var(--sand);
+      }
+      .wrap {
+        max-width: 1340px;
+        padding: 26px 38px 18px;
+        margin: auto;
+      }
+      .head,
+      .row,
+      .toolbar,
+      .transport,
+      .bar,
+      .sub,
+      .tabs,
+      .mark,
+      .right,
+      .numbers,
+      .trailer,
+      .spec {
+        display: flex;
+        align-items: center;
+      }
+      .head,
+      .bar,
+      .toolbar,
+      .trailer,
+      .spec {
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .head {
+        margin-bottom: 18px;
+      }
+      .mark {
+        gap: 16px;
+      }
+      .seal {
+        height: 58px;
+        width: 41px;
+        background: #a44737;
+        color: #fff2dc;
+        outline: 1px solid #dc7a5f;
+        border: 2px solid #813529;
+        display: grid;
+        place-items: center;
+        letter-spacing: 2px;
+        font: 700 16px/1.15 var(--serif);
+      }
+      .seal span {
+        padding-left: 1px;
+      }
+      .brand {
+        font: 700 31px/1.22 var(--serif);
+        letter-spacing: 3px;
+        color: var(--paper);
+      }
+      small,
+      .sub {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .sub {
+        margin-top: 6px;
+        letter-spacing: 1px;
+      }
+      .right {
+        gap: 10px;
+      }
+      .flat {
+        height: 36px;
+        padding: 0 14px;
+        border: 1px solid #566c68;
+        border-radius: 3px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        font-size: 13px;
+      }
+      .flat:hover:not(:disabled),
+      .icon:hover {
+        background: #293f41;
+        border-color: #b49b64;
+      }
+      svg {
+        width: 18px;
+        height: 18px;
+        stroke: currentColor;
+        fill: none;
+        stroke-width: 1.8;
+        stroke-linejoin: round;
+        stroke-linecap: round;
+        flex-shrink: 0;
+      }
+      main {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 295px;
+        grid-template-rows: auto auto;
+        gap: 16px 20px;
+      }
+      .stage,
+      .director,
+      .strip {
+        background: #16292b;
+        border: 1px solid #41585a;
+        border-radius: 5px;
+        box-shadow: 0 9px 22px #02131535;
+        min-width: 0;
+      }
+      .stage {
+        align-self: start;
+        overflow: hidden;
+      }
+      .bar {
+        padding: 10px 17px;
+        background: #1c3031;
+        border-bottom: 1px solid #6e644a;
+        min-height: 48px;
+      }
+      .bar h1 {
+        font: 700 18px var(--serif);
+        color: var(--paper);
+        margin: 0;
+        letter-spacing: 1.7px;
+      }
+      .status {
+        color: var(--jade);
+        font-size: 13px;
+        margin-right: 12px;
+      }
+      code,
+      .num {
+        font:
+          13px/1.3 "SFMono-Regular",
+          Consolas,
+          monospace;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: 0.5px;
+      }
+      code {
+        color: var(--muted);
+      }
+      .viewport {
+        position: relative;
+        background: #111d20;
+        isolation: isolate;
+      }
+      .viewport.transparent {
+        background: repeating-conic-gradient(#2c4344 0% 25%, #172c2d 0% 50%) 0 0 / 22px 22px;
+      }
+      @media (max-width: 390px) {
+        .transport .divider {
+          display: none;
+        }
+        .transport .icon {
+          width: 29px;
+        }
+      }
+      canvas {
+        display: block;
+        image-rendering: pixelated;
+      }
+      #view {
+        width: 100%;
+        height: auto;
+        aspect-ratio: 244/96;
+        touch-action: manipulation;
+        cursor: pointer;
+      }
+      #play {
+        background: var(--sand);
+        color: #1c2626;
+        width: 92px;
+        height: 38px;
+        border-radius: 3px;
+        font-weight: 700;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+      }
+      #play:hover {
+        background: #ffdb94;
+      }
+      .timeline {
+        margin: 0 18px;
+        display: flex;
+        gap: 14px;
+        align-items: center;
+        height: 34px;
+        padding-top: 6px;
+      }
+      .timeline input {
+        flex: 1;
+        min-width: 30px;
+        appearance: none;
+        -webkit-appearance: none;
+        height: 5px;
+        border-radius: 0px;
+        outline-offset: 5px;
+        margin: 0;
+        background: #425957;
+      }
+      .timeline input::-webkit-slider-thumb {
+        appearance: none;
+        width: 12px;
+        height: 15px;
+        border-radius: 1px;
+        background: #fae7b2;
+        box-shadow: 0 0 0 2px #2a3835;
+      }
+      .timeline input::-moz-range-thumb {
+        width: 12px;
+        height: 15px;
+        background: #fae7b2;
+        border: 0;
+        border-radius: 1px;
+      }
+      .toolbar {
+        padding: 5px 18px 15px;
+        flex-wrap: wrap;
+      }
+      .transport {
+        gap: 6px;
+      }
+      .icon {
+        width: 34px;
+        height: 34px;
+        display: grid;
+        place-items: center;
+        border-radius: 3px;
+      }
+      .icon svg {
+        width: 20px;
+        height: 20px;
+      }
+      .icon.active {
+        color: var(--sand);
+        background: #293939;
+      }
+      .transport .divider {
+        width: 1px;
+        background: var(--line);
+        height: 18px;
+        margin: 0 4px;
+      }
+      .rates {
+        display: flex;
+        gap: 2px;
+        background: var(--ink);
+        padding: 3px;
+        border: 1px solid var(--cut);
+        border-radius: 4px;
+      }
+      .rates button {
+        flex: 1;
+        min-width: 42px;
+        height: 27px;
+        font: 13px monospace;
+        color: #9db6ab;
+      }
+      .rates .active {
+        color: var(--paper);
+        background: #39524d;
+        border-radius: 2px;
+      }
+      .director {
+        grid-column: 2;
+        grid-row: 1/3;
+        padding: 0 18px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .tabs {
+        margin: 0 -18px;
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        text-align: center;
+        background: #152628;
+      }
+      .tabs button {
+        height: 49px;
+        border-bottom: 2px solid var(--line);
+        letter-spacing: 1.8px;
+        font: 700 15px var(--serif);
+        color: var(--muted);
+      }
+      .tabs .active {
+        color: var(--sand);
+        background: #353a31;
+        border-color: var(--sand);
+      }
+      h2 {
+        margin: 0;
+        font: 700 16px/1.4 var(--serif);
+        letter-spacing: 1px;
+        color: var(--paper);
+      }
+      .director section + section {
+        border-top: 1px solid var(--line);
+        padding-top: 14px;
+      }
+      #actions {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 6px;
+        margin-top: 11px;
+      }
+      #actions button {
+        background: #1f3637;
+        border: 1px solid transparent;
+        min-height: 33px;
+        font-size: 13px;
+        border-radius: 2px;
+      }
+      #actions button:hover {
+        border-color: #907f55;
+      }
+      #actions .active {
+        border-color: #e2c384;
+        background: #414539;
+        color: var(--sand);
+        font-weight: 700;
+      }
+      #colors {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 9px;
+        margin-top: 12px;
+      }
+      .color {
+        width: 26px;
+        height: 26px;
+        background: var(--swatch);
+        border: 3px solid #1b3031;
+        outline: 1px solid #536462;
+        border-radius: 3px;
+        box-shadow:
+          inset 0 3px #fff3,
+          inset 0 -4px #0b182756;
+      }
+      .color.active {
+        outline: 2px solid var(--sand);
+        position: relative;
+      }
+      .color:hover:not(:disabled) {
+        outline-color: var(--paper);
+      }
+      #dyename {
+        color: var(--sand);
+      }
+      .note {
+        line-height: 1.8;
+        font-size: 13px;
+        color: #b6c7bd;
+        margin: 9px 0 0;
+      }
+      .numbers {
+        gap: 8px;
+        margin-top: 10px;
+        justify-content: space-between;
+      }
+      .numbers div {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .numbers .num {
+        font-size: 20px;
+        color: var(--jade);
+      }
+      #saveAtlas {
+        width: 100%;
+        color: var(--sand);
+        border-color: #746b4e;
+        margin-top: auto;
+        min-height: 38px;
+      }
+      .strip {
+        grid-column: 1;
+        padding: 13px 17px 15px;
+        overflow: hidden;
+      }
+      .strip .spec {
+        margin-bottom: 10px;
+      }
+      #ribbon {
+        display: grid;
+        grid-template-columns: repeat(8, 1fr);
+        gap: 6px;
+      }
+      .thumb {
+        border: 1px solid #344b4b;
+        background: #102122;
+        color: #9fb3a8;
+        min-width: 0;
+        overflow: hidden;
+        border-radius: 3px;
+      }
+      .thumb canvas {
+        width: 100%;
+        aspect-ratio: 64/36;
+      }
+      .thumb span {
+        font-size: 11px;
+        line-height: 21px;
+      }
+      .thumb.active {
+        border: 1px solid var(--sand);
+        background: #3b4135;
+        color: var(--sand);
+      }
+      .trailer {
+        font-size: 12px;
+        color: #91aaa5;
+        padding: 17px 2px 0;
+        line-height: 1.6;
+      }
+      kbd {
+        box-shadow: inset 0 -2px #384942;
+        border-radius: 3px;
+        padding: 1px 5px;
+        border: 1px solid #47605b;
+      }
+      em {
+        font-style: normal;
+        color: var(--sand);
+      }
+      @media (max-width: 1060px) {
+        .wrap {
+          padding: 20px;
+        }
+        .director {
+          padding-left: 14px;
+          padding-right: 14px;
+        }
+        .tabs {
+          margin: 0 -14px;
+        }
+        main {
+          grid-template-columns: minmax(0, 1fr) 262px;
+          gap: 12px;
+        }
+        .director {
+          gap: 12px;
+        }
+        #colors {
+          gap: 8px;
+        }
+        .rates button {
+          min-width: 38px;
+        }
+        .toolbar {
+          gap: 7px;
+        }
+        .numbers .num {
+          font-size: 18px;
+        }
+      }
+      @media (max-width: 892px) {
+        .wrap {
+          max-width: 790px;
+        }
+        main {
+          display: flex;
+          flex-direction: column;
+        }
+        .director {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+        }
+        .tabs {
+          grid-column: 1/-1;
+        }
+        .director section + section {
+          border-top: none;
+          padding-top: 0;
+        }
+        .director section:nth-child(4) {
+          grid-column: 1/-1;
+        }
+        #saveAtlas {
+          grid-column: 1/-1;
+        }
+        .strip {
+          order: 3;
+        }
+        .trailer {
+          flex-wrap: wrap;
+        }
+        .trailer .shortcuts {
+          display: none;
+        }
+      }
+      @media (max-width: 590px) {
+        .wrap {
+          padding: 15px 10px;
+        }
+        .brand {
+          font-size: 24px;
+          letter-spacing: 2px;
+        }
+        .head {
+          margin: 0 3px 12px;
+        }
+        .mark {
+          gap: 10px;
+        }
+        .seal {
+          width: 33px;
+          height: 47px;
+          font-size: 14px;
+        }
+        .sub {
+          font-size: 10px;
+          letter-spacing: 0;
+        }
+        .bar {
+          padding: 8px 10px;
+          min-height: 41px;
+        }
+        .bar h1 {
+          font-size: 16px;
+        }
+        .right {
+          gap: 4px;
+        }
+        .head .flat {
+          padding: 0 10px;
+          font-size: 12px;
+        }
+        .toolbar {
+          padding: 4px 8px 10px;
+          gap: 12px;
+        }
+        .timeline {
+          margin: 0 12px;
+          font-size: 10px;
+        }
+        .status {
+          margin-right: 6px;
+        }
+        .rates {
+          flex: 1;
+        }
+        .transport {
+          gap: 4px;
+          justify-content: space-between;
+          flex: 1;
+          min-width: 260px;
+        }
+        .director {
+          display: flex;
+          gap: 14px;
+        }
+        .director .spec {
+          height: 21px;
+        }
+        #actions {
+          grid-template-columns: repeat(4, 1fr);
+        }
+        #colors {
+          gap: 7px;
+        }
+        .color {
+          width: 29px;
+          height: 29px;
+        }
+        .note {
+          font-size: 12px;
+        }
+        .strip {
+          padding: 10px;
+        }
+        #ribbon {
+          grid-template-columns: repeat(4, 1fr);
+        }
+        .trailer {
+          font-size: 11px;
+        }
+        h2 {
+          font-size: 15px;
+        }
+        .timeline code {
+          font-size: 11px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="head">
+        <div class="mark">
+          <div class="seal">
+            <span>万<br />国</span>
+          </div>
+          <div>
+            <div class="brand">骑营演武</div>
+            <div class="sub">CK3 桌面模组　/　校场动作预览</div>
+          </div>
+        </div>
+        <div class="right">
+          <button class="flat" id="saveFrame">
+            <svg viewBox="0 0 24 24">
+              <path d="M4 6h4l2-3h4l2 3h4a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z" />
+              <circle cx="12" cy="13" r="4" /></svg
+            >保存画面
+          </button>
+        </div>
+      </header>
+      <main>
+        <div class="stage">
+          <div class="bar">
+            <h1 id="scene">平地冲阵</h1>
+            <div class="row"><span class="status" id="phase">上马</span><code id="frame">001 / 159</code></div>
+          </div>
+          <div class="viewport">
+            <canvas id="view" width="976" height="384" aria-label="校场动画，点击暂停或播放"></canvas>
+          </div>
+          <div class="timeline">
+            <input id="seek" type="range" value="0" min="0" max="158" aria-label="定位帧" /><code id="timer"></code>
+          </div>
+          <div class="toolbar">
+            <div class="transport">
+              <button id="play" aria-label="播放或暂停"></button>
+              <button id="prev" class="icon" title="上一帧" aria-label="上一帧">
+                <svg viewBox="0 0 24 24"><path d="M5 4v16M19 5 9 12l10 7Z" /></svg>
+              </button>
+              <button id="next" class="icon" title="下一帧" aria-label="下一帧">
+                <svg viewBox="0 0 24 24"><path d="M19 4v16M5 5l10 7-10 7Z" /></svg>
+              </button>
+              <button id="reset" class="icon" title="重播" aria-label="重播">
+                <svg viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 1 7M3 3v7h7" /></svg>
+              </button>
+              <div class="divider"></div>
+              <button id="alpha" class="icon" title="透明背景" aria-pressed="false" aria-label="透明背景">
+                <svg viewBox="0 0 24 24">
+                  <path d="M3 3h18v18H3z" />
+                  <path
+                    fill="currentColor"
+                    stroke="none"
+                    d="M3 3h6v6H3zm6 6h6v6H9zm6-6h6v6h-6zM3 15h6v6H3zm12 0h6v6h-6z"
+                  />
+                </svg>
+              </button>
+              <button id="mirror" class="icon" title="转换朝向" aria-label="转换朝向" aria-pressed="false">
+                <svg viewBox="0 0 24 24"><path d="M12 3v3m0 5v2m0 5v3M2 17l6-10v10Zm20 0L16 7v10Z" /></svg>
+              </button>
+            </div>
+            <div class="rates" id="speeds" role="group" aria-label="播放速度"></div>
+          </div>
+        </div>
+        <aside class="director">
+          <nav class="tabs" id="tabs" aria-label="演武类别"></nav>
+          <section>
+            <div class="spec">
+              <h2 id="actionTitle">冲阵阶段</h2>
+              <small id="actionCount"></small>
+            </div>
+            <div id="actions"></div>
+          </section>
+          <section>
+            <div class="spec">
+              <h2>军色</h2>
+              <small id="dyename"></small>
+            </div>
+            <div id="colors"></div>
+          </section>
+          <section>
+            <h2 id="statsTitle">校场测量</h2>
+            <div class="numbers">
+              <div><small id="m0"></small><span id="v0" class="num"></span></div>
+              <div><small id="m1"></small><span id="v1" class="num"></span></div>
+              <div><small id="m2"></small><span id="v2" class="num"></span></div>
+            </div>
+            <p class="note" id="note"></p>
+          </section>
+          <button class="flat" id="saveAtlas">
+            <svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" /></svg>导出动作图集
+          </button>
+        </aside>
+        <section class="strip">
+          <div class="spec">
+            <h2 id="rTitle">关键帧</h2>
+            <small>点选画格暂停查阅</small>
+          </div>
+          <div id="ribbon"></div>
+        </section>
+      </main>
+      <footer class="trailer">
+        <span>使用模组原始图集与校场演练数据。实战落点受地形、障碍和质量影响。</span
+        ><span class="shortcuts"
+          ><kbd>空格</kbd> 播放　<kbd>←</kbd> <kbd>→</kbd> 逐帧　<kbd>F</kbd> 转向　<kbd>T</kbd> 透明背景</span
+        >
+      </footer>
+    </div>
+    <script>
+      "use strict";
+      const source = __DATA__;
+      const assets = __ART__;
+
+      const $ = (id) => document.getElementById(id);
+      const labels = ["冲阵", "战马", "枪骑", "弓骑"];
+      const dyes = [
+        "青绿",
+        "朱红",
+        "赤橙",
+        "金黄",
+        "叶绿",
+        "翡翠",
+        "湖青",
+        "天蓝",
+        "靛蓝",
+        "紫罗",
+        "玫红",
+        "象牙",
+        "玄黑",
+      ];
+      const inks = [
+        "#289886",
+        "#dd4946",
+        "#f07935",
+        "#edbf47",
+        "#a3cc45",
+        "#31b467",
+        "#21bac7",
+        "#4198e7",
+        "#6b6ad5",
+        "#ae6bdf",
+        "#e76699",
+        "#dbcda5",
+        "#263139",
+      ];
+      const pics = assets.map((src) => {
+        let i = new Image();
+        i.src = src;
+        return i;
+      });
+      const strokes = ["M7 5v14M17 5v14", "M6 4v16l14-8Z"];
+      const poseInfo = [
+        "直线助跑一格后伏枪，满三格再正面命中敌方步兵。下方数值为校场平地示范，冲锋回气五秒。",
+        "观察四蹄的着地顺序、马颈起伏与收步。军色作用于骑手的披风、冠羽和枪旗，单匹战马不染色。",
+        "伏枪后维持朝向，急转、停步或受击会打断冲锋。可按左右方向键对比相邻的接触帧。",
+        "弓与手臂独立绘制。松弦时，箭从当时的肩位飞出，不随下一次蹄步起伏。骑射沿用游戏中的弓箭规则。",
+      ];
+      const all = source.drills;
+      let drill = all[0],
+        index = 0,
+        dye = 0,
+        flipped = false,
+        speed = 1,
+        playing = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+      let stamp = 0,
+        accrued = 0,
+        frameSet = [],
+        transparent = false;
+      const base = $("view"),
+        pen = base.getContext("2d");
+      function make(parent, title, fn, active = false) {
+        const el = document.createElement("button");
+        el.type = "button";
+        el.textContent = title;
+        el.onclick = fn;
+        set(el, active);
+        $(parent).append(el);
+        return el;
+      }
+      function set(el, active) {
+        el.classList.toggle("active", !!active);
+        el.setAttribute("aria-pressed", active ? "true" : "false");
+      }
+      function txt(id, value) {
+        if ($(id).textContent !== String(value)) $(id).textContent = value;
+      }
+      function trans(c, source, x, y, w, h, a, b, d, e) {
+        c.drawImage(pics[source], x, y, w, h, a, b, d, e);
+      }
+      function atlas(c, src, id, rows, x, y, k) {
+        let tile = Math.floor(id / (8 * rows)),
+          col = id % 8,
+          row = Math.floor(id / 8) % rows;
+        trans(
+          c,
+          src,
+          ((tile % 4) * 8 + col) * 48,
+          (Math.floor(tile / 4) * rows + row) * 32,
+          48,
+          32,
+          x,
+          y,
+          48 * k,
+          32 * k,
+        );
+      }
+      function rider(c, f, x, y, k) {
+        if (f.ranged >= 0) {
+          atlas(c, 2, dye * 48 + f.ranged, 6, x, y, k);
+          if (f.item >= 0) atlas(c, 2, f.item, 6, x, y, k);
+        } else if (dye && f.paint >= 0) atlas(c, 1, (dye - 1) * 80 + f.paint, 10, x, y, k);
+        else atlas(c, 0, f.frame, 15, x, y, k);
+      }
+      function art(c, id, x, y, w, h) {
+        if (id === 1) trans(c, 3, 244, 0, 32, 4, x, y, w, h);
+        else if (id === 60) trans(c, 3, 276, 0, 16, 4, x, y, w, h);
+        else if (id === 0) trans(c, 3, 0, 0, 244, 96, x, y, w, h);
+        else {
+          let dust = id >= 44,
+            i = id - (dust ? 44 : 2),
+            sz = dust ? 48 : 32,
+            cols = dust ? 8 : 16,
+            top = dust ? 192 : 96;
+          trans(c, 3, (i % cols) * sz, top + Math.floor(i / cols) * 32, sz, 32, x, y, w, h);
+        }
+      }
+      function scene(c, f, land = true) {
+        c.save();
+        c.imageSmoothingEnabled = false;
+        if (flipped) {
+          c.translate(244, 0);
+          c.scale(-1, 1);
+        }
+        if (land) art(c, 0, 0, 0, 244, 96);
+        // Positions come from CK3RidingExercise.Place, shared with the game.
+        let demo = drill.g === 0,
+          k = f.zoom;
+        let x = f.rider,
+          y = source.ground,
+          foot = f.soldier,
+          shade = f.shade;
+        art(c, 1, x - 14 * k, y - 1, 28 * k, 3 * k);
+        if (demo) {
+          art(c, 1, foot - shade, y - 1, shade * 2, 3);
+          art(c, f.u, foot - 16, f.top, 32, 32);
+        }
+        if (f.d > 0) art(c, f.d, f.d >= 52 ? foot - 24 : x - 43, y - 28, 48, 32);
+        rider(c, f, x - 24 * k, y - 28 * k, k);
+        if (f.ax > 0) art(c, 60, f.ax, f.ay, 16 * k, 4 * k);
+        c.restore();
+      }
+      function thumb(c, f) {
+        c.save();
+        c.imageSmoothingEnabled = false;
+        if (flipped) {
+          c.translate(64, 0);
+          c.scale(-1, 1);
+        }
+        let x = 8;
+        if (drill.g === 0 && f.u > 2 && f.u < 40) {
+          let dx = f.dx * 1.35,
+            rise = f.h * 4.8;
+          x = 0;
+          art(c, f.u, 34 + dx, 11 - rise, 24, 24);
+        }
+        rider(c, f, x, 2, 1);
+        c.restore();
+      }
+      function snapshots() {
+        let list = drill.frames,
+          n = list.length;
+        frameSet =
+          n === 159
+            ? [9, 45, 68, 80, 85, 94, 106, 137]
+            : n === 32
+              ? [0, 5, 10, 15, 16, 19, 23, 28]
+              : [0, 1, 2, 3, 4, 5, 6, 7];
+        txt("rTitle", n === 8 ? "八帧分解" : "关键帧");
+        $("ribbon").replaceChildren();
+        for (let t of frameSet) {
+          let b = make("ribbon", "", () => seek(t));
+          b.className = "thumb";
+          b.title = "查看第 " + (t + 1) + " 帧";
+          let canvas = document.createElement("canvas");
+          canvas.width = 128;
+          canvas.height = 72;
+          let ctx = canvas.getContext("2d");
+          ctx.scale(2, 2);
+          thumb(ctx, list[t]);
+          let tag = document.createElement("span");
+          tag.textContent = (t + 1).toString().padStart(n > 100 ? 3 : 2, "0") + (n > 8 ? " · " + list[t].a : "");
+          b.append(canvas, tag);
+        }
+      }
+      function controls() {
+        $("play").innerHTML =
+          '<svg viewBox="0 0 24 24"><path stroke-width="3" d="' +
+          strokes[playing ? 0 : 1] +
+          '"/></svg>' +
+          (playing ? "暂停" : "播放");
+        $("play").setAttribute("aria-label", playing ? "暂停" : "播放");
+        set($("mirror"), flipped);
+        [...$("speeds").children].forEach((b) => set(b, Number(b.dataset.rate) === speed));
+      }
+      function select(d, start = 0, auto = true) {
+        drill = d;
+        index = start;
+        playing = auto;
+        stamp = 0;
+        accrued = 0;
+        let g = d.g,
+          list = d.frames;
+        txt("scene", g === 0 ? "平地冲阵" : labels[g] + " · " + d.n);
+        txt("actionTitle", g === 0 ? "冲阵阶段" : "动作");
+        txt("note", poseInfo[g]);
+        txt("statsTitle", g === 0 ? "平地测量" : "原速参数");
+        let heads = g === 0 ? ["助跑 / 格", "腾空 / 格", "击退 / 格"] : ["图格", "每帧 / ms", "时长 / s"];
+        heads.forEach((t, i) => txt("m" + i, t));
+        $("actions").replaceChildren();
+        if (g === 0) {
+          list.forEach((f, t) => {
+            if (t === 0 || list[t - 1].a !== f.a) make("actions", f.a, () => seek(t)).dataset.phase = f.a;
+          });
+        } else {
+          all.forEach((d2, i) => {
+            if (d2.g === g) make("actions", d2.n, () => select(d2), d === d2);
+          });
+        }
+        txt("actionCount", $("actions").childElementCount + (g === 0 ? " 段" : " 组"));
+        [...$("colors").children].forEach((b) => (b.disabled = g === 1));
+        [...$("tabs").children].forEach((b, i) => set(b, g === i));
+        $("seek").max = list.length - 1;
+        $("saveAtlas").lastChild.textContent = "导出透明图集 · " + list.length + " 帧";
+        $("saveAtlas").title =
+          g === 0 ? "导出包含双方人物和扬尘的透明图集，每格 244 × 96" : "导出透明骑手动作，每格 48 × 32";
+        color(dye);
+      }
+      function color(i) {
+        dye = i;
+        [...$("colors").children].forEach((b, j) => set(b, i === j && drill.g !== 1));
+        txt("dyename", drill.g === 1 ? "无骑手" : dyes[i]);
+        snapshots();
+        controls();
+        paint();
+      }
+      function paint() {
+        const list = drill.frames,
+          f = list[index],
+          n = list.length;
+        pen.setTransform(4, 0, 0, 4, 0, 0);
+        pen.clearRect(0, 0, 244, 96);
+        scene(pen, f, !transparent);
+        txt("phase", n === 8 ? "" : f.a);
+        txt("frame", String(index + 1).padStart(n > 100 ? 3 : 2, "0") + " / " + n);
+        txt("timer", ((index * drill.t) / 1000).toFixed(2) + " / " + ((n * drill.t) / 1000).toFixed(2) + " s");
+        let pct = (100 * index) / (n - 1);
+        $("seek").value = index;
+        $("seek").style.background = "linear-gradient(to right,#ebc376 " + pct + "%,#415959 " + pct + "%)";
+        if (drill.g === 0) {
+          [...$("actions").children].forEach((b) => set(b, b.dataset.phase === f.a));
+          [f.v, f.h, f.dx].forEach((n, i) => txt("v" + i, n.toFixed(2)));
+        } else {
+          [n, drill.t, ((n * drill.t) / 1000).toFixed(2)].forEach((n, i) => txt("v" + i, n));
+        }
+        let near = frameSet.reduce((a, t) => (Math.abs(t - index) < Math.abs(a - index) ? t : a));
+        [...$("ribbon").children].forEach((b, i) => set(b, frameSet[i] === near));
+      }
+      function loop(t) {
+        if (playing) {
+          if (stamp) accrued += Math.min(160, t - stamp) * speed;
+          if (accrued >= drill.t) {
+            let steps = Math.floor(accrued / drill.t);
+            index = (index + steps) % drill.frames.length;
+            accrued -= steps * drill.t;
+            paint();
+          }
+        }
+        stamp = t;
+        requestAnimationFrame(loop);
+      }
+      function seek(t, run = false) {
+        index = (t + drill.frames.length) % drill.frames.length;
+        accrued = 0;
+        stamp = 0;
+        playing = run;
+        controls();
+        paint();
+      }
+      function pause() {
+        playing = !playing;
+        stamp = 0;
+        controls();
+      }
+      function background() {
+        transparent = !transparent;
+        set($("alpha"), transparent);
+        base.parentElement.classList.toggle("transparent", transparent);
+        paint();
+      }
+      function turn() {
+        flipped = !flipped;
+        snapshots();
+        controls();
+        paint();
+      }
+      function dump(canvas, tag) {
+        const file =
+          "骑营-" +
+          labels[drill.g] +
+          "-" +
+          drill.n +
+          (drill.g === 1 ? "" : "-" + dyes[dye]) +
+          (flipped ? "-向左" : "") +
+          "-" +
+          tag +
+          ".png";
+        canvas.toBlob((blob) => {
+          let a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          a.download = file;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        }, "image/png");
+      }
+      function atlasExport() {
+        const wide = drill.g === 0,
+          w = wide ? 244 : 48,
+          h = wide ? 96 : 32,
+          n = drill.frames.length,
+          cols = wide ? 16 : 8;
+        const a = document.createElement("canvas");
+        a.width = w * cols;
+        a.height = h * Math.ceil(n / cols);
+        const g = a.getContext("2d");
+        g.imageSmoothingEnabled = false;
+        drill.frames.forEach((p, j) => {
+          g.save();
+          g.translate((j % cols) * w, Math.floor(j / cols) * h);
+          g.beginPath();
+          g.rect(0, 0, w, h);
+          g.clip();
+          if (wide) scene(g, p, false);
+          else {
+            if (flipped) {
+              g.translate(w, 0);
+              g.scale(-1, 1);
+            }
+            rider(g, p, 0, 0, 1);
+          }
+          g.restore();
+        });
+        dump(a, n + "帧-" + w + "x" + h + "-" + drill.t + "ms");
+      }
+      function setup() {
+        labels.forEach((s, i) => make("tabs", s, () => select(all.find((d) => d.g === i))));
+        dyes.forEach((s, i) => {
+          let b = make("colors", "", () => color(i));
+          b.title = s;
+          b.setAttribute("aria-label", s);
+          b.style.setProperty("--swatch", inks[i]);
+          b.className = "color";
+        });
+        [0.25, 0.5, 1, 2].forEach((r) => {
+          make("speeds", r + "×", () => {
+            speed = r;
+            controls();
+          }).dataset.rate = r;
+        });
+        $("prev").onclick = () => seek(index - 1);
+        $("next").onclick = () => seek(index + 1);
+        $("seek").oninput = () => seek(+$("seek").value);
+        $("play").onclick = base.onclick = pause;
+        $("mirror").onclick = turn;
+        $("alpha").onclick = background;
+        $("reset").onclick = () => seek(0, true);
+        $("saveAtlas").onclick = atlasExport;
+        $("saveFrame").onclick = () => dump(base, "第" + (index + 1) + "帧");
+        document.addEventListener("keydown", (e) => {
+          if (e.altKey || e.ctrlKey || e.metaKey || e.target.tagName === "INPUT") return;
+          if (e.code === "Space" && e.target.tagName === "BUTTON" && e.target.matches(":focus-visible")) return;
+          const fn = {
+            ArrowLeft: () => seek(index - 1),
+            ArrowRight: () => seek(index + 1),
+            Space: pause,
+            KeyF: turn,
+            KeyT: background,
+            Home: () => seek(0),
+            End: () => seek(drill.frames.length - 1),
+          }[e.code];
+          if (fn) {
+            e.preventDefault();
+            fn();
+          }
+        });
+        document.addEventListener("visibilitychange", () => {
+          stamp = 0;
+        });
+        select(all[0], playing ? 0 : source.hit + 9, playing);
+        requestAnimationFrame(loop);
+      }
+      Promise.all(pics.map((i) => i.decode()))
+        .then(setup)
+        .catch(() => txt("scene", "图集读取失败，请重新下载完整文件"));
+    </script>
+  </body>
+</html>

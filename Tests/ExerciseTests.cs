@@ -79,9 +79,22 @@ namespace CK3TabletopMod
                     Check.True(yard.Frame == 0 && yard.Playing && yard.Index == k, "fresh action");
                     var draw = new HashSet<int>();
                     var loose = new HashSet<int>();
+                    float previousX = 0, releaseY = 0;
                     for (int i = 0; i < poses.Length; i++)
                     {
                         var p = yard.Now;
+                        var placement = yard.Place(p);
+                        bool projectile = tab == Group.Bow && p.Loose >= 0;
+                        Check.True(placement.Scale > 0 && placement.RiderX > 0 && placement.RiderX < 244 &&
+                            placement.SoldierY > 0 && placement.SoldierY + 32 <= 96 &&
+                            (placement.ArrowX > 0) == projectile, "projected sprite positions");
+                        if (projectile)
+                        {
+                            if (previousX == 0) releaseY = placement.ArrowY;
+                            Check.True(previousX < placement.ArrowX && releaseY == placement.ArrowY,
+                                "arrow travels independently of the rider's gait");
+                            previousX = placement.ArrowX;
+                        }
                         Check.Equal(i, yard.Frame, "step every pose once");
                         Check.True(p.Column >= 0 && p.Column < Rules.Columns, "valid sheet column");
                         int frame = (int)p.Body * Rules.Columns + p.Column;
