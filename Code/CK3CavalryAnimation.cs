@@ -249,6 +249,12 @@ namespace CK3TabletopMod
             return Frames[index];
         }
 
+        private static Sprite BowSprite(Mount m, int pose, double now)
+        {
+            int bow = Rules.BowOverlay(pose, m.DrawAt < 0 ? -1 : now - m.DrawAt, now - m.LooseAt);
+            return bow >= 0 ? RangedSprites[bow] : null;
+        }
+
         // QuantumSpriteLibrary.drawUnitItems shares the actor's rotation. A
         // bow overlay uses the identical pivot, frame size, position and scale
         // as the horse, so the string can move independently of hoof contacts.
@@ -259,9 +265,8 @@ namespace CK3TabletopMod
             Vector3 p = data.positions[i], scale = data.scales[i];
             if (weapon == Rules.Armament.Bow)
             {
-                int bow = Rules.BowOverlay(pose, m.DrawAt < 0 ? -1 : now - m.DrawAt, now - m.LooseAt);
                 data.has_item[i] = true;
-                data.item_sprites[i] = RangedSprites[bow];
+                data.item_sprites[i] = BowSprite(m, pose, now);
                 data.item_scale[i] = scale;
             }
             else

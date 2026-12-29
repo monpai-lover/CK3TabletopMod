@@ -143,12 +143,15 @@ namespace CK3TabletopMod
             return RangedBodies + RangedPoses + (anchor * 2 + (released ? 1 : 0)) * Columns + col;
         }
 
-        internal static int Allowance(int soldiers, bool steppe, bool armored)
+        internal static int Allowance(int soldiers, bool steppe, bool armored, bool hasEdition = false)
         {
             if (soldiers < 4) return 0;
             int divisor = steppe ? (armored ? 4 : 5) : (armored ? 7 : 10);
             int limit = (steppe ? 5 : 3) + (armored ? 1 : 0);
-            return Math.Min(limit, Math.Max(1, soldiers / divisor));
+            int ordinary = Math.Min(limit, Math.Max(1, soldiers / divisor));
+            // A printed cavalry order gives the formation one additional
+            // saddle after the local cap. World limits still govern spawns.
+            return ordinary + (hasEdition && soldiers >= 8 ? 1 : 0);
         }
 
         internal static bool Matches(long horse, long rider, long reservedHorse, long owner)

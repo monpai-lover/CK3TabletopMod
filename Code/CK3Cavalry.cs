@@ -15,6 +15,7 @@ namespace CK3TabletopMod
         private const string HorseId = "ck3_warhorse";
         private const string HorseKey = "ck3_cavalry_horse", OwnerKey = "ck3_cavalry_owner";
         private const string MountedKey = "ck3_cavalry_riding", ReadyKey = "ck3_cavalry_ready";
+        private const string RemountedKey = "ck3_cavalry_remounted";
         private const string AutoKey = "ck3_cavalry_issued", FootKey = "ck3_cavalry_stay_on_foot";
         private static readonly Dictionary<long, Mount> Horses = new Dictionary<long, Mount>();
         private static readonly Dictionary<long, Mount> Owners = new Dictionary<long, Mount>();
@@ -197,6 +198,7 @@ namespace CK3TabletopMod
             Horses.Clear();
             Owners.Clear();
             Stable.Clear();
+            QuotaRows.Clear();
             nextIssue = armyIndex = armySweep = 0;
         }
 
@@ -233,7 +235,12 @@ namespace CK3TabletopMod
                         if (m.Riding)
                         {
                             m.Motion.Right = owner.flip;
-                            if (m.Run.ReadyAt > Now) m.ImpactAt = m.Run.ReadyAt - Rules.Recovery;
+                            if (m.Run.ReadyAt > Now)
+                            {
+                                bool remounted;
+                                horse.data.get(RemountedKey, out remounted, false);
+                                if (!remounted) m.ImpactAt = m.Run.ReadyAt - Rules.Recovery;
+                            }
                             Seat(m);
                         }
                         else horse.data.removeBool(MountedKey);
@@ -358,12 +365,19 @@ namespace CK3TabletopMod
                 message = L("请选择在陆地上行动自如的成年人物。", "Choose a mobile adult standing on land.");
                 return false;
             }
-            if (CK3LordPlaySystem.IsActive && (rider.kingdom == null || rider.kingdom != CK3LordPlaySystem.GetPlayerKingdom()))
+            if (!Controls(rider.kingdom))
             {
-                message = L("只能指挥本国骑手。", "You can only give orders to riders in your realm.");
+                message = L("须由在位君主指挥本国骑手。", "Only the reigning ruler can command riders in their realm.");
                 return false;
             }
             return true;
+        }
+
+        private static bool Controls(Kingdom realm)
+        {
+            // Overview mode can still direct unaffiliated actors. During a
+            // succession the old ruler must not issue the new ruler's orders.
+            return !CK3LordPlaySystem.IsActive || CK3CourtAuthority.MayRule(realm);
         }
 
         private static WorldTile Beside(Actor rider)
@@ -415,10 +429,9 @@ namespace CK3TabletopMod
                 message = L("请先启用制度系统。", "Enable institutions first.");
                 return false;
             }
-            if (CK3LordPlaySystem.IsActive && (tile.zone == null || tile.zone.city == null ||
-                tile.zone.city.kingdom == null || tile.zone.city.kingdom != CK3LordPlaySystem.GetPlayerKingdom()))
+            if (!Controls(tile.zone?.city?.kingdom))
             {
-                message = L("只能在本国领土召唤战马。", "Choose land in your own realm to summon a warhorse.");
+                message = L("须由在位君主在本国领土召唤战马。", "As reigning ruler, choose land in your own realm.");
                 return false;
             }
             return Spawn(tile, false, out message) != null;
@@ -533,6 +546,9 @@ namespace CK3TabletopMod
             m.Run.Interrupt();
             if (ride)
             {
+                // A new saddle session inherits the horse's cooldown but must
+                // never replay the previous charge on a quick save and reload.
+                if (m.Run.ReadyAt > Now) m.Horse.data.set(RemountedKey, true);
                 m.Horse.stopMovement();
                 Seat(m);
             }

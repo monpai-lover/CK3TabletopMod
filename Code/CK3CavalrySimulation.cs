@@ -251,7 +251,8 @@ namespace CK3TabletopMod
             // Count assigned horses in the small stable, including dismounted
             // owners. Limiting the candidate search must never bypass a quota.
             foreach (Mount m in Stable)
-                if (m.Owner != null && m.Owner.army == army && m.HasOwner && m.Alive && --slots == 0)
+                if (m.Owner != null && m.Owner.army == army && m.Owner.kingdom == kingdom &&
+                    m.HasOwner && m.Alive && --slots == 0)
                     return null;
             const int batch = 64, front = 8;
             List<Actor> soldiers = army.units;
@@ -295,14 +296,9 @@ namespace CK3TabletopMod
                 if (army == null || !army.isAlive() || army.units == null || army.units.Count < 4) continue;
                 Kingdom kingdom = army.getKingdom();
                 if (kingdom == null || !kingdom.isAlive() || !kingdom.isCiv()) continue;
-                KingdomInstitution government = CK3InstitutionSystem.GetInfo(kingdom);
-                WanguoCultureRecord culture = CK3WanguoMetaSystem.GetCultureForExchange(kingdom.getCulture());
-                bool steppe = (government != null && government.Gov == CK3InstitutionSystem.GovNomad) ||
-                    (culture != null && culture.EthosIdx == 4);
-                bool armored = culture != null && culture.Traditions != null &&
-                    Array.IndexOf(culture.Traditions, "铁甲重骑") >= 0;
-                int slots = Rules.Allowance(army.units.Count, steppe, armored);
-                Actor rider = NextRider(army, kingdom, slots);
+                ArmyQuota quota = QuotaPolicy(kingdom);
+                quota.Soldiers = army.units.Count;
+                Actor rider = NextRider(army, kingdom, quota.Limit);
                 if (rider == null) continue;
                 // Never commandeer player-placed horses. Reuse loose army mounts
                 // first and stop issuing if many unclaimed mounts already exist.
@@ -437,6 +433,7 @@ namespace CK3TabletopMod
                 m.ImpactAt = Now;
                 m.Motion.Aim(__state.X);
                 m.Run.Spend(Now);
+                m.Horse.data.removeBool(RemountedKey);
                 m.Horse.data.set(ReadyKey, (long)Math.Ceiling(m.Run.ReadyAt * 1000));
             }
         }

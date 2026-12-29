@@ -115,10 +115,30 @@ namespace CK3TabletopMod
             Check.True(System.Array.TrueForAll(covered, frame => frame), "Every packed archer sprite is reachable");
         }
 
+        private static void CheckPrintedOrders()
+        {
+            Check.Equal(0, Rules.Allowance(3, true, true, true), "Printed orders never create undersized formations");
+            Check.Equal(1, Rules.Allowance(7, false, false, true), "A seven-person army gets no extra horse");
+            Check.Equal(2, Rules.Allowance(8, false, false, true), "The eighth soldier unlocks the printed order");
+            Check.Equal(7, Rules.Allowance(int.MaxValue, true, true, true), "Order applies after the local elite limit");
+            Check.Equal(96, Rules.AutoLimit, "Printed orders leave the global issue cap unchanged");
+            for (int traits = 0; traits < 4; traits++)
+            {
+                bool steppe = (traits & 1) != 0, armored = (traits & 2) != 0;
+                foreach (int size in new[] { -1, 0, 4, 7, 8, 9, 20, 100, int.MaxValue })
+                {
+                    int normal = Rules.Allowance(size, steppe, armored, false);
+                    int printed = Rules.Allowance(size, steppe, armored, true);
+                    Check.Equal(size < 8 ? 0 : 1, printed - normal, "Printed order bonus at army size " + size);
+                }
+            }
+        }
+
         internal static void Run()
         {
             CheckLiveries();
             CheckArchers();
+            CheckPrintedOrders();
             Check.Equal(0, Rules.Allowance(3, true, true), "A tiny formation does not create mounts");
             Check.Equal(1, Rules.Allowance(4, false, false), "First ordinary squad");
             Check.Equal(2, Rules.Allowance(20, false, false), "One ordinary mount per ten");
