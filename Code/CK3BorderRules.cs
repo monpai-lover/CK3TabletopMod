@@ -56,7 +56,7 @@ namespace CK3TabletopMod
             return true;
         }
 
-        private static void Retire(DeJureTitle t)
+        internal static void Retire(DeJureTitle t)
         {
             t.Parent = -1;
             t.HolderId = t.TopControllerId = 0L;
@@ -64,38 +64,6 @@ namespace CK3TabletopMod
             t.HolderName = t.HolderRulerName = t.TopControllerName = string.Empty;
             t.ExplicitHolder = t.IsEmergentReady = false;
             t.Destroyed = true;
-        }
-
-        // Restore only land and title links. Preserve subsequent changes of name,
-        // succession, and history on surviving titles. A granted title created
-        // by the edit cannot be reassigned to unrelated land after undo.
-        internal static CK3DeJureRegister Undo(CK3DeJureRegister before, CK3DeJureRegister live)
-        {
-            if (before == null || live == null || before.Width != live.Width || before.Height != live.Height)
-                return null;
-            var restore = new CK3DeJureRegister(before.Width, before.Height, before.County);
-            for (int tier = 0; tier < CK3DeJureRegister.Tiers; tier++)
-            {
-                var original = before.Titles[tier];
-                var current = live.Titles[tier];
-                if (original.Count > current.Count) return null;
-                for (int i = 0; i < current.Count; i++)
-                {
-                    DeJureTitle title;
-                    if (i >= original.Count)
-                    {
-                        title = current[i].Copy();
-                        Retire(title);
-                    }
-                    else
-                    {
-                        title = (current[i].ZoneCount > 0 ? current[i] : original[i]).Copy();
-                        title.Parent = original[i].Parent;
-                    }
-                    restore.Titles[tier].Add(title);
-                }
-            }
-            return restore.Rebuild() ? restore : null;
         }
 
         private static IEnumerable<int> Neighbors(CK3DeJureRegister map, int z, Func<int, int, bool> passable)

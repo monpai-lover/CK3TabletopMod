@@ -178,8 +178,10 @@ namespace CK3TabletopMod
                 Text(new Rect(17, 190, 308, 32), Instruction(), small, Theme.ColFg);
                 Text(new Rect(17, 222, 308, 31), string.IsNullOrEmpty(feedback) ?
                     "预览确认后生效  ·  不改变城市与人口归属" : feedback, small, Theme.ColGold);
-                if (Tab(10, 262, 159, 32, "撤回上次修订", false, Inst.CanUndoBorder)) Undo();
-                if (Tab(173, 262, 158, 32, "查看法理", false, valid))
+                int undos = Inst.BorderUndoCount, redos = Inst.BorderRedoCount;
+                if (Tab(10, 262, 105, 32, "撤回  " + undos, false, undos > 0)) Restore(false);
+                if (Tab(118, 262, 105, 32, "重做  " + redos, false, redos > 0)) Restore(true);
+                if (Tab(226, 262, 105, 32, "查看法理", false, valid))
                 {
                     int target = selected;
                     Deselect();
@@ -212,7 +214,8 @@ namespace CK3TabletopMod
                     true, true, plan.Retired > 0)) Apply();
                 if (Tab(173, 262, 158, 32, "取消预览")) { plan = null; feedback = string.Empty; }
             }
-            Text(new Rect(13, 296, 317, 25), "拖动标题可移位  ·  本年可撤回一步  ·  右键退出", small, Theme.ColMuted);
+            Text(new Rect(13, 296, 317, 25), plan != null ? "确认前可重新选地  ·  右键退出修界" :
+                "本年内 Ctrl+Z 撤回 / Ctrl+Y 重做  ·  右键退出", small, Theme.ColMuted);
         }
 
         // Project the actual eight-tile zone corners, including the tabletop camera's

@@ -285,6 +285,15 @@ namespace CK3TabletopMod
             }
             if (Input.GetKeyDown(KeyCode.Escape) || Input.GetMouseButtonDown(1)) Deselect();
             else if (OverEditor() && Input.GetMouseButton(0)) suppressThrough = Time.frameCount + 1;
+            else if (plan == null && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)) &&
+                !ScrollWindow.isWindowActive() && !CK3WanguoModalShell.IsOpen && !Input.GetMouseButton(0))
+            {
+                var events = UnityEngine.EventSystems.EventSystem.current;
+                if (GUIUtility.keyboardControl != 0 || (events != null && events.currentSelectedGameObject != null &&
+                    events.currentSelectedGameObject.GetComponent<UnityEngine.UI.InputField>() != null)) return;
+                if (Input.GetKeyDown(KeyCode.Z)) Restore(false);
+                else if (Input.GetKeyDown(KeyCode.Y)) Restore(true);
+            }
         }
 
         private bool Target(TileZone zone)
@@ -320,9 +329,10 @@ namespace CK3TabletopMod
             plan = null;
         }
 
-        private void Undo()
+        private void Restore(bool redo)
         {
-            if (!Inst.UndoBorders(out feedback)) return;
+            if (!Inst.RestoreBorders(redo, out feedback)) return;
+            suppressThrough = Time.frameCount + 1;
             selected = -1;
             tool = BorderTool.Inspect;
             plan = null;

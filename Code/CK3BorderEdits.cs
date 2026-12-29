@@ -6,24 +6,36 @@ namespace CK3TabletopMod
 {
     public static partial class CK3InstitutionSystem
     {
-        // A single undo is tied to the world's actual map array, and expires at
-        // year end. It is never serialized and cannot cross world swaps or drift.
-        private static CK3DeJureRegister _beforeEdit;
+        // Only the current world and year participate. The history is transient,
+        // unlike the result of each change which is written to MapStats at once.
+        private const int HistoryLimit = 24;
+        private const long HistoryBudget = 8L * 1024 * 1024;
         private static ushort[] _mapAfterEdit;
+        private static MapStats _worldAfterEdit;
         private static int _editYear;
+
         private struct LostPrimary
         {
             internal Kingdom Realm;
             internal int Tier, Index;
         }
-        private static readonly List<LostPrimary> LostPrimaries = new List<LostPrimary>();
 
-        // SlowTick clears an explicit primary when its title has lost all land.
-        // Remember just those bindings. A new explicit grant supersedes the undo.
-        private static void RememberPrimaries(CK3DeJureRegister before, CK3DeJureRegister after)
+        private sealed class BorderEdit
         {
-            LostPrimaries.Clear();
-            if (World.world.kingdoms == null) return;
+            internal CK3BorderStep Step;
+            internal readonly List<LostPrimary> Primaries = new List<LostPrimary>();
+        }
+
+        private static readonly List<BorderEdit> Undos = new List<BorderEdit>();
+        private static readonly List<BorderEdit> Redos = new List<BorderEdit>();
+
+        private static BorderEdit CaptureEdit(CK3DeJureRegister before, CK3DeJureRegister after)
+        {
+            var edit = new BorderEdit { Step = CK3BorderStep.Capture(before, after) };
+            if (edit.Step == null) return null;
+            // SlowTick unbinds a primary when it loses all land. Record the
+            // binding for this transition only, never a copy of the whole realm.
+            if (World.world.kingdoms == null) return edit;
             for (int tier = 0; tier < CK3DeJureRegister.Tiers; tier++)
             {
                 var titles = before.Titles[tier];
@@ -36,25 +48,30 @@ namespace CK3TabletopMod
                     realm.data.get("ck3_primary_tier", out oldTier, -1);
                     realm.data.get("ck3_primary_idx", out oldIndex, -1);
                     if (oldTier == tier && oldIndex == i)
-                        LostPrimaries.Add(new LostPrimary { Realm = realm, Tier = tier, Index = i });
+                        edit.Primaries.Add(new LostPrimary { Realm = realm, Tier = tier, Index = i });
                 }
             }
+            return edit;
         }
 
         private static void ForgetPrimary(Kingdom realm)
         {
-            for (int i = LostPrimaries.Count - 1; i >= 0; i--)
-                if (ReferenceEquals(realm, LostPrimaries[i].Realm)) LostPrimaries.RemoveAt(i);
+            // A later grant by the player supersedes every older binding.
+            ForgetPrimary(Undos, realm);
+            ForgetPrimary(Redos, realm);
         }
 
-        private static void RestorePrimaries()
+        private static void ForgetPrimary(List<BorderEdit> edits, Kingdom realm)
         {
-            // Use normal title binding only after current holders are recalculated.
-            while (LostPrimaries.Count > 0)
+            foreach (var edit in edits)
+                for (int i = edit.Primaries.Count - 1; i >= 0; i--)
+                    if (ReferenceEquals(realm, edit.Primaries[i].Realm)) edit.Primaries.RemoveAt(i);
+        }
+
+        private static void RestorePrimaries(BorderEdit edit)
+        {
+            foreach (LostPrimary saved in edit.Primaries)
             {
-                int last = LostPrimaries.Count - 1;
-                LostPrimary saved = LostPrimaries[last];
-                LostPrimaries.RemoveAt(last);
                 Kingdom k = saved.Realm;
                 if (k == null || k.data == null || !k.isAlive() || World.world.kingdoms == null ||
                     !ReferenceEquals(World.world.kingdoms.get(k.id), k)) continue;
@@ -62,26 +79,54 @@ namespace CK3TabletopMod
                 var info = GetInfo(k);
                 if (info == null || title == null || title.Destroyed || title.ZoneCount <= 0 ||
                     title.HolderId != k.id || GetHighestHeldTier(k.id, TierCounty) > saved.Tier) continue;
-                ApplyPrimaryTitleInternal(k, info, saved.Tier, saved.Index, title);
+                ApplyPrimaryTitleInternal(k, info, saved.Tier, saved.Index, title, true);
             }
         }
 
         internal static void ClearBorderHistory()
         {
-            LostPrimaries.Clear();
-            _beforeEdit = null;
+            Undos.Clear();
+            Redos.Clear();
             _mapAfterEdit = null;
+            _worldAfterEdit = null;
             _editYear = -1;
         }
 
-        internal static bool CanUndoBorder
+        private static bool IsCurrentHistory
         {
             get
             {
-                return _ready && _beforeEdit != null && ReferenceEquals(_mapAfterEdit, _zoneCounty) &&
-                    World.world != null && World.world.map_stats != null && Date.getCurrentYear() == _editYear;
+                return _ready && _mapAfterEdit != null && ReferenceEquals(_mapAfterEdit, _zoneCounty) &&
+                    World.world != null && _worldAfterEdit != null && ReferenceEquals(World.world.map_stats, _worldAfterEdit) &&
+                    Date.getCurrentYear() == _editYear;
             }
         }
+
+        internal static int BorderUndoCount { get { return IsCurrentHistory ? Undos.Count : 0; } }
+        internal static int BorderRedoCount { get { return IsCurrentHistory ? Redos.Count : 0; } }
+
+        private static void RecordEdit(List<BorderEdit> destination, BorderEdit edit)
+        {
+            destination.Add(edit);
+            _mapAfterEdit = _zoneCounty;
+            _worldAfterEdit = World.world.map_stats;
+            _editYear = Date.getCurrentYear();
+            long bytes = 0;
+            foreach (var entry in Undos) bytes += entry.Step.EstimatedBytes;
+            foreach (var entry in Redos) bytes += entry.Step.EstimatedBytes;
+            // Drop the most distant steps first. Always allow reversal of the
+            // latest action, even if it erased an exceptionally large empire.
+            while (Undos.Count + Redos.Count > HistoryLimit ||
+                (bytes > HistoryBudget && Undos.Count + Redos.Count > 1))
+            {
+                bool dropUndo = Undos.Count > Redos.Count ||
+                    (Undos.Count == Redos.Count && destination == Redos);
+                var oldest = dropUndo ? Undos : Redos;
+                bytes -= oldest[0].Step.EstimatedBytes;
+                oldest.RemoveAt(0);
+            }
+        }
+
 
         private static void RefreshTerritoryCounts()
         {
@@ -129,14 +174,14 @@ namespace CK3TabletopMod
                 UsableLand, out error, passable);
         }
 
-        private static void RefreshEditedMap(bool restoring = false)
+        private static void RefreshEditedMap(BorderEdit restore = null)
         {
             _slowTickDirty = true;
             _lastNamingCityCount = _lastNamingCultureCount = _lastNamingYear = -1;
             StateVersion++;
             RefreshToponyms();
             SlowTick();
-            if (restoring) RestorePrimaries();
+            if (restore != null) RestorePrimaries(restore);
             var stats = World.world.map_stats;
             if (stats.custom_data == null) stats.custom_data = new SaveCustomData();
             WriteDeJure(stats.custom_data);
@@ -157,27 +202,37 @@ namespace CK3TabletopMod
             if (edit == null) { message = error; return false; }
             if (!preview.SameChange(edit)) return false;
 
-            var before = CurrentRegister().Copy();
-            RememberPrimaries(before, edit.After);
+            BorderEdit undo = CaptureEdit(CurrentRegister(), edit.After);
+            if (undo == null) return false;
+            if (!IsCurrentHistory) ClearBorderHistory();
+            Redos.Clear();
             PublishRegister(edit.After);
-            _beforeEdit = before;
-            _mapAfterEdit = _zoneCounty;
-            _editYear = Date.getCurrentYear();
+            RecordEdit(Undos, undo);
             RefreshEditedMap();
             message = "已修订 " + edit.Cells.Count + " 格法理，城市与疆域归属不变。";
             return true;
         }
 
-        internal static bool UndoBorders(out string message)
+        internal static bool RestoreBorders(bool redo, out string message)
         {
-            message = "只能撤回本年在这张地图上的上一次修界。";
-            if (!EditableNow() || !CanUndoBorder) return false;
-            var undo = CK3BorderPlan.Undo(_beforeEdit, CurrentRegister());
-            if (undo == null) return false;
-            PublishRegister(undo);
-            RefreshEditedMap(true);
-            ClearBorderHistory();
-            message = "已恢复上一次修界前的法理范围。";
+            message = "只能在当前地图和年份内撤回或重做修界。";
+            List<BorderEdit> source = redo ? Redos : Undos;
+            if (!EditableNow() || !IsCurrentHistory || source.Count == 0) return false;
+            BorderEdit edit = source[source.Count - 1];
+            var live = CurrentRegister();
+            CK3DeJureRegister next = edit.Step.Restore(live);
+            BorderEdit inverse = next != null ? CaptureEdit(live, next) : null;
+            if (inverse == null)
+            {
+                ClearBorderHistory();
+                message = "法理格局已改变，修界记录已重置。";
+                return false;
+            }
+            source.RemoveAt(source.Count - 1);
+            PublishRegister(next);
+            RecordEdit(redo ? Undos : Redos, inverse);
+            RefreshEditedMap(edit);
+            message = redo ? "已重做一次修界。" : "已撤回一次修界。";
             return true;
         }
     }

@@ -89,9 +89,102 @@ namespace CK3TabletopMod
             }
         }
 
+        private static void ConfirmShape(CK3DeJureRegister expected, CK3DeJureRegister value)
+        {
+            Check.True(value != null && value.Rebuild(), "history yields a valid map");
+            Check.True(value.County.AsSpan().SequenceEqual(expected.County), "history restores all county cells");
+            for (int tier = 0; tier < CK3DeJureRegister.Tiers; tier++)
+            {
+                var a = expected.Titles[tier];
+                var b = value.Titles[tier];
+                Check.True(a.Count <= b.Count, "title IDs never shift");
+                for (int i = 0; i < b.Count; i++)
+                {
+                    if (i >= a.Count)
+                        Check.True(b[i].ZoneCount == 0 && b[i].Destroyed && b[i].Parent == -1,
+                            "unwound foundation stays retired");
+                    else
+                        Check.True(a[i].ZoneCount == b[i].ZoneCount && a[i].Parent == b[i].Parent,
+                            "history preserves the six-tier tree");
+                }
+            }
+        }
+
+        private static void EditHistory()
+        {
+            var initial = Map(8, 2, 1,1,2,2,3,3,4,4, 1,1,2,2,3,3,4,4);
+            var chain = new List<CK3DeJureRegister> { initial };
+            var split = Plan(initial, BorderTool.Found, -1, 0).After;
+            split.Titles[0][4].Name = "清河";
+            split.Titles[0][4].ToponymStyle = -2;
+            split.Titles[0][4].History.Add(new TitleHistoryEntry { Year = 870 });
+            chain.Add(split);
+            var extend = Plan(split, BorderTool.Extend, 4, 1).After;
+            chain.Add(extend);
+            var sublease = Plan(extend, BorderTool.Extend, 0, 4, 1).After;
+            chain.Add(sublease);
+            var merge = Plan(sublease, BorderTool.Merge, 0, 0).After;
+            chain.Add(merge);
+            var blank = Plan(merge, BorderTool.Erase, 0, 0, 5).After;
+            chain.Add(blank);
+            chain.Add(Plan(blank, BorderTool.Found, -1, 1).After);
+            var back = new Stack<CK3BorderStep>();
+            var ahead = new Stack<CK3BorderStep>();
+            for (int i = 1; i < chain.Count; i++)
+                back.Push(CK3BorderStep.Capture(chain[i - 1], chain[i]));
+            var live = chain[chain.Count - 1];
+            for (int pass = 0; pass < 3; pass++)
+            {
+                for (int i = chain.Count - 2; i >= 0; i--)
+                {
+                    var restored = back.Pop().Restore(live);
+                    ConfirmShape(chain[i], restored);
+                    if (i == 1)
+                    {
+                        Check.Equal("清河", restored.Titles[0][4].Name, "manual toponym on restored charter");
+                        Check.Equal(870, restored.Titles[0][4].History[0].Year, "restored title chronicle");
+                    }
+                    if (i == 3)
+                    {
+                        restored.Titles[0][1].Name = "临河县";
+                        restored.Titles[0][1].HolderId = 509;
+                        restored.Titles[0][1].History.Add(new TitleHistoryEntry { Year = 910 + pass });
+                    }
+                    ahead.Push(CK3BorderStep.Capture(live, restored));
+                    live = restored;
+                }
+                Check.Equal("临河县", live.Titles[0][1].Name, "preserve a renamed surviving title");
+                Check.Equal(509L, live.Titles[0][1].HolderId, "never replace a new holder");
+                Check.Equal(pass + 1, live.Titles[0][1].History.Count, "chronicle grows once per succession");
+                for (int i = 1; i < chain.Count; i++)
+                {
+                    var restored = ahead.Pop().Restore(live);
+                    ConfirmShape(chain[i], restored);
+                    if (i == 1) Check.Equal("清河", restored.Titles[0][4].Name, "redo keeps manual name");
+                    back.Push(CK3BorderStep.Capture(live, restored));
+                    live = restored;
+                }
+            }
+            var bad = extend.Copy();
+            bad.County[1] = 0;
+            Check.True(CK3BorderStep.Capture(split, extend).Restore(bad) == null, "reject changed cell");
+            bad = sublease.Copy();
+            bad.Titles[0][2].Parent = 1;
+            Check.True(CK3BorderStep.Capture(extend, sublease).Restore(bad) == null, "reject changed parent");
+            var longCoast = new ushort[512 * 512];
+            longCoast[1] = 1;
+            var coast = Map(512, 512, longCoast);
+            var take = Plan(coast, BorderTool.Extend, 0, 0);
+            var step = CK3BorderStep.Capture(coast, take.After);
+            Check.True(step.EstimatedBytes <= 512, "single-cell edits store no copy of the giant map");
+            ConfirmShape(coast, step.Restore(take.After));
+        }
+
+
         internal static void Run()
         {
             Projection();
+            EditHistory();
             var virgin = Reload(Map(2, 1, 0, 0));
             Check.Equal(0, virgin.Titles[2].Count, "untouched ocean stays distinct from retired land");
             Check.Equal(6, Plan(virgin, BorderTool.Found, -1, 1).Created, "new island in a virgin ocean");
@@ -156,15 +249,15 @@ namespace CK3TabletopMod
             interim.Titles[0][0].Name = "西澜";
             interim.Titles[0][1].HolderId = 810;
             interim.Titles[0][1].History.Add(new TitleHistoryEntry { Year = 1071 });
-            var restored = CK3BorderPlan.Undo(r, interim);
+            var restored = CK3BorderStep.Capture(r, interim).Restore(interim);
             Check.True(restored.County.AsSpan().SequenceEqual(r.County), "undo restores geography");
             Check.Equal("西澜", restored.Titles[0][0].Name, "undo preserves rename");
             Check.Equal(810L,restored.Titles[0][1].HolderId, "undo preserves new ruler");
             Check.Equal(1,restored.Titles[0][1].History.Count, "undo preserves succession");
             Check.True(!restored.Active(0,2) && restored.Titles[0][2].Destroyed, "undone new grant retired");
             Check.Equal(3,Plan(Reload(restored), BorderTool.Found, -1, 0).Selected, "no reuse even after undo");
-            Check.True(CK3BorderPlan.Undo(interim, r) == null, "unsafe title truncation rejected");
-            var undoCombine = CK3BorderPlan.Undo(split.After, combined.After);
+            Check.True(CK3BorderStep.Capture(interim, r) == null, "unsafe title truncation rejected");
+            var undoCombine = CK3BorderStep.Capture(split.After, combined.After).Restore(combined.After);
             Check.True(undoCombine.Active(0,2), "undo merge brings back the original title");
             Check.True(undoCombine.County.AsSpan().SequenceEqual(split.After.County), "undo merged borders");
             var removed = Plan(r, BorderTool.Erase, 0, 1);

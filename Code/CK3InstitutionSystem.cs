@@ -1949,9 +1949,10 @@ namespace CK3TabletopMod
             return true;
         }
 
-        private static void ApplyPrimaryTitleInternal(Kingdom k, KingdomInstitution info, int tier, int idx, DeJureTitle t)
+        private static void ApplyPrimaryTitleInternal(Kingdom k, KingdomInstitution info, int tier, int idx, DeJureTitle t,
+            bool fromBorderHistory = false)
         {
-            ForgetPrimary(k);
+            if (!fromBorderHistory) ForgetPrimary(k);
             info.PrimaryTitleTier = tier;
             info.PrimaryTitleIdx = idx;
             info.PrimaryTitleDisplay = (t != null && t.Named && !string.IsNullOrEmpty(t.Display)) ? t.Display : ComposeTitle(k.name, tier);
@@ -2868,7 +2869,7 @@ namespace CK3TabletopMod
 
             // Only a never-settled, never-edited ocean may bootstrap. A map
             // deliberately erased by the player retains its retired title IDs.
-            if (Duchies.Count == 0 && !CanUndoBorder && !CK3MapReplaySystem.IsReplaying &&
+            if (Duchies.Count == 0 && BorderUndoCount == 0 && BorderRedoCount == 0 && !CK3MapReplaySystem.IsReplaying &&
                 !CK3GodPowers.Editing && CK3LandReader.FirstLand(zc) && GenerateFresh(zc) && Duchies.Count > 0)
             {
                 _slowTickDirty = true;
@@ -3318,7 +3319,7 @@ namespace CK3TabletopMod
             // 5. Yearly de jure drift & staggered yearly subsystem ticks
             int year = curYear;
             int dy = Annual.Observe(year);
-            if (dy > 0 && _beforeEdit != null && year != _editYear) ClearBorderHistory();
+            if (_mapAfterEdit != null && year != _editYear) ClearBorderHistory();
 
             // 6. Tier + From-0 Government Evolution + Crown Authority + Succession Law + Mandate + City Cap Cache + City Fiefs/Provinces
             foreach (KeyValuePair<long, KingdomInstitution> kv in Infos)
