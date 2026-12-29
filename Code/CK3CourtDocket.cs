@@ -135,8 +135,15 @@ namespace CK3TabletopMod
                 {
                     town.HomeSpeech = home.id;
                     town.CourtSpeech = official.id;
-                    string reason;
-                    town.Comprehension = CK3WanguoMetaSystem.GetLanguageComprehension(home, official, out reason);
+                    town.Comprehension = CK3LanguageSchool.RegionalComprehension(home, official, realm, realm,
+                        out Actor interpreter, out _);
+                    if (interpreter != null)
+                    {
+                        town.Interpreter = interpreter.id;
+                        town.RoyalInterpreter = interpreter == realm.king;
+                        town.PurseFull = interpreter.money > MaxGold - 8;
+                        if (topic == Cause.Testimony && !town.RoyalInterpreter) people?.Add(interpreter);
+                    }
                 }
             }
             if (topic == Cause.Canal || topic == Cause.Testimony) return town;
@@ -340,7 +347,15 @@ namespace CK3TabletopMod
                 if (!view.Current(out Kingdom owner, out Actor payer) || owner != realm || payer != king) return false;
                 City city = World.world.cities.get(p.City);
                 if (!Local(realm, city)) return false;
-                for (int i = 0; i < d.People; i++) if (!Resident(city, people[i])) return false;
+                for (int i = 0; i < d.People; i++)
+                {
+                    // An interpreter may serve elsewhere within this realm.
+                    if (d.Interpreter != 0)
+                    {
+                        if (people[i].id != d.Interpreter || people[i].kingdom != realm) return false;
+                    }
+                    else if (!Resident(city, people[i])) return false;
+                }
                 return view.Book.Rule(p, view.Year, seal);
             }, people, d.People, d.PayEach)) return "本案未能交割，款项未动。请核对后再批。";
 
@@ -356,7 +371,7 @@ namespace CK3TabletopMod
             }
             ApplyPublic(realm, town, d);
             string recipient = d.People == 0 ? "" : Folio.Short(people[0].getName(), 8) + (d.People == 1 ? "　" : "等　");
-            string outcome = Heading(p) + "　" + Ruling(p.Cause, seal) + "　" + recipient + Effects(d, town) +
+            string outcome = Heading(p) + "　" + Ruling(p.Cause, seal, town) + "　" + recipient + Effects(d, town) +
                 (seal == Seal.Defer ? "　改至第 " + p.Due + " 年底。" : "");
             view.Book.Note(view.Year, seal, outcome);
             reviewedFrame = -1;

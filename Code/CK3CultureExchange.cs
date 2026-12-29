@@ -119,7 +119,9 @@ namespace CK3TabletopMod
         private sealed class Network
         {
             private readonly Dictionary<long, Town> towns = new Dictionary<long, Town>();
-            private readonly Dictionary<(long, long), int> mutual = new Dictionary<(long, long), int>();
+            // Each language pair can have different interpreters at different borders.
+            private readonly Dictionary<(long, long, long, long), (int, long, string)> mutual =
+                new Dictionary<(long, long, long, long), (int, long, string)>();
             private readonly Dictionary<long, Actor> residents = new Dictionary<long, Actor>();
             private List<SilkRoadNode> silk;
 
@@ -159,16 +161,19 @@ namespace CK3TabletopMod
                 return true;
             }
 
-            private int Comprehension(Language a, Language b)
+            private (int Percent, long Interpreter, string Channel) Comprehension(
+                Language a, Language b, Kingdom left, Kingdom right)
             {
-                if (a == null || b == null || a.data == null || b.data == null || !a.isAlive() || !b.isAlive()) return 0;
-                if (a.id == b.id) return 100;
-                var pair = a.id < b.id ? (a.id, b.id) : (b.id, a.id);
-                int pct;
-                string reason;
-                if (!mutual.TryGetValue(pair, out pct))
-                    mutual[pair] = pct = CK3WanguoMetaSystem.GetLanguageComprehension(a, b, out reason);
-                return pct;
+                if (a == null || b == null || a.data == null || b.data == null || !a.isAlive() || !b.isAlive() ||
+                    left == null || right == null) return (0, 0, null);
+                if (a == b) return (100, 0, "同语同文");
+                var key = (Math.Min(a.id, b.id), Math.Max(a.id, b.id), Math.Min(left.id, right.id), Math.Max(left.id, right.id));
+                if (!mutual.TryGetValue(key, out var value))
+                {
+                    int pct = CK3LanguageSchool.RegionalComprehension(a, b, left, right, out Actor speaker, out string reason);
+                    mutual[key] = value = (pct, speaker?.id ?? 0, reason);
+                }
+                return value;
             }
 
             private void Connect(ref Planner planner, City target, City source, Road road, int prosperity = 0)
@@ -176,8 +181,9 @@ namespace CK3TabletopMod
                 Town from;
                 if (source == target || !TryTown(source, out from) || !planner.CanTeach(from)) return;
                 bool hostile = target.kingdom != source.kingdom && target.kingdom.isEnemy(source.kingdom);
-                int comprehension = hostile ? 0 : Comprehension(source.getLanguage(), target.getLanguage());
-                planner.Offer(from, road, hostile, comprehension, prosperity);
+                if (hostile) return;
+                var link = Comprehension(source.getLanguage(), target.getLanguage(), source.kingdom, target.kingdom);
+                planner.Offer(from, road, false, link.Percent, prosperity, link.Interpreter, link.Channel);
             }
 
             // Migrants can teach their own traditions even when the city has no
@@ -210,7 +216,8 @@ namespace CK3TabletopMod
                     if (rec == null || rec.Traditions == null) continue;
                     var teacher = new Town { Id = person.id, Culture = person.culture.id, Realm = town.Realm,
                         Traditions = rec.Traditions };
-                    planner.Offer(teacher, Road.Residents, false, Comprehension(person.language, city.getLanguage()), 0);
+                    var link = Comprehension(person.language, city.getLanguage(), city.kingdom, city.kingdom);
+                    planner.Offer(teacher, Road.Residents, false, link.Percent, 0, link.Interpreter, link.Channel);
                 }
                 residents.Clear();
             }

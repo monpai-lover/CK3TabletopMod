@@ -396,6 +396,20 @@ namespace CK3TabletopMod
                 Folio.Body(box, "每年 +" + route.Annual + " 点    预计 " +
                     ((100 - s.Progress + route.Annual - 1) / route.Annual) + " 年立坊", accent, 9);
                 Folio.Body(box, Breakdown(route));
+                Actor interpreter = route.Interpreter > 0 ? CK3DynastySystem.TryFindLiveActor(route.Interpreter) : null;
+                if (interpreter != null)
+                {
+                    Folio.Choice(box, "本路通事  ·  " + Folio.Short(interpreter.getName(), 9) +
+                        "  ·  互通 " + route.Comprehension + "%  →", Folio.Language, view.Bind(() =>
+                    {
+                        if (CK3DynastySystem.TryFindLiveActor(route.Interpreter) == interpreter &&
+                            (interpreter.kingdom == target.kingdom || interpreter.kingdom?.id == route.TeacherRealm))
+                            CK3MetaWideWindowPatches.JumpToLiveActor(interpreter);
+                        else Folio.Toast("通事已离任，请复核传习路线。");
+                    }));
+                }
+                else Folio.Body(box, "互通 " + route.Comprehension + "%  ·  " +
+                    (string.IsNullOrEmpty(route.Channel) ? "尚无共同文字或两地通事" : route.Channel), Folio.Language);
             }
             Folio.Body(box, "立坊岁效    " + GiftText(s.Tradition), Native.ColGold);
             string condition = GiftCondition(target, LocalGift(s.Tradition));

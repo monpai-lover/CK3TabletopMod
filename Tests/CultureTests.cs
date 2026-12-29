@@ -57,8 +57,21 @@ namespace CK3TabletopMod
             planner.Offer(source, Road.Border, false, 0, 0);
             Check.Equal("水利农耕", planner.Current.Study.Tradition, "Only unfamiliar traditions travel");
             Check.Equal(11, planner.Current.Annual, "Border, teacher, academy, autonomy");
-            planner.Offer(source, Road.Silk, false, 65, 80);
+            planner.Offer(source, Road.Silk, false, 65, 80, 515, "通事传译");
             Check.Equal(16, planner.Current.Annual, "Healthy silk hubs and mutual understanding");
+            var link = planner.Current;
+            Check.True(link.Interpreter == 515 && link.Speech == 2 && link.Comprehension == 65 && link.Channel == "通事传译",
+                "The selected route retains the interpreter and score behind its annual gain");
+            link.Interpreter++;
+            Check.True(!link.Matches(planner.Current) && link.QuoteKey() != planner.Current.QuoteKey(),
+                "A substitute interpreter cannot use the old route quote");
+            link = planner.Current;
+            link.Comprehension++;
+            Check.True(!link.Matches(planner.Current), "Re-evaluate a changed regional score");
+            var written = new Planner(ledger, target, null);
+            written.Offer(source, Road.Border, false, 40, 0, 0, "同语系亲属");
+            Check.True(written.Current.Interpreter == 0 && written.Current.Speech == 1 && written.Current.Channel == "同语系亲属",
+                "A related language does not invent an interpreter");
             Check.Equal(1, choices.Count, "Only the strongest path per practice is offered");
             Check.Equal(Road.Silk, choices[0].Study.Road, "Silk path beats a border");
             Check.Equal(Gift.Wheat, LocalGift(planner.Current.Study.Tradition), "Irrigation feeds grain stores");

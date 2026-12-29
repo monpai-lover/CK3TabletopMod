@@ -246,19 +246,25 @@ namespace CK3TabletopMod
             }
         }
 
-        private static int Best(long source, long target, Kingdom a, Kingdom b)
+        private static bool Serves(Actor speaker, Kingdom a, Kingdom b)
+        {
+            // The language atlas can show a world record. Local courts and
+            // teaching routes only benefit from people of a participating realm.
+            return speaker != null && (a == null || speaker.kingdom == a || (b != null && speaker.kingdom == b));
+        }
+
+        private static int Best(long source, long target, Kingdom a, Kingdom b, int best, ref Actor interpreter)
         {
             IReadOnlyList<Lesson> list = school.Interpreters(source, target);
-            int best = 0;
             if (list == null) return best;
             for (int i = 0; i < list.Count; ++i)
             {
                 Lesson row = list[i];
                 if (row.Score <= best) continue;
                 Actor actor = FindSpeaker(row.Student);
-                if (actor == null || actor.language.id != source) continue;
-                if (a != null && actor.kingdom != a && actor.kingdom != b) continue;
+                if (!Serves(actor, a, b) || actor.language.id != source) continue;
                 best = row.Score;
+                interpreter = actor;
                 if (best == 100) break;
             }
             return best;
@@ -266,12 +272,18 @@ namespace CK3TabletopMod
 
         private static int BestBetween(Language source, Language target, Kingdom a = null, Kingdom b = null)
         {
+            return FindInterpreter(source, target, a, b, out _);
+        }
+
+        private static int FindInterpreter(Language source, Language target, Kingdom a, Kingdom b, out Actor interpreter)
+        {
+            interpreter = null;
             if (!Ready() || !Living(source) || !Living(target) || source.id == target.id ||
                 FindLanguage(source.id) != source || FindLanguage(target.id) != target) return 0;
             EnsureLoaded();
             if (school.Lessons.Count == 0) return 0;
-            int best = Best(source.id, target.id, a, b);
-            if (best < 100) best = Math.Max(best, Best(target.id, source.id, a, b));
+            int best = Best(source.id, target.id, a, b, 0, ref interpreter);
+            if (best < 100) best = Best(target.id, source.id, a, b, best, ref interpreter);
             if (best == 100) return best;
 
             // A third-language speaker can bridge two learned tongues, but
@@ -292,11 +304,25 @@ namespace CK3TabletopMod
                 int score = Math.Min(entry.Value.Score, other.Score);
                 if (score <= best) continue;
                 Actor actor = FindSpeaker(entry.Key);
-                if (actor == null || (a != null && actor.kingdom != a && actor.kingdom != b)) continue;
+                if (!Serves(actor, a, b)) continue;
                 best = score;
+                interpreter = actor;
                 if (best == 100) break;
             }
             return best;
+        }
+
+        internal static int RegionalComprehension(Language a, Language b, Kingdom left, Kingdom right,
+            out Actor interpreter, out string reason)
+        {
+            interpreter = null;
+            int baseline = CK3WanguoMetaSystem.GetBaseLanguageComprehension(a, b, out reason);
+            if (baseline >= 100 || !CK3CourtAuthority.Live(left) ||
+                (left != right && !CK3CourtAuthority.Live(right))) return baseline;
+            int score = FindInterpreter(a, b, left, right, out Actor best);
+            int result = Ledger.Communication(baseline, score, ref reason);
+            if (result > baseline) interpreter = best;
+            return result;
         }
 
         // Take the stronger communication channel. Shared writing cannot raise

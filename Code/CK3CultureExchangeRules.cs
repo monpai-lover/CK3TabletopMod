@@ -105,7 +105,9 @@ namespace CK3TabletopMod
         internal struct Route
         {
             internal Lesson Study;
-            internal long TeacherRealm, TeacherCulture;
+            internal long TeacherRealm, TeacherCulture, Interpreter;
+            internal int Comprehension;
+            internal string Channel;
             internal int Base, Speech, Policy;
             internal bool Merchant, Academy, Unrest, Focused, Occupied;
             internal bool Open { get { return !Study.Learned && !Occupied && Base > 0; } }
@@ -128,6 +130,7 @@ namespace CK3TabletopMod
                     Study.Teacher == shown.Study.Teacher && Study.Relay == shown.Study.Relay &&
                     TeacherRealm == shown.TeacherRealm && TeacherCulture == shown.TeacherCulture &&
                     Study.Progress == shown.Study.Progress && Focused == shown.Focused &&
+                    Interpreter == shown.Interpreter && Comprehension == shown.Comprehension &&
                     Occupied == shown.Occupied && Annual == shown.Annual;
             }
 
@@ -135,7 +138,7 @@ namespace CK3TabletopMod
             {
                 return Study.Town + "|" + Study.Host + "|" + Study.Origin + "|" + Study.Tradition +
                     "|" + (int)Study.Road + "|" + Study.Teacher + "|" + TeacherRealm + "|" +
-                    TeacherCulture + "|" + Study.Relay + "|" + Study.Progress;
+                    TeacherCulture + "|" + Study.Relay + "|" + Study.Progress + "|" + Interpreter + "|" + Comprehension;
             }
 
             // Preserve the subject of an existing apprenticeship. A second teacher of
@@ -203,7 +206,8 @@ namespace CK3TabletopMod
                     (ledger.Studies.TryGetValue(teacher.Id, out prior) && prior.Learned);
             }
 
-            internal void Offer(Town teacher, Road road, bool hostile, int comprehension, int prosperity)
+            internal void Offer(Town teacher, Road road, bool hostile, int comprehension, int prosperity,
+                long interpreter = 0, string channel = null)
             {
                 if (hostile || teacher.Occupied || teacher.Id <= 0 || teacher.Culture <= 0 || teacher.Traditions == null) return;
                 bool resident = road == Road.Residents;
@@ -216,6 +220,7 @@ namespace CK3TabletopMod
                 var offer = new Route
                 {
                     TeacherRealm = teacher.Realm, TeacherCulture = teacher.Culture,
+                    Interpreter = interpreter, Comprehension = comprehension, Channel = channel,
                     Base = road == Road.Capital ? 4 : road == Road.Silk ? 6 + Math.Min(2, Math.Max(0, prosperity / 40)) : 5,
                     Speech = comprehension >= 65 ? 2 : comprehension >= 35 ? 1 : 0,
                     Merchant = teacher.Merchant, Academy = target.Academy, Unrest = target.Restless,

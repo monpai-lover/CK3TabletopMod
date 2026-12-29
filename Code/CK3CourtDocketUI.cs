@@ -32,8 +32,9 @@ namespace CK3TabletopMod
             return Place(p.City) + " · " + SubjectsZh[(int)p.Cause];
         }
 
-        private static string Ruling(Cause cause, Seal seal)
+        private static string Ruling(Cause cause, Seal seal, District town)
         {
+            if (cause == Cause.Testimony && seal == Seal.Assent && town.RoyalInterpreter) return "君主亲译";
             return seal == Seal.Defer ? "缓议一年" :
                 (seal == Seal.Assent ? AssentZh : AlternativeZh)[(int)cause];
         }
@@ -50,7 +51,7 @@ namespace CK3TabletopMod
             var parts = new List<string>(6);
             if (d.Gold != 0) parts.Add("私库 " + Signed(d.Gold) + " 金");
             if (d.FoodPct > 0) parts.Add(d.People + " 人各补 " + d.FoodPct + "% 饱食度");
-            if (d.PayEach != 0) parts.Add(d.People + " 人各 " + Signed(d.PayEach) + " 金");
+            if (d.PayEach != 0) parts.Add((d.Interpreter != 0 ? "通事 " : d.People + " 人各 ") + Signed(d.PayEach) + " 金");
             if (d.XpEach > 0) parts.Add((d.PayEach == 0 ? d.People + " 人" : "") + "各授 " + d.XpEach + " 经验");
             if (d.Mandate != 0) parts.Add("天命 " + Signed(d.Mandate));
             if (d.Unrest != 0) parts.Add((d.OtherUnrest == 0 ? "" : "本城") + "动荡 " + Signed(d.Unrest));
@@ -185,7 +186,23 @@ namespace CK3TabletopMod
                 Folio.Choice(links, "邻城  ·  " + Place(p.Partner), Ink.ColAzure, () => Visit(view, p.Partner));
             long[] seen = new long[people.Count];
             for (int i = 0; i < seen.Length; i++) seen[i] = people[i].id;
-            if (seen.Length > 0)
+            if (p.Cause == Cause.Testimony)
+            {
+                if (town.RoyalInterpreter)
+                    PaperLine(paper, "君主通晓两语，可亲自译审，无须另付酬金。", Ink.ColBookInk);
+                else if (seen.Length > 0)
+                {
+                    Actor interpreter = people[0];
+                    Folio.Choice(links, "本国通事  ·  " + Folio.Short(interpreter.getName(), 8), Ink.ColAzure, () =>
+                    {
+                        if (view.Viewing() && CK3DynastySystem.TryFindLiveActor(seen[0]) == interpreter &&
+                            interpreter.kingdom == realm) CK3MetaWideWindowPatches.JumpToLiveActor(interpreter);
+                        else Folio.Toast("通事已离任，请重阅此案。");
+                    });
+                }
+                else PaperLine(paper, "本国尚无更合适的通事，可从外地聘请。", Ink.ColBookInkMuted);
+            }
+            else if (seen.Length > 0)
             {
                 string first = p.Cause == Cause.Hunger ? "最饥者" : p.Cause == Cause.Market ? "最富户" : "最贫者";
                 Folio.Choice(links, "名册首位  ·  " + first + " " + Folio.Short(people[0].getName(), 8),
@@ -198,7 +215,7 @@ namespace CK3TabletopMod
                 Seal seal = (Seal)i;
                 Decision d = Decision.Quote(p.Cause, seal, town, mandate, purse);
                 var row = Native.CreateHRow(box, 6);
-                Button button = Folio.Choice(row, Ruling(p.Cause, seal), seal == Seal.Defer ? Ink.ColAzure : Folio.Court, () =>
+                Button button = Folio.Choice(row, Ruling(p.Cause, seal, town), seal == Seal.Defer ? Ink.ColAzure : Folio.Court, () =>
                 {
                     Folio.Toast(Decide(view, p, seal, d, seen));
                     refresh();

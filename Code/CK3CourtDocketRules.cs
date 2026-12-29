@@ -32,7 +32,8 @@ namespace CK3TabletopMod
 
         internal struct District
         {
-            internal long City, Neighbour, HomeSpeech, CourtSpeech;
+            internal long City, Neighbour, HomeSpeech, CourtSpeech, Interpreter;
+            internal bool RoyalInterpreter, PurseFull;
             internal int Unrest, OtherUnrest, Hungry, Soldiers, Traders, Pupils, Comprehension;
             internal bool War;
 
@@ -91,6 +92,7 @@ namespace CK3TabletopMod
         {
             internal int Gold, Mandate, Unrest, OtherUnrest;
             internal int People, PayEach, FoodPct, XpEach;
+            internal long Interpreter;
             internal string Block;
 
             private static int Limited(int current, int change)
@@ -133,7 +135,18 @@ namespace CK3TabletopMod
                             d.Mandate = grant ? 1 : 0;
                             break;
                         case Cause.Testimony:
-                            d.Gold = grant ? (town.Comprehension >= 40 ? -8 : -14) : 0;
+                            if (grant)
+                            {
+                                d.Interpreter = town.Interpreter;
+                                if (town.Interpreter == 0)
+                                    d.Gold = town.Comprehension >= 40 ? -8 : -14;
+                                else if (!town.RoyalInterpreter)
+                                {
+                                    if (town.PurseFull) d.Block = "通事无法收下全部酬金。";
+                                    d.People = 1;
+                                    d.PayEach = 8;
+                                }
+                            }
                             d.Unrest = grant ? -10 : -6;
                             d.Mandate = grant ? 2 : -2;
                             break;

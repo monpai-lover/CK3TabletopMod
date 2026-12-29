@@ -50,6 +50,19 @@ namespace CK3TabletopMod
             b = a;
             b.Comprehension = 70;
             Check.True(!testimony.StillApplies(b), "An interpreter can resolve a language dispute");
+            b.Comprehension = 64;
+            b.Interpreter = 521;
+            var quote = Decision.Quote(Cause.Testimony, Seal.Assent, b, 50, 8);
+            Check.True(quote.Block == null && quote.Gold == -8 && quote.PayEach == 8 && quote.People == 1,
+                "Eight gold goes to a registered interpreter");
+            Check.True(Decision.Quote(Cause.Testimony, Seal.Assent, b, 50, 7).Block != null, "No unpaid translation");
+            b.Interpreter++;
+            Check.True(!quote.Equals(Decision.Quote(Cause.Testimony, Seal.Assent, b, 50, 8)), "Reconfirm a new interpreter");
+            b.PurseFull = true;
+            Check.True(Decision.Quote(Cause.Testimony, Seal.Assent, b, 50, 8).Block != null, "Full interpreter purse not overpaid");
+            b.RoyalInterpreter = true;
+            quote = Decision.Quote(Cause.Testimony, Seal.Assent, b, 50, 0);
+            Check.True(quote.Block == null && quote.Gold == 0 && quote.People == 0, "The monarch can translate without a fee");
             Check.True(!court.CanFile(3), "Unreviewed pile is bounded");
             court.Note(2, Seal.Defer, "某|城;邻郡\n新书 📜");
 
