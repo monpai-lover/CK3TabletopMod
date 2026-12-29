@@ -143,6 +143,8 @@ namespace CK3TabletopMod
         private const string KeyZones = "ck3_dejure_zones";
         private const string KeyTitles = "ck3_dejure_titles";
         private const string KeyYear = "ck3_drift_year";
+        private const string KeyNextStage = "ck3_annual_next_v1";
+        private const string KeyQueuedYears = "ck3_annual_queue_v1";
         private const int DriftYears = 60;
         private const long IdMask = 0xFFFFFFFFFFL;
 
@@ -205,7 +207,7 @@ namespace CK3TabletopMod
         private static readonly List<DeJureTitle> Empires = new List<DeJureTitle>();
         private static readonly List<DeJureTitle> Hegemonies = new List<DeJureTitle>();
         private static bool _ready;
-        private static int _lastYear = -1;
+        private static readonly CK3AnnualCycle Annual = new CK3AnnualCycle();
         private static string _lastLang = string.Empty;
 
         // ---- runtime state ----
@@ -245,9 +247,10 @@ namespace CK3TabletopMod
         private static int _lastNamingCityCount = -1;
         private static int _lastNamingCultureCount = -1;
         private static int _lastNamingYear = -1;
-        private const int LastYearlyStage = 12;
-        private static int _pendingYearlyStage;
-        private static int _pendingYearlyDelta;
+        internal static bool NeedsAnnualSurvey
+        {
+            get { return !_hasCompletedInitialSlowTick || Date.getCurrentYear() > Annual.LastYear; }
+        }
 
         private static CustomMapMode _customMode = CustomMapMode.None;
         private static int _nativeSig;
@@ -310,7 +313,6 @@ namespace CK3TabletopMod
             CreditScratch.Clear();
             CountyHasCityScratch.Clear();
             ToponymSeats.Clear();
-            _lastYear = -1;
             _slowTickDirty = true;
             _hasCompletedInitialSlowTick = false;
             _lastSlowTickStateVersion = -1;
@@ -319,8 +321,7 @@ namespace CK3TabletopMod
             _lastNamingCityCount = -1;
             _lastNamingCultureCount = -1;
             _lastNamingYear = -1;
-            _pendingYearlyStage = 0;
-            _pendingYearlyDelta = 0;
+            Annual.Reset();
             _customMode = CustomMapMode.None;
             CultureSphereSubMode = 0;
             CK3TributarySystem.OnWorldCleared();
@@ -358,8 +359,7 @@ namespace CK3TabletopMod
             _lastNamingCityCount = -1;
             _lastNamingCultureCount = -1;
             _lastNamingYear = -1;
-            _pendingYearlyStage = 0;
-            _pendingYearlyDelta = 0;
+            Annual.Reset();
         }
 
         public static bool NeedsInit
@@ -381,6 +381,7 @@ namespace CK3TabletopMod
             _zh = zc.zones_total_y;
 
             bool loaded = TryLoadFromMapStats();
+            if (!loaded) Annual.Reset(Date.getCurrentYear());
             _ready = loaded || GenerateFresh(zc);
             if (!_ready)
                 Debug.LogWarning("[CK3TabletopMod] Could not construct a consistent de jure map.");
@@ -546,7 +547,9 @@ namespace CK3TabletopMod
             cd.set(KeyZones, duchies);
             cd.set(KeyCounties, counties);
             cd.set(KeyTitles, sb.ToString());
-            cd.set(KeyYear, _lastYear);
+            cd.set(KeyYear, Annual.LastYear);
+            cd.set(KeyNextStage, Annual.NextStage);
+            cd.set(KeyQueuedYears, Annual.QueuedYears);
             cd.set(KeyVer, ContentVersion);
         }
 
@@ -558,7 +561,6 @@ namespace CK3TabletopMod
             if (!GenerateFresh(zc)) return;
             ClearBorderHistory();
             _ready = true;
-            _lastYear = -1;
             _slowTickDirty = true;
             _lastNamingCityCount = -1;
             _lastNamingYear = -1;
@@ -610,9 +612,12 @@ namespace CK3TabletopMod
                 }
                 if (!incoming.Rebuild(duchyMap)) return false;
                 PublishRegister(incoming);
-                cd.get(KeyYear, out _lastYear, -1);
                 RestoreTitleStateLines(pendingState, hasMarqData);
                 RestoreHistoryLines(pendingHist, hasMarqData);
+                cd.get(KeyYear, out int year, -1);
+                cd.get(KeyNextStage, out int next, 0);
+                cd.get(KeyQueuedYears, out int queued, 0);
+                Annual.Restore(year, next, queued, Date.getCurrentYear());
                 return true;
             }
             catch (Exception ex)
@@ -893,13 +898,11 @@ namespace CK3TabletopMod
             ClearBorderHistory();
             PublishRegister(next);
             Infos.Clear();
-            _lastYear = Date.getCurrentYear();
             _slowTickDirty = true;
             _hasCompletedInitialSlowTick = false;
             _lastNamingCityCount = -1;
             _lastNamingYear = -1;
-            _pendingYearlyStage = 0;
-            _pendingYearlyDelta = 0;
+            Annual.Reset(Date.getCurrentYear());
             _hasWorldInit = true;
             _ready = true;
             RefreshToponyms();
@@ -2879,7 +2882,7 @@ namespace CK3TabletopMod
 
             int curCityCount = (World.world.cities != null && World.world.cities.list != null) ? World.world.cities.list.Count : 0;
             int curKingdomCount = (World.world.kingdoms != null && World.world.kingdoms.list != null) ? World.world.kingdoms.list.Count : 0;
-            if (Config.paused && _hasCompletedInitialSlowTick && !_slowTickDirty && !langChanged &&
+            if (Config.paused && !NeedsAnnualSurvey && !_slowTickDirty && !langChanged &&
                 _lastSlowTickStateVersion == StateVersion &&
                 curCityCount == _lastSlowTickCityCount && curKingdomCount == _lastSlowTickKingdomCount)
             {
@@ -3314,16 +3317,8 @@ namespace CK3TabletopMod
 
             // 5. Yearly de jure drift & staggered yearly subsystem ticks
             int year = curYear;
-            int dy = 0;
-            if (_lastYear < 0) _lastYear = year;
-            if (year > _lastYear)
-            {
-                dy = year - _lastYear;
-                if (_beforeEdit != null && year != _editYear) ClearBorderHistory();
-                _lastYear = year;
-                _pendingYearlyDelta += dy;
-                if (_pendingYearlyStage == 0) _pendingYearlyStage = 1;
-            }
+            int dy = Annual.Observe(year);
+            if (dy > 0 && _beforeEdit != null && year != _editYear) ClearBorderHistory();
 
             // 6. Tier + From-0 Government Evolution + Crown Authority + Succession Law + Mandate + City Cap Cache + City Fiefs/Provinces
             foreach (KeyValuePair<long, KingdomInstitution> kv in Infos)
@@ -3358,18 +3353,17 @@ namespace CK3TabletopMod
         /// </summary>
         public static void StepPendingYearlyStage()
         {
-            if (_pendingYearlyStage <= 0 || !_ready || !TabletopConfig.EnableInstitutions) return;
-            if (SmoothLoader.isLoading() || World.world == null || World.world.kingdoms == null) return;
+            if (Annual.NextStage == 0 || !_ready || !_hasCompletedInitialSlowTick ||
+                !TabletopConfig.Enabled || !TabletopConfig.EnableInstitutions || CK3MapReplaySystem.IsReplaying ||
+                SmoothLoader.isLoading() || World.world == null || World.world.kingdoms == null) return;
 
-            int stage = _pendingYearlyStage;
+            int stage = Annual.Take(out int year, out int dy);
             try
             {
                 switch (stage)
                 {
                     case 1:
                     {
-                        int dy = _pendingYearlyDelta > 0 ? _pendingYearlyDelta : 1;
-                        _pendingYearlyDelta = 0;
                         for (int i = 0; i < Counties.Count; i++) if (Counties[i].HolderId != 0L) Counties[i].HoldYears += dy;
                         for (int i = 0; i < Marquessates.Count; i++) if (Marquessates[i].HolderId != 0L) Marquessates[i].HoldYears += dy;
                         for (int i = 0; i < Kingdoms.Count; i++) if (Kingdoms[i].HolderId != 0L) Kingdoms[i].HoldYears += dy;
@@ -3411,21 +3405,21 @@ namespace CK3TabletopMod
                         CK3NationWikiSystem.SnapshotActiveWars();
                         break;
                     case 7:
-                        CK3ScriptWorkshop.YearlyTick(_lastYear);
+                        CK3ScriptWorkshop.YearlyTick(year);
                         break;
                     case 8:
-                        CK3LanguageSchool.YearlyTick(_lastYear);
+                        CK3LanguageSchool.YearlyTick(year);
                         break;
                     case 9:
-                        CK3CultureExchange.YearlyTick(_lastYear);
+                        CK3CultureExchange.YearlyTick(year);
                         break;
                     case 10:
-                        CK3FaithSystem.YearlyTick(_lastYear);
+                        CK3FaithSystem.YearlyTick(year);
                         break;
                     case 11:
-                        CK3CourtDocket.YearlyTick(_lastYear);
+                        CK3CourtDocket.YearlyTick(year);
                         break;
-                    case LastYearlyStage:
+                    case CK3AnnualCycle.LastStage:
                         CK3MetaWideWindowPatches.RefreshOpenFolio();
                         CK3CourtWindow.Refresh();
                         break;
@@ -3434,15 +3428,6 @@ namespace CK3TabletopMod
             catch (Exception ex)
             {
                 Debug.LogWarning("[CK3TabletopMod] Yearly stage " + stage + " warning: " + ex.Message);
-            }
-
-            if (stage >= LastYearlyStage)
-            {
-                _pendingYearlyStage = _pendingYearlyDelta > 0 ? 1 : 0;
-            }
-            else
-            {
-                _pendingYearlyStage = stage + 1;
             }
         }
 
@@ -4413,13 +4398,14 @@ namespace CK3TabletopMod
             if (CK3MapReplaySystem.IsReplaying)
             {
                 CK3MapReplaySystem.UpdateReplayTick(Time.unscaledDeltaTime);
+                return;
             }
 
             // Advance at most 1 staggered yearly stage per frame
             CK3InstitutionSystem.StepPendingYearlyStage();
 
             _timer += Time.unscaledDeltaTime;
-            if (_timer >= SlowTickInterval)
+            if (_timer >= SlowTickInterval || CK3InstitutionSystem.NeedsAnnualSurvey)
             {
                 _timer = 0.0f;
                 CK3InstitutionSystem.SlowTick();

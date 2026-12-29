@@ -25,5 +25,6 @@
     <Compile Include="../Code/CK3TerrainPartition.cs" />
     <Compile Include="../Code/CK3DeJureGenerator.cs" />
     <Compile Include="../Code/CK3MetaArchive.cs" />
+    <Compile Include="../Code/CK3AnnualCycle.cs" />
   </ItemGroup>
 </Project>
