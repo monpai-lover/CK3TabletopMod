@@ -1,3 +1,4 @@
+#if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -1178,3 +1179,4 @@ namespace CK3TabletopBuilder.Editor
         private static Vector2[] ToV2Flipped(float[] v) { Vector2[] r = new Vector2[v.Length / 2]; for (int i = 0; i < r.Length; i++) r[i] = new Vector2(v[i * 2], 1.0f - v[i * 2 + 1]); return r; }
     }
 }
+#endif
