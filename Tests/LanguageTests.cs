@@ -14,6 +14,9 @@ namespace CK3TabletopMod
             AnnualLessons();
             ReciprocalSupport();
             RoleChanges();
+            TeacherReplacement();
+            LanguageAdoption();
+            RepeatedMigration();
             EnrollmentLimits();
             SaveSafety();
         }
@@ -170,6 +173,109 @@ namespace CK3TabletopMod
             Check.True(!ledger.Sponsor(ledger.Current(1), 7), "Changing subject does not reset a person's grant");
         }
 
+        private static void TeacherReplacement()
+        {
+            var ledger = new Ledger();
+            ledger.Begin(1, 10, 2, 20, 2, false, false, out _);
+            var row = ledger.Current(1);
+            ledger.Advance(4, actor => actor == 1 ? 10 : 20, id => true, r => 10, null);
+            ledger.Practice(row, 4, true);
+            ledger.Sponsor(row, 4);
+            Check.True(!ledger.ReplaceTutor(row, 1, 4) && !ledger.ReplaceTutor(row, 2, 4) &&
+                !ledger.ReplaceTutor(row, 3, 3), "A replacement must be a different person in the current year");
+            Check.True(ledger.ReplaceTutor(row, 3, 4) && row.Tutor == 3 && row.Score == 40,
+                "A new teacher keeps the entire record");
+            ledger = Ledger.Decode(ledger.Encode(), 4);
+            Check.True(!ledger.ReplaceTutor(row, 5, 4), "An old-world course cannot be reassigned");
+            row = ledger.Current(1);
+            Check.True(!ledger.Practice(row, 4, true) && !ledger.Sponsor(row, 4),
+                "Changing teachers and reloading do not reset either annual action");
+            ledger.Advance(5, actor => actor == 1 ? 10 : -1, id => true, r => 20, null);
+            Check.True(row.Active && row.Score == 40, "A temporary missing teacher language suspends credit");
+            ledger.Advance(6, actor => actor == 1 ? 10 : 20, id => true, r => 20, null);
+            Check.True(row.Score == 60 && ledger.Qualified(20)[1] == row, "Only the valid year is credited");
+            ledger.Pause(row);
+            Check.True(!ledger.ReplaceTutor(row, 4, 6), "A replacement cannot silently reopen a paused lesson");
+        }
+
+        private static void LanguageAdoption()
+        {
+            var ledger = new Ledger();
+            ledger.Begin(1, 10, 2, 20, 1, false, false, out _);
+            ledger.Advance(5, id => id * 10, id => true, row => 16, null);
+            ledger.Sponsor(ledger.Current(1), 5);
+            var fromSave = Ledger.Decode(ledger.Encode(), 5);
+            ledger.SyncPrimary(1, 20, 5, id => true);
+            fromSave.Advance(5, id => 20, id => true, row => 20, null);
+            Check.Equal(ledger.Encode(), fromSave.Encode(), "Opening the actor before the annual stage has the same effect");
+            Check.True(ledger.Lessons.Count == 1 && ledger.Current(1) == null && ledger.Find(1, 20) == null,
+                "Adopting the studied language frees the student without creating another record");
+            var old = ledger.Find(1, 10);
+            Check.True(old.FormerNative && old.Score == 100 && old.Native == 20 &&
+                ledger.Interpreters(20, 10)[0] == old && ledger.Qualified(20) == null,
+                "A former native speaker still interprets in the opposite direction");
+            Check.True(ledger.Begin(1, 20, 3, 30, 5, false, false, out _) && !ledger.Sponsor(ledger.Current(1), 5),
+                "A new primary language does not reset this year's personal grant");
+            string saved = ledger.Encode();
+            ledger = Ledger.Decode(saved, 5);
+            Check.Equal(saved, ledger.Encode(), "Stored old native and ongoing courses round-trip together");
+            ledger.Advance(7, id => id == 1 ? 20 : 30, id => true, row => 20, null);
+            ledger.SyncPrimary(1, 10, 7, id => true);
+            var active = ledger.Current(1);
+            Check.True(ledger.Lessons.Count == 2 && active.Target == 30 && active.Native == 10 &&
+                active.Score == 40 && active.Tutor == 3 && ledger.Find(1, 20).Score == 100,
+                "A second assimilation reverses the pair while preserving an unrelated course");
+            ledger.Advance(9, id => id == 1 ? -1 : 30, id => true, row => 20, null);
+            Check.True(active.Score == 40 && active.LastYear == 9 && ledger.Lessons.Count == 2,
+                "Missing primary language is distinct from death and earns no progress");
+            ledger.Advance(10, id => id == 1 ? 40 : 30, id => true, row => 20, null);
+            ledger.Advance(10, id => id == 1 ? 40 : 30, id => true, row => 20, null);
+            Check.True(active.Score == 60 && ledger.Qualified(30)[1] == active && ledger.Qualified(20)[1].Score == 100,
+                "One graduate can qualify for two languages without double yearly growth");
+            ledger.Advance(11, id => 0, id => true, row => 20, null);
+            Check.True(ledger.Lessons.Count == 0 && ledger.Qualified(20) == null && ledger.Qualified(30) == null,
+                "Death removes both secondary-language index entries");
+
+            ledger.Begin(1, 10, 2, 20, 12, false, false, out _);
+            ledger.Sponsor(ledger.Current(1), 12);
+            ledger.Advance(12, id => 20, id => id != 10, row => 0, null);
+            ledger = Ledger.Decode(ledger.Encode(), 12);
+            ledger.Advance(12, id => 20, id => id != 10, row => 0, null);
+            Check.True(ledger.Begin(1, 20, 3, 30, 12, false, false, out _) && !ledger.CanSponsor(ledger.Current(1), 12),
+                "Losing the last speaker of an old language does not reopen this year's grant");
+            ledger.Advance(13, id => id == 1 ? 20 : 30, id => id != 10, row => 10, null);
+            Check.True(ledger.Lessons.Count == 1 && ledger.CanSponsor(ledger.Current(1), 13),
+                "The expired receipt no longer occupies a place next year");
+        }
+
+        private static void RepeatedMigration()
+        {
+            // The first or the last course in the save may be the one
+            // becoming primary. Both orders must retain the same skills.
+            foreach (bool reverse in new[] { false, true })
+            {
+                var ledger = new Ledger();
+                ledger.Begin(1, 10, 2, reverse ? 30 : 20, 1, false, false, out _);
+                ledger.Advance(2, id => id == 1 ? 10 : reverse ? 30 : 20, id => true, r => 100, null);
+                ledger.Begin(1, 10, 3, reverse ? 20 : 30, 2, false, false, out _);
+                ledger.Advance(3, id => id == 1 ? 10 : reverse ? 20 : 30, id => true, r => 100, null);
+                ledger.Advance(4, id => 20, id => true, r => 0, null);
+                ledger = Ledger.Decode(ledger.Encode(), 4);
+                ledger.SyncPrimary(1, 30, 4, id => true);
+                Check.True(ledger.Lessons.Count == 2 && ledger.Find(1, 10).FormerNative &&
+                    ledger.Find(1, 20).Score == 100 && ledger.Find(1, 30) == null,
+                    "Adopting a second learned language retains the first and uses one spare seat");
+                ledger = Ledger.Decode(ledger.Encode(), 4);
+                ledger.Advance(5, id => 40, id => true, r => 0, null);
+                Check.True(ledger.Lessons.Count == 2 && ledger.Find(1, 10) == null &&
+                    ledger.Find(1, 20)?.Score == 100 && ledger.Find(1, 30)?.Score == 100,
+                    "On moving to a third language both trained skills take precedence over the temporary old native");
+                ledger.SyncPrimary(1, 50, 5, id => true);
+                Check.True(ledger.Interpreters(50, 20)?.Count == 1 && ledger.Interpreters(50, 30)?.Count == 1,
+                    "Repeated moves do not manufacture languages or erase trained skills");
+            }
+        }
+
         private static void EnrollmentLimits()
         {
             var ledger = new Ledger();
@@ -186,6 +292,13 @@ namespace CK3TabletopMod
             Check.True(!ledger.Begin(5001, 10, 5002, 20, 100, true, false, out message), "Last seat cannot fit a pair");
             Check.True(ledger.Begin(5001, 10, 5002, 20, 100, false, false, out message), "Last seat fits one person");
             Check.Equal(Ledger.Capacity, Ledger.Decode(ledger.Encode(), 100).Lessons.Count, "Full ledger round-trips");
+            ledger.Advance(100, actor => actor <= Ledger.LocalLimit && actor % 2 == 0 ? 10 : 20,
+                id => true, row => 0, null);
+            Check.True(ledger.Lessons.Count == Ledger.Capacity && ledger.Qualified(10).Count +
+                ledger.Qualified(20).Count == Ledger.Capacity, "Mass assimilation reuses existing places even at full capacity");
+            var reloaded = Ledger.Decode(ledger.Encode(), 100);
+            Check.True(!reloaded.HasLocalPlaces() && reloaded.Lessons[0].Local && reloaded.Lessons[0].FormerNative,
+                "Former native speakers retain the local recruitment limit when reloaded");
         }
 
         private static void SaveSafety()

@@ -21,7 +21,7 @@ namespace CK3TabletopMod
         {
             internal long Student, Native, Target, Tutor;
             internal int Score, LastYear, PracticeYear = -1, SponsorYear = -1;
-            internal bool Local;
+            internal bool Local, FormerNative;
             internal bool Active { get { return Tutor > 0 && Score < 100; } }
         }
 
@@ -30,6 +30,10 @@ namespace CK3TabletopMod
         // Hot diplomacy queries only visit interpreters for the relevant languages.
         private readonly Dictionary<long, Dictionary<long, List<Lesson>>> interpreters =
             new Dictionary<long, Dictionary<long, List<Lesson>>>();
+        // For two learned tongues intersect the people who know both. Storing
+        // every combination of a polyglot's languages would be quadratic.
+        private readonly Dictionary<long, Dictionary<long, Lesson>> qualified =
+            new Dictionary<long, Dictionary<long, Lesson>>();
         internal IReadOnlyList<Lesson> Lessons { get { return lessons; } }
         internal int LastExchangeYear = -1;
 
@@ -162,6 +166,18 @@ namespace CK3TabletopMod
             course.Local = false;
         }
 
+        // Replace an unavailable teacher in place. Retain this year's answer,
+        // grant and score, and never credit the replacement for time off.
+        internal bool ReplaceTutor(Lesson course, long tutor, int year)
+        {
+            if (course == null || !course.Active || year < course.LastYear || tutor <= 0 ||
+                tutor == course.Tutor || tutor == course.Student || Current(course.Student) != course) return false;
+            course.Tutor = tutor;
+            course.LastYear = year;
+            course.Local = false;
+            return true;
+        }
+
         internal bool Practice(Lesson course, int year, bool correct)
         {
             if (course == null || !course.Active || year < course.LastYear || year <= course.PracticeYear) return false;
@@ -194,6 +210,53 @@ namespace CK3TabletopMod
             if (old < InterpreterLevel && course.Score >= InterpreterLevel) Index(course);
         }
 
+        // Assimilation may make a course's target the speaker's new primary
+        // language. Reuse that same seat for the old native tongue. A third
+        // language keeps its score, teacher and source-independent cooldowns.
+        private bool ChangePrimary(Lesson course, long native, int year, Func<long, bool> languageAlive)
+        {
+            long previous = course.Native;
+            course.Native = native;
+            // At most one seat stands in for a learned language that is now
+            // primary. If the next primary is unstudied, restore that learned
+            // language in place of the temporary former native. If it was
+            // studied, rotate its own seat and leave the temporary one alone.
+            if (course.Target != native && (!course.FormerNative || Find(course.Student, native) != null))
+                return true;
+            bool hasFormer = false;
+            foreach (Lesson known in lessons)
+            {
+                if (known.Student != course.Student || !known.FormerNative) continue;
+                known.Native = native;
+                hasFormer = true;
+                break;
+            }
+            if (!languageAlive(previous) && course.SponsorYear < year) return false;
+            Lesson retained = Find(course.Student, previous) ?? course;
+            retained.Target = previous;
+            retained.Tutor = 0;
+            retained.Score = 100;
+            retained.FormerNative = !hasFormer;
+            retained.SponsorYear = Math.Max(retained.SponsorYear, course.SponsorYear);
+            return retained == course;
+        }
+
+        // A player can enter the school in the interval between a change of
+        // primary language and the next yearly tick. Do not award time here.
+        internal void SyncPrimary(long student, long native, int year, Func<long, bool> languageAlive)
+        {
+            if (student <= 0 || native <= 0) return;
+            bool rebuild = false;
+            for (int i = lessons.Count - 1; i >= 0; --i)
+            {
+                Lesson row = lessons[i];
+                if (row.Student != student || row.Native == native) continue;
+                if (!ChangePrimary(row, native, year, languageAlive)) lessons.RemoveAt(i);
+                rebuild = true;
+            }
+            if (rebuild) Reindex();
+        }
+
         /// <summary>Clean up dead speakers and lost languages before awarding any progress.</summary>
         internal void Advance(int year, Func<long, long> nativeOf, Func<long, bool> languageAlive,
             Func<Lesson, int> annualRate, Action<Lesson, int> onGain)
@@ -204,21 +267,41 @@ namespace CK3TabletopMod
             {
                 Lesson course = lessons[i];
                 long native = nativeOf(course.Student);
-                if (native <= 0 || native == course.Target || !languageAlive(course.Target))
+                if (native > 0 && native != course.Native)
                 {
+                    rebuild = true;
+                    if (!ChangePrimary(course, native, year, languageAlive))
+                    {
+                        lessons.RemoveAt(i);
+                        continue;
+                    }
+                }
+                if (native == 0 || !languageAlive(course.Target))
+                {
+                    // A vanished language is unavailable in the UI. Keep
+                    // this year's receipt until a migrant's grant expires.
+                    if (native != 0 && course.SponsorYear >= year)
+                    {
+                        course.Tutor = 0;
+                        continue;
+                    }
                     lessons.RemoveAt(i);
                     rebuild = true;
                     continue;
                 }
-                if (native != course.Native)
+                // A living migrant may temporarily have no primary language.
+                // Do not forget their education or backfill the missing year.
+                if (native < 0)
                 {
-                    course.Native = native;
-                    rebuild = true;
+                    course.LastYear = Math.Max(year, course.LastYear);
+                    continue;
                 }
                 if (!course.Active) continue;
-                if (nativeOf(course.Tutor) != course.Target)
+                long spoken = nativeOf(course.Tutor);
+                if (spoken != course.Target)
                 {
-                    course.Tutor = 0;
+                    if (spoken < 0) course.LastYear = Math.Max(year, course.LastYear);
+                    else course.Tutor = 0;
                     continue;
                 }
                 earliest = Math.Min(earliest, course.LastYear);
@@ -256,6 +339,12 @@ namespace CK3TabletopMod
                 destinations.TryGetValue(target, out list) ? list : null;
         }
 
+        internal Dictionary<long, Lesson> Qualified(long target)
+        {
+            Dictionary<long, Lesson> people;
+            return qualified.TryGetValue(target, out people) ? people : null;
+        }
+
         private void Index(Lesson course)
         {
             Dictionary<long, List<Lesson>> destinations;
@@ -265,11 +354,16 @@ namespace CK3TabletopMod
             if (!destinations.TryGetValue(course.Target, out list))
                 destinations[course.Target] = list = new List<Lesson>();
             list.Add(course);
+            Dictionary<long, Lesson> people;
+            if (!qualified.TryGetValue(course.Target, out people))
+                qualified[course.Target] = people = new Dictionary<long, Lesson>();
+            people[course.Student] = course;
         }
 
         private void Reindex()
         {
             interpreters.Clear();
+            qualified.Clear();
             foreach (Lesson row in lessons)
                 if (row.Score >= InterpreterLevel) Index(row);
         }
@@ -284,7 +378,7 @@ namespace CK3TabletopMod
             {
                 text.AppendFormat(CultureInfo.InvariantCulture, "\n{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}",
                     row.Student, row.Native, row.Target, row.Tutor, row.Score, row.LastYear,
-                    row.PracticeYear, row.SponsorYear, row.Local ? 1 : 0);
+                    row.PracticeYear, row.SponsorYear, (row.Local ? 1 : 0) | (row.FormerNative ? 2 : 0));
             }
             return text.ToString();
         }
@@ -314,7 +408,8 @@ namespace CK3TabletopMod
                 {
                     Student = values[0], Native = values[1], Target = values[2], Tutor = tutor,
                     Score = (int)values[4], LastYear = (int)values[5], PracticeYear = (int)values[6],
-                    SponsorYear = (int)values[7], Local = values[8] == 1
+                    SponsorYear = (int)values[7], Local = (values[8] & 1) != 0,
+                    FormerNative = values[4] == 100 && (values[8] & 2) != 0
                 });
             }
             ledger.Reindex();

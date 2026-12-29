@@ -44,6 +44,7 @@ namespace CK3TabletopMod
         private static bool Ready()
         {
             return TabletopConfig.Enabled && TabletopConfig.EnableInstitutions &&
+                CK3InstitutionSystem.Ready && !CK3MapReplaySystem.IsReplaying &&
                 World.world != null && World.world.map_stats != null &&
                 World.world.units != null && World.world.languages != null && !SmoothLoader.isLoading();
         }
@@ -72,17 +73,30 @@ namespace CK3TabletopMod
             return Speaker(person) && FindLanguage(person.language.id) == person.language ? person : null;
         }
 
+        private static bool LiveRealm(Kingdom realm)
+        {
+            return realm != null && realm.data != null && realm.id > 0 && realm.isAlive() &&
+                !realm.isRekt() && !realm.wild && realm.isCiv() && World.world.kingdoms != null &&
+                World.world.kingdoms.get(realm.id) == realm;
+        }
+
         private static bool CanDirect(Actor person)
         {
             if (person == null || FindSpeaker(person.id) != person) return false;
-            return !CK3LordPlaySystem.IsActive || (person.kingdom != null &&
+            return !CK3LordPlaySystem.IsActive || (LiveRealm(person.kingdom) &&
                 person.kingdom == CK3LordPlaySystem.GetPlayerKingdom());
         }
 
         private static long NativeOf(long id)
         {
-            Actor person = FindSpeaker(id);
-            return person == null ? 0 : person.language.id;
+            Actor person = CK3DynastySystem.TryFindLiveActor(id);
+            if (person == null) return 0;
+            return Speaker(person) && FindLanguage(person.language.id) == person.language ? person.language.id : -1;
+        }
+
+        private static void SyncPrimary(Actor person)
+        {
+            school.SyncPrimary(person.id, person.language.id, Date.getCurrentYear(), id => FindLanguage(id) != null);
         }
 
         private static int Rate(Actor student, Actor tutor)
@@ -135,7 +149,7 @@ namespace CK3TabletopMod
                 for (int j = 0; j < Math.Min(32, count); ++j)
                 {
                     Actor next = town.units[(int)((year * 31L + j) % count)];
-                    if (!Speaker(next) || next.city != town || school.HasStudy(next.id)) continue;
+                    if (!Speaker(next) || next.city != town || school.HasStudy(next.id) || FindSpeaker(next.id) != next) continue;
                     if (first == null) { first = next; continue; }
                     if (first.language.id == next.language.id) continue;
                     string message;
@@ -170,7 +184,32 @@ namespace CK3TabletopMod
             EnsureLoaded();
             if (school.Lessons.Count == 0) return 0;
             int best = Best(source.id, target.id, a, b);
-            return best == 100 ? best : Math.Max(best, Best(target.id, source.id, a, b));
+            if (best < 100) best = Math.Max(best, Best(target.id, source.id, a, b));
+            if (best == 100) return best;
+
+            // A third-language speaker can bridge two learned tongues, but
+            // separate people with one skill each cannot form a relay.
+            var first = school.Qualified(source.id);
+            var second = school.Qualified(target.id);
+            if (first == null || second == null) return best;
+            if (first.Count > second.Count)
+            {
+                var swap = first;
+                first = second;
+                second = swap;
+            }
+            foreach (var entry in first)
+            {
+                Lesson other;
+                if (entry.Value.Score <= best || !second.TryGetValue(entry.Key, out other)) continue;
+                int score = Math.Min(entry.Value.Score, other.Score);
+                if (score <= best) continue;
+                Actor actor = FindSpeaker(entry.Key);
+                if (actor == null || (a != null && actor.kingdom != a && actor.kingdom != b)) continue;
+                best = score;
+                if (best == 100) break;
+            }
+            return best;
         }
 
         // Take the stronger communication channel. Shared writing cannot raise
@@ -192,8 +231,7 @@ namespace CK3TabletopMod
 
         private static Lesson SponsorCandidate(Kingdom realm)
         {
-            if (!Ready() || realm == null || !realm.isAlive() || realm.isRekt() || realm.data == null ||
-                World.world.kingdoms == null || World.world.kingdoms.get(realm.id) != realm ||
+            if (!Ready() || !LiveRealm(realm) ||
                 (CK3LordPlaySystem.IsActive && CK3LordPlaySystem.GetPlayerKingdom() != realm)) return null;
             EnsureLoaded();
             int year = Date.getCurrentYear();
@@ -256,6 +294,7 @@ namespace CK3TabletopMod
 
         private static Lesson PreferredCourse(Actor actor, out int learned)
         {
+            SyncPrimary(actor);
             learned = 0;
             Lesson selected = null;
             for (int i = 0; i < school.Lessons.Count; ++i)
@@ -275,7 +314,8 @@ namespace CK3TabletopMod
             int learned;
             Lesson selected = PreferredCourse(actor, out learned);
             if (selected == null) return "暂无外语研习";
-            string lead = learned > 0 ? "可译 " + learned + " 语" : selected.Active ? "研习中" : "已停课";
+            string lead = learned > 0 ? "可译 " + learned + " 语" : !selected.Active ? "已停课" :
+                NativeOf(selected.Tutor) == selected.Target ? "研习中" : "待换师";
             return lead + " · " + CK3FolioUI.Short(FindLanguage(selected.Target).name, 8) + " " + selected.Score + "%";
         }
     }

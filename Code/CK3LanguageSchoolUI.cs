@@ -63,6 +63,9 @@ namespace CK3TabletopMod
             private readonly int year = Date.getCurrentYear();
             private readonly bool lord = CK3LordPlaySystem.IsActive;
             private readonly Kingdom realm = CK3LordPlaySystem.GetPlayerKingdom();
+            private readonly long player = CK3LordPlaySystem.PlayerActorId;
+            private readonly Actor ruler;
+            private readonly long rulerId;
             private readonly Language source;
             private readonly Transform page;
             private readonly Actor student;
@@ -78,12 +81,24 @@ namespace CK3TabletopMod
                 this.source = source;
                 this.student = student;
                 this.refresh = refresh;
+                ruler = Ruler(realm);
+                rulerId = ruler == null ? 0 : ruler.id;
                 if (student == null) return;
                 personId = student.id;
                 current = school.Current(personId);
                 if (current == null) return;
                 teacher = current.Tutor;
                 score = current.Score;
+            }
+
+            // The native kingdom can already have a successor by the time
+            // lord mode updates PlayerActorId on its next tick.
+            private static Actor Ruler(Kingdom kingdom)
+            {
+                if (!LiveRealm(kingdom) || !kingdom.hasKing()) return null;
+                Actor king = kingdom.king;
+                return king != null && king.kingdom == kingdom &&
+                    CK3DynastySystem.TryFindLiveActor(king.id) == king ? king : null;
             }
 
             internal UnityAction Bind(UnityAction action, bool edit = false)
@@ -94,7 +109,8 @@ namespace CK3TabletopMod
                         !Ready() || !ReferenceEquals(loaded, World.world.map_stats) ||
                         SelectedMetas.selected_language != source || FindLanguage(source.id) != source) return;
                     if (edit && (year != Date.getCurrentYear() || lord != CK3LordPlaySystem.IsActive ||
-                        realm != CK3LordPlaySystem.GetPlayerKingdom() || !CanDirect(student) ||
+                        (lord && (realm != CK3LordPlaySystem.GetPlayerKingdom() || player != CK3LordPlaySystem.PlayerActorId ||
+                            ruler != Ruler(realm) || (ruler != null && ruler.id != rulerId))) || !CanDirect(student) ||
                         student.id != personId || student.language != source || school.Current(personId) != current ||
                         (current != null && (current.Tutor != teacher || current.Score != score))))
                         Ui.Toast("学员、课业或领主已有变动，请核对后再操作。");
@@ -216,7 +232,8 @@ namespace CK3TabletopMod
             if (!Ready() || !Living(language) || FindLanguage(language.id) != language ||
                 rec == null || rec.LanguageId != language.id)
             {
-                Ui.Body(parent, "请在世界就绪后开启制度系统，查看译馆。");
+                Ui.Body(parent, CK3MapReplaySystem.IsReplaying ? "请先退出疆域回放，再查看译馆。" :
+                    "请在世界就绪后开启制度系统，查看译馆。");
                 return;
             }
             EnsureLoaded();
@@ -243,8 +260,9 @@ namespace CK3TabletopMod
             }
             targetId = target.id;
             Lesson row = student != null ? school.Find(student.id, target.id) : null;
-            Actor tutor = row != null && row.Active ? FindSpeaker(row.Tutor) : ForLanguage(target, tutorId, 0);
-            if (tutor != null && tutor.language != target) tutor = null;
+            Actor tutor = row != null && row.Active ? FindSpeaker(row.Tutor) : null;
+            if (tutor == null || tutor.language != target) tutor = ForLanguage(target, tutorId, 0);
+            if (tutor != null) SyncPrimary(tutor);
             tutorId = tutor != null ? tutor.id : 0;
             PairPanel(parent, student, tutor, row, target, other, view);
             Register(parent, language, view);
@@ -343,17 +361,39 @@ namespace CK3TabletopMod
             Ui.Choice(nav, "下一位", Ui.Language, view.Bind(() => StepPerson(language, learner, 1)));
         }
 
+        private static void OtherCourses(Transform parent, Actor student, Lesson shown, Session view)
+        {
+            int learned = 0;
+            Lesson next = null;
+            bool after = shown == null;
+            for (int i = 0; i < school.Lessons.Count; ++i)
+            {
+                Lesson row = school.Lessons[i];
+                if (row.Student != student.id || FindLanguage(row.Target) == null) continue;
+                if (row.Score >= Ledger.InterpreterLevel) ++learned;
+                if (row == shown) { after = true; continue; }
+                if (row.Active) continue; // Has its own "back to current lesson" button.
+                if (next == null || after) { next = row; after = false; }
+            }
+            if (learned > 1)
+                Ui.Body(parent, "已掌握 " + learned + " 门外语。两门外语之间互译，按较低的熟练度计算。", Ui.Culture);
+            if (next == null) return;
+            Ui.Choice(parent, "切换课业  ·  " + Ui.Short(FindLanguage(next.Target).name) +
+                "   " + next.Score + "%", Ui.Language, view.Bind(() => Follow(next)));
+        }
+
         private static void PairPanel(Transform parent, Actor student, Actor tutor, Lesson row, Language target,
             WanguoLanguageRecord other, Session view)
         {
             bool studying = row != null && row.Active;
+            bool replace = studying && (tutor == null || tutor.id != row.Tutor);
             int score = row == null ? 0 : row.Score;
             RectTransform box = Ui.Panel(parent, Ui.Language, "师承   /   " + Ui.Short(target.name),
                 "两人保留母语，每人同时修一门外语。同城居民有机会自发互教。");
             RectTransform left, right;
             CK3MetaWideWindowPatches.CreateTwoColRow(box, 6f, out left, out right);
             PersonCard(left, student, true, false, view);
-            PersonCard(right, tutor, false, studying, view);
+            PersonCard(right, tutor, false, studying && !replace, view);
             if (student == null) { Ui.Body(box, "母语尚无成年使用者。", Theme.ColWarn); return; }
             bool edit = CanDirect(student);
             if (!edit)
@@ -363,6 +403,15 @@ namespace CK3TabletopMod
                 {
                     if (!SelectLearner(LocalSpeaker(FindLanguage(sourceId)))) Ui.Toast("本国尚无以这门语言为母语的成年居民。");
                 }));
+            }
+            OtherCourses(box, student, row, view);
+            if (row != null)
+            {
+                string state = row.FormerNative ? "旧母语" : score == 100 ? "结业" :
+                    replace ? "待换师" : studying ? row.Local ? "民间互教" : "在读" : "已停课";
+                Ui.Body(box, state + "   ·   " + Ledger.Rank(score) + " " + score + "%", Ui.Language);
+                Native.CreateProgressBar(box, score / 100f, score >= Ledger.InterpreterLevel ? Ui.Culture : Ui.Language);
+                if (row.FormerNative) Ui.Body(box, "所学语言已成为母语。旧母语仍可用于口译，再次改语时优先保留学过的外语。", Ui.Culture);
             }
             Lesson active = school.Current(student.id);
             if (active != null && active != row)
@@ -381,12 +430,6 @@ namespace CK3TabletopMod
                 }
                 return;
             }
-            if (row != null)
-            {
-                string state = score == 100 ? "结业" : studying ? row.Local ? "民间互教" : "在读" : "已停课";
-                Ui.Body(box, state + "   ·   " + Ledger.Rank(score) + " " + score + "%", Ui.Language);
-                Native.CreateProgressBar(box, score / 100f, score >= Ledger.InterpreterLevel ? Ui.Culture : Ui.Language);
-            }
             Lesson reverse = tutor != null ? school.Find(tutor.id, student.language.id) : null;
             if (reverse != null && reverse.Active && reverse.Tutor == student.id)
             {
@@ -399,9 +442,10 @@ namespace CK3TabletopMod
             if (score == 100) { Ui.Body(box, "已可担任两语通事。", Ui.Culture); return; }
             if (tutor == null)
             {
-                Ui.Body(box, studying ? "先生已离任，暂停课程后可另择先生。" : "这种语言暂无成年先生。", Theme.ColWarn);
+                Ui.Body(box, studying ? "原先生已离任，暂无其他成年先生。进度会保留。" : "这种语言暂无成年先生。", Theme.ColWarn);
                 return;
             }
+            if (replace) Ui.Body(box, "原先生已离任。可另聘上方先生，保留进度与本年的口试、资助记录。", Theme.ColWarn);
             int pace = Rate(student, tutor);
             if (pace > 0)
             {
@@ -412,7 +456,17 @@ namespace CK3TabletopMod
                 Ui.Body(box, "智识、外交、相近语序和同城授课都有帮助。先生学会学员的母语后，熟练度达 25% 可多教 2 点，达 60% 多教 3 点。", Theme.ColMuted);
             }
             if (!edit) return;
-            if (!studying)
+            if (replace)
+            {
+                Ui.Choice(box, "换师续学  ·  " + Ui.Short(tutor.getName()), Ui.Language, view.Bind(() =>
+                {
+                    if (NativeOf(row.Tutor) == row.Target || FindSpeaker(tutorId) != tutor ||
+                        tutor.language != target || target.id != row.Target || !school.ReplaceTutor(row, tutor.id, Date.getCurrentYear()))
+                        Ui.Toast("授课人已有变化，请重新选择。");
+                    else Ui.Toast("新先生已接任，学习进度保留。");
+                }, true));
+            }
+            else if (!studying)
             {
                 bool domestic = CanDirect(tutor);
                 bool mutual = domestic && school.Current(tutor.id) == null && (reverse == null || reverse.Score < 100);
@@ -496,7 +550,8 @@ namespace CK3TabletopMod
                 Lesson row = rows[i];
                 Actor actor = FindSpeaker(row.Student);
                 Language target = FindLanguage(row.Target);
-                string status = row.Score == 100 ? "精通" : !row.Active ? "停课" : row.Local ? "民间" : "在读";
+                string status = row.FormerNative ? "旧母语" : row.Score == 100 ? "精通" :
+                    !row.Active ? "停课" : NativeOf(row.Tutor) != row.Target ? "待换师" : row.Local ? "民间" : "在读";
                 string label = Ui.Short(actor.getName(), 9) + "    /    " + Ui.Short(target.name, 9) +
                     "    ·    " + status + "   " + row.Score + "%";
                 Ui.Choice(panel, label, Ui.Language, view.Bind(() => { Follow(row); studyFirst = true; }),
