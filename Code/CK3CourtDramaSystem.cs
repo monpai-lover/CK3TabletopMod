@@ -778,8 +778,11 @@ namespace CK3TabletopMod
                         msg = "须有在位君主，私库至少 40 金且权臣能全额收取。未扣费。";
                         return false;
                     }
-                    ruler.spendMoney(40);
-                    plotter.addMoney(40);
+                    if (!CK3CourtFunds.Transfer(ruler, plotter, 40, false))
+                    {
+                        msg = "赏银未能送达，私库未动。权臣仍在观望。";
+                        return false;
+                    }
                     msg = string.Format(CK3InstitutionSystem.L("赐银 40 金，权臣「{0}」暂息反心。", "Paid {0} 40 gold. Coup averted."), ev.PlotterName);
                     prestige = -10;
                     stress = -4;
@@ -1196,9 +1199,13 @@ namespace CK3TabletopMod
             _deciding = true;
             try
             {
-                int added = GenerateExamScholarsFor(k, Date.getCurrentYear());
-                if (added == 0) { msg = "本次未能录取进士，未扣金。"; return false; }
-                ruler.spendMoney(30);
+                int added = 0, year = Date.getCurrentYear();
+                if (!CK3CourtFunds.Settle(ruler, -30, () => Authority.MayRule(k) && Date.getCurrentYear() == year &&
+                    CanHoldExamThisYear(k) && (added = GenerateExamScholarsFor(k, year)) > 0))
+                {
+                    msg = "本次未能录取进士，未扣金。";
+                    return false;
+                }
                 msg = string.Format(CK3InstitutionSystem.L("殿试放榜，录取 {0} 名进士，私库支出 30 金。",
                     "Recruited {0} scholars for 30 gold."), added);
                 return Commit(k, 12, -4, msg);
@@ -1249,8 +1256,7 @@ namespace CK3TabletopMod
             int before = recipient.money;
             int grant = Math.Min(amount, 99999 - before);
             if (grant <= 0) return 0;
-            recipient.addMoney(grant);
-            return recipient.money - before;
+            return CK3CourtFunds.Award(recipient, grant) ? grant : 0;
         }
 
         private static int EaseUnrest(City city, int limit)

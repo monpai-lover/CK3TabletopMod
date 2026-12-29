@@ -1552,12 +1552,7 @@ namespace CK3TabletopMod
         // Annual reparations may be partial, unlike the price in a war ultimatum.
         private static void TransferGoldBetweenRulers(Kingdom payer, Kingdom receiver, int amount)
         {
-            Actor from = CK3CourtAuthority.Ruler(payer), to = CK3CourtAuthority.Ruler(receiver);
-            if (from == null || to == null || from == to) return;
-            int actual = Math.Min(amount, Math.Min(from.money, 99999 - to.money));
-            if (actual <= 0) return;
-            from.spendMoney(actual);
-            to.addMoney(actual);
+            CK3CourtFunds.AnnualPayment(payer, receiver, amount);
         }
 
         /// <summary>Settles war cleanly: transfers occupied cities via Peace Cost Budget, triggers feudal outcomes, clears occupations!</summary>

@@ -1,4 +1,5 @@
 #if CK3_RULE_TESTS
+using System;
 using static CK3TabletopMod.CK3CourtDocket;
 
 namespace CK3TabletopMod
@@ -60,12 +61,12 @@ namespace CK3TabletopMod
             Check.True(!shown.SameAs(new Offer { Key = shown.Key, Preview = "学徒 75% → 90%" }),
                 "A changed benefit must be shown again");
             Check.True(!default(Offer).SameAs(default(Offer)), "Empty offers cannot be funded");
-            Check.True(!court.Fund(Office.Printing, 2, purse - 1, () => { calls++; return true; }, price => purse -= price),
+            Check.True(!court.Fund(Office.Printing, 2, purse - 1, price => { calls++; purse -= price; return true; }),
                 "Insufficient gold is checked before the workshop is touched");
-            Check.True(!court.Fund(Office.Printing, 2, purse, () => false, price => purse -= price),
+            Check.True(!court.Fund(Office.Printing, 2, purse, price => false),
                 "A closed workshop refuses the gift");
             Check.Equal(16, purse, "The court charges nothing for a failed sponsorship");
-            Check.True(court.Fund(Office.Printing, 2, purse, () => { calls++; return true; }, price => purse -= price),
+            Check.True(court.Fund(Office.Printing, 2, purse, price => { calls++; purse -= price; return true; }),
                 "A refusal does not consume the annual grant");
             Check.Equal(0, purse, "Deduct the precise price");
             Check.Equal(1, calls, "Only one eligible acceptance");
@@ -74,7 +75,7 @@ namespace CK3TabletopMod
             Ledger loaded = Ledger.Read(raw, 2);
             Check.Equal(raw, loaded.Save(), "Save round trip preserves long IDs, deadlines, Unicode notes and patron state");
             court = loaded.Get(long.MaxValue);
-            Check.True(!court.Fund(Office.Printing, 2, 100, () => true, price => purse -= price), "Reload cannot pay twice");
+            Check.True(!court.Fund(Office.Printing, 2, 100, price => { purse -= price; return true; }), "Reload cannot pay twice");
             Check.True(court.Available(Office.Printing, 3), "A new year reopens the office");
             Check.True(!court.Rule(famine, 2, Seal.Assent), "Stale handles are invalid after reload");
             famine = court.Pending[0];
@@ -134,36 +135,39 @@ namespace CK3TabletopMod
             Book book = ledger.Get(1);
             int purse = 16;
             bool nested = false;
-            Check.True(book.Fund(Office.Printing, 10, purse, () =>
+            Func<int, bool> settle = price => { purse -= price; return true; };
+            Check.True(book.Fund(Office.Printing, 10, purse, price =>
             {
-                // The recipient can notify other windows before the monarch is debited.
-                nested = book.Fund(Office.Translation, 10, purse, () => true, cost => purse -= cost);
-                return true;
-            }, cost => purse -= cost), "The first grant completes");
+                nested = book.Fund(Office.Translation, 10, purse, settle);
+                return settle(price);
+            }), "The first grant completes");
             Check.True(!nested && purse == 0 && book.Available(Office.Translation, 10),
                 "The pending grant cannot spend the same purse twice");
-            Check.True(!book.Fund(Office.Translation, 10, 10, () => { nested = true; return true; }, null) && !nested,
-                "A missing payment channel cannot start a course");
-            Check.True(!book.Fund(Office.Translation, 10, 10, null, cost => purse -= cost) && purse == 0,
-                "A missing beneficiary cannot charge the court");
+            Check.True(!book.Fund(Office.Translation, 10, 10, null), "A missing payment channel cannot start a course");
+            Check.True(!book.Fund(Office.Translation, 10, 10, price => false) && purse == 0,
+                "An unconfirmed debit cannot record a grant");
+            bool threw = false;
+            try { book.Fund(Office.Translation, 10, 10, price => throw new InvalidOperationException("interrupted")); }
+            catch (InvalidOperationException) { threw = true; }
+            Check.True(threw && book.Available(Office.Translation, 10), "Interrupted grant releases the annual slot");
             Check.True(!book.Available(Office.Worship, 9) && !book.Available((Office)4, 11),
                 "Reject earlier years and unknown offices");
             Check.True(ledger.Get(2).Available(Office.Printing, 10), "Grants are independent between courts");
 
             purse = 36;
-            Check.True(book.Fund(Office.Translation, 10, purse, () => true, cost => purse -= cost) && purse == 26,
+            Check.True(book.Fund(Office.Translation, 10, purse, settle) && purse == 26,
                 "Ten gold for tuition");
-            Check.True(book.Fund(Office.Exchange, 10, purse, () => true, cost => purse -= cost) && purse == 12,
+            Check.True(book.Fund(Office.Exchange, 10, purse, settle) && purse == 12,
                 "Fourteen gold for a visiting teacher");
-            Check.True(book.Fund(Office.Worship, 10, purse, () => true, cost => purse -= cost) && purse == 0,
+            Check.True(book.Fund(Office.Worship, 10, purse, settle) && purse == 0,
                 "Twelve gold for worship");
             book = Ledger.Read(ledger.Save(), 11).Get(1);
             Check.Equal(15, book.FundMask, "All four grants survive a save");
             purse = 12;
-            Check.True(!book.Fund(Office.Worship, 11, purse, () => false, cost => purse -= cost) &&
+            Check.True(!book.Fund(Office.Worship, 11, purse, price => false) &&
                 purse == 12 && book.FundYear == 10 && book.FundMask == 15,
                 "A refused first proposal of the new year leaves old receipts intact");
-            Check.True(book.Fund(Office.Worship, 11, purse, () => true, cost => purse -= cost) &&
+            Check.True(book.Fund(Office.Worship, 11, purse, settle) &&
                 purse == 0 && book.FundYear == 11 && book.FundMask == 8,
                 "An accepted proposal starts a fresh year of patronage");
         }

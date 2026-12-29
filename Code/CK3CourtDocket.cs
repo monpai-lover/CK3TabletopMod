@@ -335,17 +335,18 @@ namespace CK3TabletopMod
             if (d.Block != null) return d.Block;
             if (!quote.Equals(d) || d.People > seen.Length || d.People > people.Count) return Stale;
             for (int i = 0; i < d.People; i++) if (people[i].id != seen[i]) return Stale;
-            if (!view.Book.Rule(p, view.Year, seal)) return Stale;
+            if (!CK3CourtFunds.Settle(king, d.Gold, () =>
+            {
+                if (!view.Current(out Kingdom owner, out Actor payer) || owner != realm || payer != king) return false;
+                City city = World.world.cities.get(p.City);
+                if (!Local(realm, city)) return false;
+                for (int i = 0; i < d.People; i++) if (!Resident(city, people[i])) return false;
+                return view.Book.Rule(p, view.Year, seal);
+            }, people, d.People, d.PayEach)) return "本案未能交割，款项未动。请核对后再批。";
 
-            // In WorldBox money and loot are separate accounts. All transfers here
-            // use the same money balance shown in the court and in the native HUD.
-            if (d.Gold < 0) king.spendMoney(-d.Gold);
-            if (d.Gold > 0) king.addMoney(d.Gold);
             for (int i = 0; i < d.People; i++)
             {
                 Actor person = people[i];
-                if (d.PayEach < 0) person.spendMoney(-d.PayEach);
-                if (d.PayEach > 0) person.addMoney(d.PayEach);
                 if (d.XpEach > 0) person.addExperience(d.XpEach);
                 if (d.FoodPct > 0)
                 {
@@ -402,8 +403,16 @@ namespace CK3TabletopMod
             if (!current.Open) return current.Preview;
             if (!shown.SameAs(current)) return "受领人或拨款成效有变，请复核后再拨。此次未扣款。";
             string message = "本年此司已经获拨。";
-            if (!view.Book.Fund(office, view.Year, king.money,
-                () => Sponsor(office, realm, out message), king.spendMoney)) return message;
+            if (!view.Book.Fund(office, view.Year, king.money, price =>
+            {
+                message = "拨款未能交付，私库未动。";
+                return CK3CourtFunds.Settle(king, -price, () =>
+                {
+                    if (!view.Current(out Kingdom owner, out Actor payer) || owner != realm || payer != king ||
+                        !shown.SameAs(Proposal(office, realm))) return false;
+                    return Sponsor(office, realm, out message);
+                });
+            })) return message;
             string receipt = OfficeName(office) + "　私库 −" + cost + " 金　" + Folio.Short(message, 130);
             view.Book.Note(view.Year, Seal.Patron, receipt);
             reviewedFrame = -1;

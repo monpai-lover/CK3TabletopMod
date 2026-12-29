@@ -244,21 +244,20 @@ namespace CK3TabletopMod
                     (year > FundYear || (year == FundYear && (FundMask & (1 << (int)office)) == 0));
             }
 
-            // Beneficiaries may notify other windows before the debit. Do not let
-            // those callbacks promise the same coins to another office.
-            internal bool Fund(Office office, int year, int purse, Func<bool> accept, Action<int> debit)
+            // Reserve the slot while the payment and beneficiary are checked
+            // together. Reentrant UI callbacks cannot promise the same grant.
+            internal bool Fund(Office office, int year, int purse, Func<int, bool> settle)
             {
-                if (funding || accept == null || debit == null || !Available(office, year)) return false;
+                if (funding || settle == null || !Available(office, year)) return false;
                 int price = Prices[(int)office];
                 if (purse < price) return false;
                 funding = true;
                 try
                 {
-                    if (!accept()) return false;
+                    if (!settle(price)) return false;
                     if (FundYear != year) FundMask = 0;
                     FundYear = year;
                     FundMask |= 1 << (int)office;
-                    debit(price);
                     return true;
                 }
                 finally { funding = false; }

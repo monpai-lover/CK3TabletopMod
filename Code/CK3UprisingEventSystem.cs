@@ -15,8 +15,6 @@ namespace CK3TabletopMod
     // Apply the same ownership and treasury checks regardless of which UI is open.
     internal static class CK3UrgentDecision
     {
-        private static bool _transferring;
-
         internal static bool Ready
         {
             get
@@ -48,11 +46,6 @@ namespace CK3TabletopMod
         // balances. Check both ends before any all-or-nothing transfer.
         internal static bool TryPay(Kingdom from, Kingdom to, int amount, out string message)
         {
-            if (_transferring)
-            {
-                message = CK3InstitutionSystem.L("前笔款项正在交割，请稍后再试。", "Another payment is being processed.");
-                return false;
-            }
             Actor payer = CK3CourtAuthority.Ruler(from), recipient = CK3CourtAuthority.Ruler(to);
             if (payer == null || recipient == null || payer == recipient || amount <= 0)
             {
@@ -70,13 +63,11 @@ namespace CK3TabletopMod
                 message = CK3InstitutionSystem.L("对方私库已无余地，未扣金。", "The receiving treasury lacks room. No gold spent.");
                 return false;
             }
-            _transferring = true;
-            try
+            if (!CK3CourtFunds.Transfer(payer, recipient, amount, true))
             {
-                payer.spendMoney(amount);
-                recipient.addMoney(amount);
+                message = CK3InstitutionSystem.L("交割未完成，双方私库余额不变。", "Payment failed. Neither balance changed.");
+                return false;
             }
-            finally { _transferring = false; }
             message = string.Empty;
             return true;
         }
@@ -663,7 +654,12 @@ namespace CK3TabletopMod
                 Actor ruler = CK3CourtAuthority.Ruler(k);
                 if (ruler != null && ruler.money >= 35)
                 {
-                    ruler.spendMoney(35);
+                    if (!CK3CourtFunds.Settle(ruler, -35, () => CK3CourtAuthority.MayRule(k) &&
+                        PendingEvent == ev && Locate(ev, out _, out _)))
+                    {
+                        msg = "抚恤金尚未交付，已保留原奏。未支取私库或天命。";
+                        return false;
+                    }
                     msg = "私库支出 35 金，减税抚恤，平息了" + c.name + "的骚乱。";
                 }
                 else

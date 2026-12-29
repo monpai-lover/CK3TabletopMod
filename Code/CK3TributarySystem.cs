@@ -2058,8 +2058,8 @@ namespace CK3TabletopMod
                 float obRate = GetObligationRate(trib);
                 float effRate = isDj ? Mathf.Min(0.35f, obRate + 0.05f) : obRate;
                 int payment = Math.Max(1, Mathf.RoundToInt(gold * effRate));
-                trib.king.data.money -= payment;
-                if (heg.hasKing() && heg.king != null && heg.king.isAlive()) heg.king.data.money += payment;
+                payment = CK3CourtFunds.AnnualPayment(trib, heg, payment);
+                if (payment == 0) continue;
 
                 int prevP, prevG;
                 payersByLiege.TryGetValue(heg.id, out prevP);
