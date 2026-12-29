@@ -44,6 +44,7 @@ namespace CK3TabletopMod
             Run("De jure register and border tools", BorderTests.Run);
             Run("Court petitions", CourtTests.Run);
             Run("Treasury transactions", CourtFundsTests.Run);
+            Run("Court decrees, funding and succession", DecreeTests.Run);
             Run("Urgent cases and cooldowns", DispatchTests.Run);
             Run("Court calendar and treasury", CourtCalendarTests.Run);
             Run("Personal events and succession", LordEventTests.Run);

@@ -271,12 +271,24 @@ namespace CK3TabletopMod
             return red;
         }
 
+        // Resolve the ruler again at the point of payment. A kingdom can keep
+        // the same ID across succession, and a realm window can outlive a map.
+        private static bool CanSign(Kingdom k, Actor signer)
+        {
+            return signer != null && !CK3MapReplaySystem.IsReplaying &&
+                CK3CourtAuthority.Ruler(k) == signer && CK3CourtAuthority.CanSign(k, signer);
+        }
+
         public static bool TryIssueDecree(Kingdom k, int decreeType, out string msg)
         {
-            msg = string.Empty;
-            if (!Ready(k, issuing: true))
+            return TryIssueDecree(k, decreeType, CK3CourtAuthority.Ruler(k), out msg);
+        }
+
+        internal static bool TryIssueDecree(Kingdom k, int decreeType, Actor ruler, out string msg)
+        {
+            if (!Ready(k, issuing: true) || !CanSign(k, ruler))
             {
-                msg = CK3InstitutionSystem.L("当前国家无效，无法颁行诏令。", "Invalid kingdom.");
+                msg = CK3InstitutionSystem.L("请由本国在位君主颁令，君主更替后请重开内政。", "Only the current ruler may issue a decree. Reopen after succession.");
                 return false;
             }
             if (decreeType < 0 || decreeType >= DecreeTypeCount)
@@ -310,26 +322,38 @@ namespace CK3TabletopMod
             }
 
             int cost = GetIssueCostGold(decreeType);
-            Actor ruler = k.hasKing() && k.king != null && k.king.isAlive() ? k.king : null;
-            if (ruler != null && ruler.money < cost)
+            if (ruler.money < cost)
             {
                 msg = string.Format(
                     CK3InstitutionSystem.L("君主私库不足（颁行需 {0} 金，现有 {1} 金）。", "Insufficient treasury (need {0}g, have {1}g)."),
                     cost, ruler.money);
                 return false;
             }
-            if (ruler != null && cost > 0)
-            {
-                ruler.addLoot(-cost);
-            }
 
-            AllDecrees.Add(new ActiveDecreeRecord
+            MapStats map = _loadedMap;
+            SaveCustomData data = _loadedData;
+            long kingdomId = k.id;
+            bool lord = CK3LordPlaySystem.IsActive;
+            if (!CK3CourtFunds.Settle(ruler, -cost, () =>
             {
-                KingdomId = k.id,
-                Type = decreeType,
-                StartYear = curYear,
-                EndYear = curYear + DecreeDurationYears
-            });
+                // Native spending effects may change the current map or ruler.
+                if (!Ready(k, issuing: true) || !ReferenceEquals(map, _loadedMap) ||
+                    !ReferenceEquals(data, _loadedData) || Date.getCurrentYear() != curYear ||
+                    lord != CK3LordPlaySystem.IsActive || k.id != kingdomId || !CanSign(k, ruler) ||
+                    HasDecree(k, decreeType) || GetActiveDecrees(k).Count >= MaxDecrees) return false;
+                AllDecrees.Add(new ActiveDecreeRecord
+                {
+                    KingdomId = kingdomId,
+                    Type = decreeType,
+                    StartYear = curYear,
+                    EndYear = curYear + DecreeDurationYears
+                });
+                return true;
+            }))
+            {
+                msg = CK3InstitutionSystem.L("未能结算，诏令未颁行。请重新核对国库与君主。", "No decree issued. Recheck the ruler and treasury.");
+                return false;
+            }
 
             FlushToMapStats();
             CK3InstitutionSystem.NotifyExternalStateChanged();
@@ -347,32 +371,30 @@ namespace CK3TabletopMod
             return true;
         }
 
+        // Retain the immediate slot API for other callers. UI callbacks bind
+        // the exact record, so an expired row cannot revoke its successor.
         public static bool TryCancelDecree(Kingdom k, int slotIdx, out string msg)
         {
-            msg = string.Empty;
-            if (!Ready(k))
+            List<ActiveDecreeRecord> active = GetActiveDecrees(k);
+            return TryCancelDecree(k, slotIdx >= 0 && slotIdx < active.Count ? active[slotIdx] : null, out msg);
+        }
+
+        internal static bool TryCancelDecree(Kingdom k, ActiveDecreeRecord expected, out string msg)
+        {
+            return TryCancelDecree(k, expected, CK3CourtAuthority.Ruler(k), out msg);
+        }
+
+        internal static bool TryCancelDecree(Kingdom k, ActiveDecreeRecord expected, Actor signer, out string msg)
+        {
+            if (!Ready(k) || !CanSign(k, signer))
             {
-                msg = CK3InstitutionSystem.L("国家无效。", "Invalid kingdom.");
+                msg = CK3InstitutionSystem.L("请由本国在位君主撤回诏令。", "Only the current ruler may revoke a decree.");
                 return false;
             }
-            int curYear = Date.getCurrentYear();
-            int foundIdx = -1;
-            int seen = 0;
-            for (int i = 0; i < AllDecrees.Count; i++)
+            int foundIdx = expected == null ? -1 : AllDecrees.IndexOf(expected);
+            if (foundIdx < 0 || expected.KingdomId != k.id || expected.EndYear <= Date.getCurrentYear())
             {
-                ActiveDecreeRecord r = AllDecrees[i];
-                if (r == null || r.KingdomId != k.id || r.EndYear <= curYear) continue;
-                if (seen == slotIdx)
-                {
-                    foundIdx = i;
-                    break;
-                }
-                seen++;
-            }
-
-            if (foundIdx < 0)
-            {
-                msg = CK3InstitutionSystem.L("未找到对应槽位的诏令。", "Decree slot not found.");
+                msg = CK3InstitutionSystem.L("原诏令已变更或到期，请重新核对。", "This decree changed or expired. Recheck the list.");
                 return false;
             }
 
@@ -418,14 +440,20 @@ namespace CK3TabletopMod
                     continue;
                 }
 
-                if (curYear < r.StartYear) continue;
+                // Decrees begin now, but settle the first full year at start + 1.
+                // An order placed partway through the queue gets no retroactive tick.
+                if (curYear <= r.StartYear) continue;
+                if (curYear > r.EndYear)
+                {
+                    AllDecrees.RemoveAt(i);
+                    continue;
+                }
 
                 // The culture stage follows this one and can be separated by
                 // a save. Keep the final interval until the next annual sweep.
                 // Expired entries already take no slot and grant no live perks.
                 if (r.Type == DecreeIntegration)
                 {
-                    if (curYear > r.EndYear) AllDecrees.RemoveAt(i);
                     if (curYear != r.EndYear) continue;
                 }
                 else ApplyYearlyDecreeEffect(k, r.Type);
@@ -457,7 +485,7 @@ namespace CK3TabletopMod
 
         private static void ApplyYearlyDecreeEffect(Kingdom k, int decreeType)
         {
-            Actor ruler = k.hasKing() && k.king != null && k.king.isAlive() ? k.king : null;
+            Actor ruler = CK3CourtAuthority.Ruler(k);
 
             switch (decreeType)
             {
@@ -497,7 +525,9 @@ namespace CK3TabletopMod
                     if (ruler != null && ruler.money > 0)
                     {
                         int upkeep = Math.Min(8, ruler.money);
-                        ruler.addLoot(-upkeep);
+                        // Native loot and spendable money are separate balances.
+                        if (!CK3CourtFunds.Settle(ruler, -upkeep, () => CK3CourtAuthority.Ruler(k) == ruler))
+                            break;
                     }
                     AdjustMandate(k, 2);
                     if (k.cities != null)

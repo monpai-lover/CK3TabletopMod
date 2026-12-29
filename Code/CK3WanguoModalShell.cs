@@ -3441,16 +3441,17 @@ namespace CK3TabletopMod
                 () => { Close(); CK3CourtWindow.OpenCaptives(k); }, flexW: 1f);
 
             // 3-Slot Royal Decrees
+            Actor decreeSigner = CK3CourtAuthority.Ruler(k);
             List<ActiveDecreeRecord> decs = CK3DecreeSystem.GetActiveDecrees(k);
             RectTransform decBox = CreateSectionPanel(left, string.Format("■ 朝廷诏令（已颁行 {0}/{1} 槽 · 5 年国策）", decs.Count, CK3DecreeSystem.MaxDecrees));
             int curYear = Date.getCurrentYear();
             for (int i = 0; i < decs.Count; i++)
             {
-                int slot = i;
+                ActiveDecreeRecord decree = decs[i];
                 RectTransform dr = CreateTableRow(decBox, i);
                 CreateText(dr, string.Format("◆ {0}（余 {1} 年）", CK3DecreeSystem.DecreeLabel(decs[i].Type), decs[i].YearsLeft(curYear)), 12, CK3WanguoTheme.ColGold, TextAnchor.MiddleLeft)
                     .gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-                CreateBtn(dr, "撤回", 48f, 22f, false, true, () => { string m; CK3DecreeSystem.TryCancelDecree(k, slot, out m); ShowToast(m); RebuildModal(); });
+                CreateBtn(dr, "撤回", 48f, 22f, false, true, () => { string m; CK3DecreeSystem.TryCancelDecree(k, decree, decreeSigner, out m); ShowToast(m); RebuildModal(); });
             }
             RectTransform dIssueRow = CreateHRow(decBox, 4f);
             for (int dt = 0; dt < CK3DecreeSystem.DecreeTypeCount; dt++)
@@ -3459,7 +3460,7 @@ namespace CK3TabletopMod
                 bool active = CK3DecreeSystem.HasDecree(k, dt);
                 CreateBtn(dIssueRow, CK3DecreeSystem.DecreeLabel(dt), 0f, 26f, active, false, () =>
                 {
-                    string m; CK3DecreeSystem.TryIssueDecree(k, capDt, out m); ShowToast(m); RebuildModal();
+                    string m; CK3DecreeSystem.TryIssueDecree(k, capDt, decreeSigner, out m); ShowToast(m); RebuildModal();
                 }, flexW: 1f);
             }
 

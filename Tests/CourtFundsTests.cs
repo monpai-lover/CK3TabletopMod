@@ -18,7 +18,7 @@ namespace CK3TabletopMod
 {
     internal sealed class ActorData { internal int money; }
     internal sealed class Tile { internal object zone = new object(); }
-    internal sealed class Actor
+    internal sealed partial class Actor
     {
         internal long id;
         internal Kingdom kingdom;
@@ -33,12 +33,12 @@ namespace CK3TabletopMod
         internal void spendMoney(int n) { if (!refuse) data.money -= n; after?.Invoke(); }
     }
 
-    internal sealed class Kingdom
+    public sealed partial class Kingdom
     {
         internal long id;
         internal Actor king;
         internal bool wild;
-        internal object data = new object();
+        internal KingdomData data = new KingdomData();
         internal bool isCiv() => true;
         internal bool isAlive() => true;
         internal bool isRekt() => false;
@@ -50,14 +50,14 @@ namespace CK3TabletopMod
         internal T get(long id) => TryGetValue(id, out var value) ? value : null;
     }
 
-    internal sealed class World
+    internal sealed partial class World
     {
         internal static World world;
         internal Registry<Actor> units = new Registry<Actor>();
         internal Registry<Kingdom> kingdoms = new Registry<Kingdom>();
     }
 
-    internal static class CK3LordPlaySystem
+    internal static partial class CK3LordPlaySystem
     {
         internal static bool IsActive;
         internal static Actor Player;

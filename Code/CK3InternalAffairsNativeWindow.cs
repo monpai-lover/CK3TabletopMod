@@ -210,6 +210,7 @@ namespace CK3TabletopMod
             // =================================================================
             // 0B. 朝廷诏令 (3 槽 · 5 年期长期国策，直接取自《萬國沙盤》詔令系统！)
             // =================================================================
+            Actor decreeSigner = CK3CourtAuthority.Ruler(k);
             List<ActiveDecreeRecord> activeDecrees = CK3DecreeSystem.GetActiveDecrees(k);
             int curYearNow = Date.getCurrentYear();
             CK3DeJureNativeWindow.CreateFlankedSectionTitle(_contentRoot,
@@ -228,7 +229,6 @@ namespace CK3TabletopMod
                 for (int di = 0; di < activeDecrees.Count; di++)
                 {
                     ActiveDecreeRecord dr = activeDecrees[di];
-                    int slotIdx = di;
                     RectTransform dRow = CK3DeJureNativeWindow.CreateHRow(decBox, 2f);
                     CK3DeJureNativeWindow.CreateText(dRow,
                         string.Format("📜 {0}（余 {1} 年）· {2}", CK3DecreeSystem.DecreeLabel(dr.Type), dr.YearsLeft(curYearNow), CK3DecreeSystem.DecreeDesc(dr.Type)),
@@ -237,7 +237,7 @@ namespace CK3TabletopMod
                     CK3DeJureNativeWindow.CreateButton(dRow, CK3InstitutionSystem.L("废止", "End"), 30f, 14f, () =>
                     {
                         string cm;
-                        CK3DecreeSystem.TryCancelDecree(k, slotIdx, out cm);
+                        CK3DecreeSystem.TryCancelDecree(k, dr, decreeSigner, out cm);
                         Toast(cm);
                         RebuildContent(false);
                     });
@@ -258,7 +258,7 @@ namespace CK3TabletopMod
                     CK3DeJureNativeWindow.CreateToggleButton(targetRow, lbl, has, 15f, () =>
                     {
                         string dm;
-                        CK3DecreeSystem.TryIssueDecree(k, dtype, out dm);
+                        CK3DecreeSystem.TryIssueDecree(k, dtype, decreeSigner, out dm);
                         Toast(dm);
                         RebuildContent(false);
                     });
