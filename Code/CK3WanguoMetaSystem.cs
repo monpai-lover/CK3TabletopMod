@@ -728,9 +728,7 @@ namespace CK3TabletopMod
                     {
                         Culture c = list[i];
                         if (c == null || !c.isAlive()) continue;
-                        WanguoCultureRecord rec = GetOrCreateCulture(c);
-                        if (rec == null) continue;
-                        SyncCultureRecordLive(c, rec);
+                        GetOrCreateCulture(c);
                     }
                 }
 
@@ -984,6 +982,16 @@ namespace CK3TabletopMod
             return rec;
         }
 
+        // YearlyTick and the culture window refresh live population statistics. Reading a
+        // tradition for each city, tax or diplomatic pair must not rescan all those cities.
+        internal static WanguoCultureRecord GetCultureForExchange(Culture c)
+        {
+            if (c == null || c.data == null) return null;
+            EnsureLoaded();
+            WanguoCultureRecord rec;
+            return Cultures.TryGetValue(c.id, out rec) && rec != null ? rec : GetOrCreateCulture(c);
+        }
+
         public static WanguoCultureRecord GetOrCreateCulture(Culture c)
         {
             if (c == null || c.data == null) return null;
@@ -1200,17 +1208,20 @@ namespace CK3TabletopMod
             WanguoLanguageRecord self = GetOrCreateLanguage(l);
             if (self == null) return false;
 
-            WanguoLanguageRecord topRec = null;
+            // Include the current language in the ranking. Otherwise the leading
+            // language adopts the runner-up's script on every "unification".
+            WanguoLanguageRecord topRec = self;
             List<Language> all = World.world.languages.list;
+            if (all == null) { msg = "暂无通用文可供采用。"; return false; }
             for (int i = 0; i < all.Count; i++)
             {
                 Language other = all[i];
                 if (other == null || !other.isAlive() || other.id == l.id) continue;
                 WanguoLanguageRecord oRec = GetOrCreateLanguage(other);
                 if (oRec == null) continue;
-                if (topRec == null || oRec.LinguaFrancaRank < topRec.LinguaFrancaRank) topRec = oRec;
+                if (oRec.LinguaFrancaRank < topRec.LinguaFrancaRank) topRec = oRec;
             }
-            if (topRec == null || string.Equals(topRec.ScriptName, self.ScriptName, StringComparison.Ordinal))
+            if (string.Equals(topRec.ScriptName, self.ScriptName, StringComparison.Ordinal))
             {
                 msg = string.Format("【{0}】已采用世界最通行文字「{1}」，无需改换书体。", self.Name, self.ScriptName);
                 return false;
@@ -1303,7 +1314,7 @@ namespace CK3TabletopMod
                 Culture kCult = k.getCulture();
                 if (kCult == null || !kCult.isAlive()) continue;
 
-                WanguoCultureRecord kCRec = GetOrCreateCulture(kCult);
+                WanguoCultureRecord kCRec = GetCultureForExchange(kCult);
                 Language kLang = k.getLanguage();
                 WanguoLanguageRecord kLRec = (kLang != null && kLang.isAlive()) ? GetOrCreateLanguage(kLang) : null;
                 int policy = GetEthnicPolicy(k);
@@ -1413,7 +1424,7 @@ namespace CK3TabletopMod
             Culture cult = k.getCulture();
             if (cult != null && cult.isAlive())
             {
-                WanguoCultureRecord cr = GetOrCreateCulture(cult);
+                WanguoCultureRecord cr = GetCultureForExchange(cult);
                 if (cr != null)
                 {
                     if (cr.EthosIdx == 0 || cr.EthosIdx == 3) bonus += 1; // 礼乐文治 / 官僚集权
@@ -1438,7 +1449,7 @@ namespace CK3TabletopMod
             Culture cult = k.getCulture();
             if (cult != null && cult.isAlive())
             {
-                WanguoCultureRecord cr = GetOrCreateCulture(cult);
+                WanguoCultureRecord cr = GetCultureForExchange(cult);
                 if (cr != null)
                 {
                     if (cr.EthosIdx == 2) mul += 0.15f; // 商贸通海
@@ -1482,7 +1493,7 @@ namespace CK3TabletopMod
             Culture cult = k.getCulture();
             if (cult != null && cult.isAlive())
             {
-                WanguoCultureRecord cr = GetOrCreateCulture(cult);
+                WanguoCultureRecord cr = GetCultureForExchange(cult);
                 if (cr != null)
                 {
                     if (cr.EthosIdx == 1) mul += 0.18f;      // 尚武兵家
@@ -1515,7 +1526,7 @@ namespace CK3TabletopMod
 
             Culture kCult = k.getCulture();
             Culture cCult = c.getCulture();
-            WanguoCultureRecord kCRec = (kCult != null && kCult.isAlive()) ? GetOrCreateCulture(kCult) : null;
+            WanguoCultureRecord kCRec = (kCult != null && kCult.isAlive()) ? GetCultureForExchange(kCult) : null;
             int policy = GetEthnicPolicy(k);
 
             // 1. Ethnicity & Cultural Sphere Affinity + Ethnic Policy
@@ -1621,8 +1632,7 @@ namespace CK3TabletopMod
             // 1. Cultural Circle Affinity (when cultures differ)
             Culture ca = ka.getCulture();
             Culture cb = kb.getCulture();
-            WanguoCultureRecord cra = (ca != null && ca.isAlive()) ? GetOrCreateCulture(ca) : null;
-            WanguoCultureRecord crb = (cb != null && cb.isAlive()) ? GetOrCreateCulture(cb) : null;
+            WanguoCultureRecord cra = (ca != null && ca.isAlive()) ? GetCultureForExchange(ca) : null;
             if (ca != null && cb != null && ca != cb)
             {
                 int sa = CK3DynastySystem.GetOrAssignCultureNamingStyle(ca, ka);
@@ -1868,7 +1878,7 @@ namespace CK3TabletopMod
             }
 
             string oldScript = rec.ScriptName;
-            int s = Mathf.Clamp(rec.NamingStyle, 0, CK3DynastySystem.StyleCount - 1);
+            int s = ScriptStyle(rec);
             if (string.IsNullOrEmpty(rec.ParentScript))
             {
                 rec.ParentScript = oldScript;
@@ -2660,7 +2670,21 @@ namespace CK3TabletopMod
             }
         }
 
-        private static int ComputeLanguageLiteracy(Language l, WanguoLanguageRecord rec)
+        // A language keeps its grammar when borrowing a different writing system.
+        internal static int ScriptStyle(WanguoLanguageRecord rec)
+        {
+            if (rec == null) return 0;
+            if (!string.IsNullOrEmpty(rec.ScriptName))
+            {
+                for (int i = 0; i < NativeScripts.Length; i++)
+                    if (rec.ScriptName == NativeScripts[i].Name ||
+                        rec.ScriptName.EndsWith(ReformedScriptNames[i], StringComparison.Ordinal))
+                        return i;
+            }
+            return Mathf.Clamp(rec.NamingStyle, 0, NativeScripts.Length - 1);
+        }
+
+        internal static int ComputeLanguageLiteracy(Language l, WanguoLanguageRecord rec)
         {
             int s = Mathf.Clamp(rec.NamingStyle, 0, CK3DynastySystem.StyleCount - 1);
             int baseLit = NativeScripts[s].BaseLiteracy;
@@ -2689,7 +2713,8 @@ namespace CK3TabletopMod
             }
             ranked.Sort(delegate (KeyValuePair<WanguoLanguageRecord, int> a, KeyValuePair<WanguoLanguageRecord, int> b)
             {
-                return b.Value.CompareTo(a.Value);
+                int byScore = b.Value.CompareTo(a.Value);
+                return byScore != 0 ? byScore : a.Key.LanguageId.CompareTo(b.Key.LanguageId);
             });
             for (int i = 0; i < ranked.Count; i++)
             {
@@ -2758,7 +2783,7 @@ namespace CK3TabletopMod
                 : 75;
         }
 
-        private static void AddMetaEvent(List<WanguoMetaEvent> list, int year, string kind, string summary, long relId)
+        internal static void AddMetaEvent(List<WanguoMetaEvent> list, int year, string kind, string summary, long relId)
         {
             if (list == null) return;
             list.Add(new WanguoMetaEvent
