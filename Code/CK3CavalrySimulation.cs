@@ -60,10 +60,12 @@ namespace CK3TabletopMod
                 Unbind(m);
                 if (horse.is_moving) horse.stopMovement();
             }
-            if (m.Riding && (!Grounded(m.Owner) || !Grounded(horse)))
+            bool recoil = m.Riding && m.Owner.under_forces && m.Owner.velocity_speed <= 1.25f &&
+                m.Owner.position_height <= 1.5f && OnLand(m.Owner);
+            if (m.Riding && ((!recoil && !Grounded(m.Owner)) || !Grounded(horse)))
             {
-                // A boat, magnet, building or external force must never pull the
-                // other actor along or leave a speed modifier on the rider.
+                // A boat, magnet, building or heavy blow separates the pair.
+                // An ordinary melee hit interrupts a run but keeps the saddle.
                 SetMounted(m, false);
                 m.ChangedAt = -100;
             }
@@ -81,7 +83,8 @@ namespace CK3TabletopMod
             m.Speed = delta.magnitude / elapsed;
             if (m.Riding)
             {
-                if (now - m.ChangedAt >= Rules.MountTime)
+                if (recoil) m.Run.Interrupt();
+                else if (now - m.ChangedAt >= Rules.MountTime)
                     m.Run.Travel(delta.x, delta.y, elapsed, now);
                 Seat(m);
                 return;
@@ -91,7 +94,7 @@ namespace CK3TabletopMod
             m.FollowAt = now + .85 + (m.HorseId % 11) * .04;
             Actor owner = m.Owner;
             if (!Grounded(owner) || !Grounded(horse) || !horse.current_tile.isSameIsland(owner.current_tile)) return;
-            if (m.Issued && CanMeet(m, owner) && !owner.has_attack_target && owner.isWarrior())
+            if (AtlasReady && m.Issued && CanMeet(m, owner) && !owner.has_attack_target && owner.isWarrior())
             {
                 SetMounted(m, true);
                 return;
@@ -150,11 +153,16 @@ namespace CK3TabletopMod
                 // first and stop issuing if many unclaimed mounts already exist.
                 int loose = 0;
                 Mount m = null;
+                float closest = 15f * 15f;
                 foreach (Mount free in Stable)
                 {
                     if (!free.Issued || free.Owner != null || !free.Alive || free.Horse.isFavorite()) continue;
                     loose++;
-                    if (CanMeet(free, rider)) { m = free; break; }
+                    float squared = (free.Horse.current_position - rider.current_position).sqrMagnitude;
+                    if (squared > closest || !Grounded(free.Horse) ||
+                        !rider.current_tile.isSameIsland(free.Horse.current_tile)) continue;
+                    closest = squared;
+                    m = free;
                 }
                 if (m == null)
                 {
@@ -164,7 +172,9 @@ namespace CK3TabletopMod
                     if (m == null) continue;
                 }
                 Bind(m, rider);
-                SetMounted(m, true);
+                // A remount from a nearby battlefield walks to its new rider.
+                if (CanMeet(m, rider)) SetMounted(m, true);
+                else m.FollowAt = Now;
                 return;
             }
         }
@@ -180,9 +190,7 @@ namespace CK3TabletopMod
                 Mount m = Assignment(__instance);
                 if (m == null || !m.Riding || Now - m.ChangedAt < Rules.MountTime ||
                     !Grounded(__instance) || !Grounded(m.Horse)) return;
-                bool charge = __instance.has_attack_target && __instance._attack_asset != null &&
-                    __instance.hasMeleeAttack() && m.Run.Ready(Now);
-                pElapsed *= charge ? 1.95f : 1.55f;
+                pElapsed *= m.Charging(Now) ? 1.95f : 1.55f;
             }
         }
 

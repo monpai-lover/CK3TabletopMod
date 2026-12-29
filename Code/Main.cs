@@ -36,6 +36,7 @@ namespace CK3TabletopMod
             host.AddComponent<CK3EraAtmosphereController>();
             host.AddComponent<CK3InstitutionRuntime>();
             host.AddComponent<CK3InstitutionPanelUI>();
+            host.AddComponent<CK3GodPowers>();
             host.AddComponent<PaperMapRenderer>();
             host.AddComponent<CK3Terrain3DRenderer>();
             host.AddComponent<CK3Props3DRenderer>();

@@ -58,6 +58,14 @@ namespace CK3TabletopMod
             Check.True(run.InLine(1, 1, 7.6), "A fresh diagonal charge works after recovery");
             run.Interrupt();
             Check.True(!run.Ready(7.6), "External force cancels momentum");
+            run.Travel(1, 0, .15f, 8);
+            run.Travel(.8f, .6f, .15f, 8.15);
+            run.Travel(.28f, .96f, .15f, 8.30);
+            Check.True(!run.Ready(8.30), "Gentle steps around a tight curve do not form a straight charge");
+            run.Travel(float.NaN, 0, .15f, 8.45);
+            Check.Equal(0f, run.Distance, "An invalid position cannot transfer momentum");
+            run.Travel(1, 0, 0, 8.45);
+            Check.Equal(0f, run.Distance, "Zero-duration updates do not add momentum");
 
             // Every atlas row must actually visit every column, then either
             // loop cleanly or hold its last pose, independent of render speed.
@@ -79,6 +87,7 @@ namespace CK3TabletopMod
             Check.Equal(mount + 7, Rules.Frame(Clip.Mount, 0, true), "Dismount starts in the saddle");
             Check.Equal(mount, Rules.Frame(Clip.Mount, Rules.MountTime, true), "Dismount ends on foot");
             Check.Equal(95, Rules.Frame(Clip.Fall, 1), "The death pose is the last frame of the sheet");
+            Check.Equal(0, Rules.Frame(Clip.Idle, -.1), "Clock correction stays within the atlas");
         }
     }
 }

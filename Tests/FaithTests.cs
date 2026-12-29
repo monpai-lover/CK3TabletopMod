@@ -25,6 +25,8 @@ namespace CK3TabletopMod
             Check.Equal(7, charity.Income, "Bound the annual tithe even for a large community");
             Check.Equal(7, new Customs(doctrine, rules, 70, 20, int.MaxValue, true, Shrine.Home).Income, "Income cap");
             Check.Equal(4, charity.AnnualXp, "Translation improves annual teaching");
+            Check.Equal("译经", charity.Teaching, "The preview names the actual doctrine");
+            Check.Equal(9, charity.PilgrimXp, "A scholarly creed also improves pilgrimage");
             Check.Equal(2, charity.AnnualPeace, "Charity improves yearly relief");
             Check.Equal(9, charity.Cost(Rite.Alms), "Charity discounts alms");
             Check.Equal(9, charity.Relief, "Charity calms unrest");
@@ -39,6 +41,7 @@ namespace CK3TabletopMod
             var mission = new Customs(doctrine, rules, 30, 70, 99, false, Shrine.Home);
             Check.Equal(12, mission.Cost(Rite.Pilgrimage), "Pilgrim creed makes a journey cheaper");
             Check.Equal(6, mission.PilgrimXp, "Ordinary pilgrim lessons");
+            Check.True(mission.Teaching == null, "Changing doctrine also removes the obsolete bonus text");
             Check.Equal(4, mission.Listeners, "Zeal, doctrine, and preaching rule combine");
             Check.Equal(2, mission.Friction, "Intolerant conversions have a cost");
             Check.Equal(0, charity.Friction, "Tolerance prevents unrest");
@@ -57,6 +60,9 @@ namespace CK3TabletopMod
             Check.True(!fund.Advance(1, mission, 22, Shrine.Shared, 4), "Do not repeat this year's reward");
             Check.Equal(long.MaxValue, fund.Celebrant, "Ignore duplicate changes of officiant");
             Check.Equal(7, fund.Incense, "Only one year's donations");
+            Check.True(!ledger.CanGive(88, 0, fund, 1), "A stale court quote cannot predate the last census");
+            Check.True(!ledger.CanDonateThisYear(0, 1) && !ledger.CanDonateThisYear(88, -1),
+                "Invalid realms and years cannot contribute");
             Check.True(ledger.Give(88, 1, fund, 0), "A court may donate to a peaceful city");
             Check.Equal(19, fund.Incense, "Gift adds twelve offerings");
             Check.True(!ledger.Give(88, 1, ledger.Get(7), 8), "Switching state faith does not refresh a court grant");

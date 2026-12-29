@@ -19,6 +19,10 @@ namespace CK3TabletopMod
         private static readonly Dictionary<long, Mount> Horses = new Dictionary<long, Mount>();
         private static readonly Dictionary<long, Mount> Owners = new Dictionary<long, Mount>();
         private static readonly List<Mount> Stable = new List<Mount>();
+        private static readonly string[] NamesZh =
+            { "长风", "飞霜", "踏雪", "惊鸿", "映月", "朝雾", "流星", "落霞", "轻尘", "逐日", "追云", "铜铃" };
+        private static readonly string[] NamesEn =
+            { "Gale", "Frost", "Snowstep", "Heron", "Moonlight", "Mist", "Comet", "Dusk", "Dust", "Sunrise", "Cirrus", "Bell" };
         private static MapStats world;
         private static int armyIndex;
         private static double nextIssue;
@@ -34,6 +38,7 @@ namespace CK3TabletopMod
             internal double ChangedAt = -100, HitAt = -100, StrikeAt = -100, DeathAt = -1;
             internal double FollowAt, AgeAt;
             internal float Speed;
+            internal double DamageAt = -100, HighlightAt = -100;
 
             internal bool Alive
             {
@@ -42,6 +47,18 @@ namespace CK3TabletopMod
             internal bool HasOwner
             {
                 get { return Living(Owner) && Owner.id == OwnerId; }
+            }
+
+            internal bool Charging(double now)
+            {
+                return Riding && Owner.has_attack_target && Owner._attack_asset != null &&
+                    Owner.hasMeleeAttack() && Run.Ready(now);
+            }
+
+            internal bool DrawPair(double now)
+            {
+                return (Riding || now - ChangedAt < Rules.MountTime) && Alive && HasOwner &&
+                    Owner.is_visible && !Owner.isInsideSomething();
             }
         }
 
@@ -54,15 +71,20 @@ namespace CK3TabletopMod
 
         private static bool Land(WorldTile tile)
         {
-            if (tile == null || tile.Type == null) return false;
+            if (tile == null || tile.region == null || tile.Type == null) return false;
             TileTypeBase type = tile.Type;
             return type.ground && !type.liquid && !type.ocean && !type.block && !type.lava;
         }
 
+        private static bool OnLand(Actor a)
+        {
+            return !a.isInsideSomething() && !a.isInAir() && !a.is_immovable &&
+                !a.is_unconscious && !a.is_ai_frozen && Land(a.current_tile);
+        }
+
         private static bool Grounded(Actor a)
         {
-            return !a.isInsideSomething() && !a.isInAir() && !a.under_forces && a.position_height <= 0 &&
-                !a.is_immovable && !a.is_unconscious && !a.is_ai_frozen && Land(a.current_tile);
+            return !a.under_forces && a.position_height <= 0 && OnLand(a);
         }
 
         internal static bool Eligible(Actor a)
@@ -102,6 +124,17 @@ namespace CK3TabletopMod
                 m.Alive && m.HasOwner && m.Riding ? m.Owner : null;
         }
 
+        // A mounted horse and its rider share a tile. Whichever actor the
+        // picker hit, a single click should expose the same dismount button.
+        [HarmonyPatch(typeof(SelectedUnit), nameof(SelectedUnit.select))]
+        private static class SelectRider
+        {
+            private static void Prefix(ref Actor pActor, bool pSetMainUnit)
+            {
+                if (pSetMainUnit && IsHorse(pActor)) pActor = GetRider(pActor) ?? pActor;
+            }
+        }
+
         public static int CountMounted(Kingdom kingdom)
         {
             if (kingdom == null) return 0;
@@ -122,7 +155,7 @@ namespace CK3TabletopMod
             m = Assignment(actor);
             if (m == null) return L("未配马", "No mount");
             string state = !m.Riding ? L("已下马", "On foot") :
-                m.Run.Ready(Now) ? L("冲锋", "Charging") :
+                m.Charging(Now) ? L("冲锋", "Charging") :
                 m.Run.ReadyAt > Now ? L("回气", "Recovering") : L("骑乘", "Mounted");
             return state + " · " + m.Horse.getName() + " " + m.Horse.getHealth() + "/" + m.Horse.getMaxHealth();
         }
@@ -148,7 +181,8 @@ namespace CK3TabletopMod
             // This avoids scanning every person's custom data, even on a huge map.
             foreach (Actor horse in asset.units)
             {
-                if (!Living(horse) || !IsHorse(horse) || Horses.ContainsKey(horse.id)) continue;
+                if (!Living(horse) || !IsHorse(horse) || Horses.ContainsKey(horse.id) ||
+                    World.world.units.get(horse.id) != horse) continue;
                 Mount m = Track(horse);
                 long ownerId, horseId;
                 horse.data.get(OwnerKey, out ownerId, 0L);
@@ -160,7 +194,7 @@ namespace CK3TabletopMod
                     {
                         Bind(m, owner);
                         horse.data.get(MountedKey, out m.Riding, false);
-                        m.Riding = m.Riding && CanMeet(m, owner);
+                        m.Riding = m.Riding && AtlasReady && CanMeet(m, owner);
                         if (m.Riding) Seat(m);
                         else horse.data.removeBool(MountedKey);
                         continue;
@@ -286,7 +320,8 @@ namespace CK3TabletopMod
                 message = L("无法牵出战马。", "Could not bring out a warhorse.");
                 return null;
             }
-            horse.setName(L("战马", "Warhorse") + " " + horse.id, false);
+            int name = (int)(horse.id % NamesZh.Length);
+            horse.setName(L(NamesZh[name], NamesEn[name]), false);
             Mount m = Track(horse);
             m.Issued = issued;
             if (issued) horse.data.set(AutoKey, true);
@@ -319,9 +354,16 @@ namespace CK3TabletopMod
                 message = L("已召回坐骑。", "Your horse has returned.");
                 return true;
             }
-            m = Nearby(rider) ?? Spawn(Beside(rider), false, out message);
+            m = Nearby(rider);
+            if (m == null && rider.has_attack_target)
+            {
+                message = L("交战时只能骑附近已有的战马。", "In combat, mount a horse already within reach.");
+                return false;
+            }
+            if (m == null) m = Spawn(Beside(rider), false, out message);
             if (m == null) return false;
             Bind(m, rider);
+            ManualOrder(m);
             message = L("战马已配给此人。", "The horse is assigned to this rider.");
             return true;
         }
@@ -350,6 +392,7 @@ namespace CK3TabletopMod
                 return false;
             }
             if (m.Owner == null) Bind(m, rider);
+            ManualOrder(m);
             SetMounted(m, true);
             message = L("已上马。直线助跑三格后，正面近战命中可击飞敌军步兵。", "Mounted. Ride forward three tiles and hit enemy infantry head-on to launch them.");
             return true;
@@ -365,11 +408,17 @@ namespace CK3TabletopMod
                 return false;
             }
             SetMounted(m, false);
-            // Manual orders take precedence over future automatic musters.
-            m.Issued = false;
-            m.Horse.data.removeBool(AutoKey);
+            ManualOrder(m);
             message = L("已下马，战马会跟随主人。", "Dismounted. The horse will follow its owner.");
             return true;
+        }
+
+        private static void ManualOrder(Mount m)
+        {
+            // A horse explicitly claimed by the player leaves the army reserve.
+            if (!m.Issued) return;
+            m.Issued = false;
+            m.Horse.data.removeBool(AutoKey);
         }
 
         private static void SetMounted(Mount m, bool ride)

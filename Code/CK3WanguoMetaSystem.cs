@@ -1077,14 +1077,14 @@ namespace CK3TabletopMod
         {
             if (rec == null || rec.Doctrines == null) return "传统祭礼";
             List<string> tags = new List<string>(4);
-            if (rec.ToleranceScore >= 68) tags.Add("异教动荡-50%");
-            else if (rec.ToleranceScore <= 30) tags.Add("异教动荡+3");
+            if (rec.ToleranceScore >= 70) tags.Add("异教动荡仅+1");
+            else if (rec.ToleranceScore <= 30) tags.Add("异教动荡+8");
             if (HasReligionDoctrine(rec, "武僧修会")) tags.Add("兵额+15%");
             if (HasReligionDoctrine(rec, "圣战") || HasReligionDoctrine(rec, "牲祭")) tags.Add("兵额+10%");
-            if (HasReligionDoctrine(rec, "和平主义")) tags.Add("兵额-12% · 动荡-3");
+            if (HasReligionDoctrine(rec, "和平主义")) tags.Add("兵额-12%");
             if (HasReligionDoctrine(rec, "什一税") || HasReligionDoctrine(rec, "异教税")) tags.Add("税收+8%");
             if (HasReligionDoctrine(rec, "礼乐教化") || HasReligionDoctrine(rec, "神授君权")) tags.Add("天命稳固");
-            if (HasReligionDoctrine(rec, "行善济世")) tags.Add("动荡-2");
+            if (HasReligionDoctrine(rec, "行善济世") || HasReligionDoctrine(rec, "和平主义")) tags.Add("动荡-2");
             return tags.Count > 0 ? string.Join(" · ", tags.ToArray()) : "平稳教化";
         }
 
@@ -1203,6 +1203,7 @@ namespace CK3TabletopMod
 
         public static bool TryAdoptWorldLinguaFrancaScript(Language l, out string msg)
         {
+            if (!CK3ScriptWorkshop.CanPublish(l)) { msg = "领主只能改革本国官语的文字。"; return false; }
             msg = string.Empty;
             if (l == null || !l.isAlive() || World.world == null || World.world.languages == null) { msg = "语言对象无效"; return false; }
             WanguoLanguageRecord self = GetOrCreateLanguage(l);
@@ -1881,6 +1882,7 @@ namespace CK3TabletopMod
 
         public static bool TriggerScriptReform(Language l, out string msg)
         {
+            if (!CK3ScriptWorkshop.CanPublish(l)) { msg = "领主只能改革本国官语的文字。"; return false; }
             msg = string.Empty;
             if (l == null || !l.isAlive())
             {
@@ -2576,7 +2578,7 @@ namespace CK3TabletopMod
 
             // 1. Holy city: creator city if alive, else largest follower city
             City holy = (rec.HolyCityId > 0L && World.world.cities != null) ? World.world.cities.get(rec.HolyCityId) : null;
-            if (holy == null || !holy.isAlive())
+            if (holy == null || holy.isRekt() || holy.data == null || !holy.isAlive())
             {
                 City best = null;
                 int bestPop = -1;
@@ -2585,7 +2587,7 @@ namespace CK3TabletopMod
                     for (int i = 0; i < r.cities.Count; i++)
                     {
                         City c = r.cities[i];
-                        if (c != null && c.isAlive() && c.getPopulationPeople() > bestPop)
+                        if (c != null && c.data != null && !c.isRekt() && c.isAlive() && c.getPopulationPeople() > bestPop)
                         {
                             bestPop = c.getPopulationPeople();
                             best = c;
@@ -2602,7 +2604,7 @@ namespace CK3TabletopMod
             }
 
             // 2. See Realm (controlling kingdom of holy city or strongest follower kingdom)
-            Kingdom seeK = (holy != null && holy.isAlive() && holy.kingdom != null && holy.kingdom.isAlive() && holy.kingdom.isCiv())
+            Kingdom seeK = (holy != null && holy.isAlive() && holy.kingdom != null && !holy.kingdom.isRekt() && holy.kingdom.isAlive() && holy.kingdom.isCiv())
                 ? holy.kingdom : null;
             if (seeK == null && r.kingdoms != null)
             {
@@ -2610,7 +2612,7 @@ namespace CK3TabletopMod
                 for (int i = 0; i < r.kingdoms.Count; i++)
                 {
                     Kingdom k = r.kingdoms[i];
-                    if (k != null && k.isAlive() && k.isCiv() && k.getPopulationTotal() > bestP)
+                    if (k != null && !k.isRekt() && k.isAlive() && k.isCiv() && k.getPopulationTotal() > bestP)
                     {
                         bestP = k.getPopulationTotal();
                         seeK = k;
@@ -2673,7 +2675,8 @@ namespace CK3TabletopMod
 
         private static bool EligibleHead(Actor actor, Religion faith)
         {
-            return actor != null && actor.isAlive() && actor.isAdult() && actor.religion == faith;
+            return actor != null && actor.data != null && !actor.isRekt() && actor.isAlive() &&
+                actor.isAdult() && actor.religion == faith;
         }
 
         // A language keeps its grammar when borrowing a different writing system.

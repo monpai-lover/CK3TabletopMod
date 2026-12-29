@@ -24,7 +24,8 @@ namespace CK3TabletopMod
         internal struct Customs
         {
             internal readonly int Offerings, ShrineGift, HeadGift, Tithe;
-            internal readonly bool Scholars, Charitable, PilgrimFaith, Inclusive, KinOnly;
+            internal readonly bool Charitable, PilgrimFaith, Inclusive, KinOnly;
+            internal readonly string Teaching;
             internal readonly int Listeners, Friction;
 
             internal Customs(string[] doctrines, string[] rules, int tolerance, int zeal,
@@ -35,7 +36,8 @@ namespace CK3TabletopMod
                 ShrineGift = shrine == Shrine.Home ? 2 : shrine == Shrine.Shared ? 1 : 0;
                 HeadGift = freeAdults > 0 && hasHead ? 1 : 0;
                 Tithe = freeAdults > 0 && Slot(doctrines, 6) == "什一税" ? 1 : 0;
-                Scholars = text == "译经" || worship == "礼乐教化" || worship == "冥想" || spread == "典籍教化";
+                Teaching = text == "译经" ? text : worship == "礼乐教化" || worship == "冥想" ? worship :
+                    spread == "典籍教化" ? spread : null;
                 Charitable = worship == "行善济世";
                 PilgrimFaith = worship == "朝圣";
                 Inclusive = tolerance >= 70;
@@ -51,9 +53,9 @@ namespace CK3TabletopMod
             }
 
             internal int Income { get { return Offerings == 0 ? 0 : Offerings + ShrineGift + HeadGift + Tithe; } }
-            internal int AnnualXp { get { return Scholars ? 4 : 2; } }
+            internal int AnnualXp { get { return Teaching != null ? 4 : 2; } }
             internal int AnnualPeace { get { return Charitable ? 2 : 1; } }
-            internal int PilgrimXp { get { return Scholars ? 9 : 6; } }
+            internal int PilgrimXp { get { return Teaching != null ? 9 : 6; } }
             internal int Relief { get { return Charitable ? 9 : 6; } }
 
             internal int Cost(Rite rite)
@@ -120,11 +122,17 @@ namespace CK3TabletopMod
                 return fund;
             }
 
-            internal bool CanGive(long realm, int year, Treasury fund, int unrest)
+            internal bool CanDonateThisYear(long realm, int year)
             {
                 int last;
-                return realm > 0 && year >= 0 && (fund.Incense < Capacity || unrest > 0) &&
+                return realm > 0 && year >= 0 &&
                     (!Patrons.TryGetValue(realm, out last) || last < year);
+            }
+
+            internal bool CanGive(long realm, int year, Treasury fund, int unrest)
+            {
+                return CanDonateThisYear(realm, year) && year >= fund.LastYear &&
+                    (fund.Incense < Capacity || unrest > 0);
             }
 
             internal bool Give(long realm, int year, Treasury fund, int unrest)

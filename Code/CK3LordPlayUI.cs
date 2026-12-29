@@ -86,7 +86,7 @@ namespace CK3TabletopMod
                 CK3LordPlaySystem.ToggleLordMode();
             }
 
-            if (!CK3LordPlaySystem.IsActive) return;
+            if (!CK3LordPlaySystem.IsActive || CK3GodPowers.Editing) return;
 
             if (Input.GetKeyDown(KeyCode.Escape))
             {
@@ -192,7 +192,7 @@ namespace CK3TabletopMod
             _popoverRect = Rect.zero;
 
             if (CK3NativeEngine.IsActive || SmoothLoader.isLoading() || World.world == null || MapBox.width <= 0) return;
-            if (!TabletopConfig.Enabled || CK3WanguoModalShell.IsOpen) return;
+            if (!TabletopConfig.Enabled || CK3WanguoModalShell.IsOpen || CK3CourtWindow.Visible) return;
 
             EnsureStyles();
 
@@ -211,19 +211,21 @@ namespace CK3TabletopMod
             if (!CK3LordPlaySystem.IsActive) return;
 
             // 4. Center Modal: Hostage Emperor, Court Crisis, Faction Ultimatum, War Ultimatum, Succession, Event, or Stat Popover
-            if (CK3CourtDramaSystem.PendingPlayerHostageChoice != null)
+            Kingdom currentRealm = CK3LordPlaySystem.GetPlayerKingdom();
+            if (currentRealm == null) return;
+            if (CK3CourtDramaSystem.PendingPlayerHostageChoice?.HolderKingdomId == currentRealm.id)
             {
                 DrawHostageEmperorModal(CK3CourtDramaSystem.PendingPlayerHostageChoice);
             }
-            else if (CK3CourtDramaSystem.PendingPlayerCourtCrisis != null)
+            else if (CK3CourtDramaSystem.PendingPlayerCourtCrisis?.KingdomId == currentRealm.id)
             {
                 DrawCourtCrisisModal(CK3CourtDramaSystem.PendingPlayerCourtCrisis);
             }
-            else if (CK3TributarySystem.ActivePlayerFactionUltimatum != null)
+            else if (CK3TributarySystem.ActivePlayerFactionUltimatum?.LiegeId == currentRealm.id)
             {
                 DrawFactionUltimatumModal(CK3TributarySystem.ActivePlayerFactionUltimatum);
             }
-            else if (CK3WarSystem.PendingPlayerUltimatum != null)
+            else if (CK3WarSystem.PendingPlayerUltimatum?.TargetId == currentRealm.id)
             {
                 DrawUltimatumModal(CK3WarSystem.PendingPlayerUltimatum);
             }
@@ -503,6 +505,11 @@ namespace CK3TabletopMod
                 CK3LordPlaySystem.RulerLeadsArmy ? _btnActiveStyle : _btnStyle, GUILayout.Height(24f), GUILayout.Width(86f)))
             {
                 CK3LordPlaySystem.RulerLeadsArmy = !CK3LordPlaySystem.RulerLeadsArmy;
+            }
+            if (TabletopConfig.EnableInstitutions && CK3InstitutionSystem.Ready &&
+                GUILayout.Button(CK3CourtWindow.ButtonLabel(k), _btnActiveStyle, GUILayout.Height(24f), GUILayout.Width(70f)))
+            {
+                CK3CourtWindow.Open(k);
             }
             if (GUILayout.Button(_decisionsExpanded ? "收起决议 ▾" : "展开决议 ▴", _btnStyle, GUILayout.Height(24f), GUILayout.Width(80f)))
             {

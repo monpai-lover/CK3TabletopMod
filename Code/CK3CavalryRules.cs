@@ -19,6 +19,7 @@ namespace CK3TabletopMod
 
         internal static int Frame(Clip clip, double seconds, bool reverse = false)
         {
+            if (seconds < 0) seconds = 0;
             double frame;
             switch (clip)
             {
@@ -58,6 +59,7 @@ namespace CK3TabletopMod
             internal float Distance, X, Y;
             internal double ReadyAt;
             private double lastStep;
+            private float startX, startY;
 
             internal void Interrupt()
             {
@@ -84,7 +86,10 @@ namespace CK3TabletopMod
 
                 float length = (float)Math.Sqrt(squared);
                 float x = dx / length, y = dy / length;
-                if (X * x + Y * y < .68f) Interrupt();
+                // Compare both the previous heading and the heading at the
+                // start of the run. Repeated small turns must not arm a circle.
+                if (X * x + Y * y < .68f || startX * x + startY * y < .68f) Interrupt();
+                if (Distance == 0) { startX = x; startY = y; }
                 X = x;
                 Y = y;
                 Distance = Math.Min(2 * RunUp, Distance + length);

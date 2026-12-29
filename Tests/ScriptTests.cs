@@ -32,6 +32,7 @@ namespace CK3TabletopMod
             Check.Equal(45, press.Progress(2), "Paused work is retained");
             Check.True(press.Begin(2, 13), "Resume paused work");
             int topic;
+            Check.Equal(2, press.SponsorTopic, "Court quote gives priority to active title");
             Check.True(press.Sponsor(13, out topic), "Court may help");
             Check.Equal(2, topic, "Court honors the selected order");
             ScriptEdition saved = ScriptEdition.Read(press.Save(), 13);
@@ -44,6 +45,7 @@ namespace CK3TabletopMod
             Check.Equal(4, saved.PublishedMask, "Only the correct title is available to loan");
             Check.Equal(-1, saved.Active, "Completed jobs release their workshop");
             Check.True(!saved.Begin(2, 14), "Completed book cannot be reprinted for another bonus");
+            Check.Equal(0, saved.SponsorTopic, "An idle quote finds unfinished work, never a finished title");
             Check.True(saved.Sponsor(14, out topic), "Idle court commissions first unfinished work");
             Check.Equal(0, topic, "Idle order starts with the defense reader");
             Check.Equal(42, saved.Progress(0), "Resumed with previous work intact");
@@ -52,6 +54,32 @@ namespace CK3TabletopMod
             Check.Equal(7, saved.PublishedMask, "All editions now lendable");
             Check.Equal(9, saved.PublishedCount * ScriptEdition.LiteracyPerBook, "All literacy bonuses earned");
             Check.True(!saved.CanSponsor(17), "Completed library receives no more grants");
+            Check.Equal(-1, saved.SponsorTopic, "No completed title is quoted");
+
+            Check.Equal(0, ScriptEdition.WordAt(3, 0, 2, false), "Arabic starts at the right edge");
+            Check.Equal(0, ScriptEdition.WordAt(5, 0, 0, false), "Mongolian columns start at the left edge");
+            Check.Equal(2, ScriptEdition.ParallelWord(3, 4, 0, 0), "VSO opening verb maps to the SOV final verb");
+            for (int style = 0; style < CK3LanguageExamples.StyleCount; style++)
+            {
+                for (int title = 0; title < ScriptEdition.Count; title++)
+                {
+                    int mask = 0;
+                    var sample = CK3LanguageExamples.Get(style, title);
+                    for (int word = 0; word < 3; word++)
+                    {
+                        int shuffled = ScriptEdition.WordAt(style, title, word, true);
+                        mask |= 1 << shuffled;
+                        for (int local = 0; local < CK3LanguageExamples.StyleCount; local++)
+                        {
+                            int counterpart = ScriptEdition.ParallelWord(style, local, title, word);
+                            var own = CK3LanguageExamples.Get(local, title);
+                            Check.Equal(sample.Glosses[word], own.Glosses[counterpart],
+                                "A borrowed script compares the same meaning across different word orders");
+                        }
+                    }
+                    Check.Equal(7, mask, "All three word groups are selectable during proofing");
+                }
+            }
 
             foreach (string bad in new[] { null, "", "bad|line", "-1|0|0|0|0|0|5|-1", "1|3|0|0|0|0|5|-1",
                 "1|0|100|0|0|0|5|-1", "1|1|-1|0|0|0|5|-1", "1|2|0|101|0|0|5|-1", "1|2|0|0|0|8|5|-1",

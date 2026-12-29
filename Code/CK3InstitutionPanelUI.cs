@@ -113,6 +113,7 @@ namespace CK3TabletopMod
 
         public static bool IsPointerOverPanel()
         {
+            if (CK3GodPowers.OverEditor()) return true;
             if (Instance == null) return false;
             return Instance.CheckPointerOver();
         }

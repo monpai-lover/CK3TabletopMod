@@ -60,6 +60,7 @@ namespace CK3TabletopMod
 
         private static void ClearReader()
         {
+            generation++;
             ReleaseAtlas();
             readingLanguage = -1;
             readingScript = null;
@@ -74,16 +75,60 @@ namespace CK3TabletopMod
             proofing = false;
         }
 
-        private static bool Current(Language language, int topic)
+        // Bind every listener to a particular rendering, including the printed
+        // title and exercise it displayed. Native windows are pooled across tabs.
+        private static int generation;
+
+        private sealed class Reading
         {
-            return language != null && language.isAlive() && readingLanguage == language.id &&
-                selectedTopic == topic && World.world != null && World.world.languages != null &&
-                World.world.languages.get(language.id) == language;
+            internal readonly bool CanEdit;
+            private readonly Transform header;
+            private readonly Language language;
+            private readonly WanguoLanguageRecord record;
+            private readonly ScriptEdition press;
+            private readonly int issue, year, topic, active, progress;
+            private readonly Kingdom court;
+            private readonly UnityAction refresh;
+
+            internal Reading(Transform header, Language language, WanguoLanguageRecord record,
+                ScriptEdition press, UnityAction refresh)
+            {
+                this.header = header;
+                this.language = language;
+                this.record = record;
+                this.press = press;
+                this.refresh = refresh;
+                issue = ++generation;
+                topic = selectedTopic;
+                year = Date.getCurrentYear();
+                active = press != null ? press.Active : -1;
+                progress = press != null ? press.Progress(topic) : 0;
+                court = CK3LordPlaySystem.GetPlayerKingdom();
+                CanEdit = CanPublish(language);
+            }
+
+            internal UnityAction Bind(UnityAction action, bool edit = false)
+            {
+                return () =>
+                {
+                    if (issue != generation || header == null || !header.gameObject.activeInHierarchy ||
+                        !Live(language) || SelectedMetas.selected_language != language ||
+                        !ReferenceEquals(loadedStats, World.world.map_stats) || selectedTopic != topic) return;
+                    if (record.ScriptName != readingScript ||
+                        (edit && (!CanEdit || !CanPublish(language) || court != CK3LordPlaySystem.GetPlayerKingdom() ||
+                        year != Date.getCurrentYear() || press != Find(language.id) ||
+                        (press != null && (press.Active != active || press.Progress(topic) != progress)))))
+                        Page.Toast("刊坊或委印人已有变动，请核对新进度。");
+                    else
+                        action();
+                    refresh();
+                };
+            }
         }
 
         internal static void Build(Transform parent, Language language, WanguoLanguageRecord rec, UnityAction refresh)
         {
-            if (parent == null || language == null || rec == null || !language.isAlive()) return;
+            if (parent == null || refresh == null || !Live(language) || rec == null || rec.LanguageId != language.id) return;
             ScriptEdition press = Find(language.id);
             if (readingLanguage != language.id || readingScript != rec.ScriptName)
             {
@@ -91,28 +136,26 @@ namespace CK3TabletopMod
                 readingScript = rec.ScriptName;
                 SelectTopic(press != null && press.Active >= 0 ? press.Active : 0);
             }
-            if (press == null || !press.CanProof(selectedTopic)) proofing = false;
             RectTransform titles = Native.CreateHRow(parent, 3f);
+            Reading view = new Reading(titles, language, rec, press, refresh);
+            if (!view.CanEdit || press == null || !press.CanProof(selectedTopic)) proofing = false;
             for (int i = 0; i < Titles.Length; i++)
             {
                 int topic = i;
                 int percent = press != null ? press.Progress(topic) : 0;
                 string state = percent == 100 ? "已印" : press != null && press.Active == topic
                     ? "刻印 " + percent + "%" : percent > 0 ? "暂存 " + percent + "%" : "底本";
-                Page.Choice(titles, Titles[i] + "  ·  " + state, Page.Script, () =>
-                {
-                    SelectTopic(topic);
-                    refresh();
-                }, selectedTopic == i);
+                Page.Choice(titles, Titles[i] + "  ·  " + state, Page.Script,
+                    view.Bind(() => SelectTopic(topic)), selectedTopic == i);
             }
 
             int style = CK3WanguoMetaSystem.ScriptStyle(rec);
-            DrawCopybook(parent, language, rec, style, press, selectedTopic, refresh);
-            DrawOrders(parent, language, rec, press, selectedTopic, refresh);
+            DrawCopybook(parent, rec, style, press, selectedTopic, view);
+            DrawOrders(parent, language, rec, press, selectedTopic, view);
         }
 
-        private static void DrawCopybook(Transform parent, Language language, WanguoLanguageRecord rec, int style,
-            ScriptEdition press, int topic, UnityAction refresh)
+        private static void DrawCopybook(Transform parent, WanguoLanguageRecord rec, int style,
+            ScriptEdition press, int topic, Reading view)
         {
             int script = style == 0 && rec.ScriptName == "汉字" ? TraditionalHan : style;
             CK3LanguageExamples.Phrase phrase = CK3LanguageExamples.Get(style, topic);
@@ -151,27 +194,39 @@ namespace CK3TabletopMod
             RectTransform words = Native.CreateHRow(paper, 4f);
             for (int i = 0; i < 3; i++)
             {
-                int word = style == 3 ? 2 - i : i;
-                if (proofing) word = (word + 1 + topic % 2) % 3;
-                WordBlock(words, language, press, phrase, script, topic, word, refresh);
+                int word = ScriptEdition.WordAt(style, topic, i, proofing);
+                WordBlock(words, press, phrase, script, topic, word, view);
             }
 
             if (proofing)
             {
                 string tip = wrongWord >= 0 ? "这枚是「" + phrase.Glosses[wrongWord] + "」，再找找看。"
-                    : "点选字版校勘，每册首次校对成功可加 " + ScriptEdition.ProofPoints + " 点。";
+                    : "点选字版校勘，每册首次校对成功可加 " + Math.Min(ScriptEdition.ProofPoints, 100 - press.Progress(topic)) + " 点。";
                 PaperText(paper, tip, wrongWord >= 0 ? Theme.ColBookRubric : Theme.ColBookInkBody);
             }
             else
             {
                 PaperText(paper, "「" + phrase.Glosses[selectedWord] + "」  " + Marginalia[style * 3 + topic][selectedWord],
                     Theme.ColBookInkBody);
-                PaperText(paper, "点字版看释义  ·  版下为简式转写", Theme.ColBookInkMuted, 7);
+                if (style != rec.NamingStyle)
+                {
+                    int local = ScriptEdition.ParallelWord(style, rec.NamingStyle, topic, selectedWord);
+                    CK3LanguageExamples.Phrase home = CK3LanguageExamples.Get(rec.NamingStyle, topic);
+                    string modelName = CK3LanguageExamples.Model(rec.NamingStyle).Model;
+                    RectTransform pair = Native.CreateHRow(paper, 6f);
+                    PaperText(pair, "本语对读  ·  " + modelName + "范本", Theme.ColBookAzureInk);
+                    RectTransform original = Native.CreateVCol(pair, 0f, true);
+                    LayoutElement size = original.GetComponent<LayoutElement>();
+                    size.minWidth = size.preferredWidth = 60;
+                    Inscription(original, rec.NamingStyle, topic, local, Theme.ColBookInk, rec.NamingStyle == Mongolian ? 40f : 18f);
+                    PaperText(pair, home.Readings[local] + "  ·  " + home.Glosses[local], Theme.ColBookAzureInk);
+                }
+                PaperText(paper, atlas != null ? "点字版看释义  ·  版下为简式转写" : "点选转写看释义", Theme.ColBookInkMuted, 7);
             }
         }
 
-        private static void WordBlock(Transform row, Language language, ScriptEdition press,
-            CK3LanguageExamples.Phrase phrase, int script, int topic, int word, UnityAction refresh)
+        private static void WordBlock(Transform row, ScriptEdition press,
+            CK3LanguageExamples.Phrase phrase, int script, int topic, int word, Reading view)
         {
             bool selected = !proofing && selectedWord == word;
             RectTransform cell = Native.CreateVCol(row, 2f, true);
@@ -193,23 +248,21 @@ namespace CK3TabletopMod
             Color ink = selected ? Theme.ColBookBtnActiveFg : Theme.ColBookInk;
             Inscription(cell, script, topic, word, ink, script == Mongolian ? 46f : 18f);
             if (!proofing && atlas != null) PaperText(cell, phrase.Readings[word], ink);
-            button.onClick.AddListener(() =>
+            button.onClick.AddListener(view.Bind(() =>
             {
-                if (!Current(language, topic)) return;
                 if (!proofing) selectedWord = word;
-                else if (press != null && press == Find(language.id) && press.Proof(topic, word))
+                else if (press != null && press.Proof(topic, word))
                 {
                     proofing = false;
                     selectedWord = word;
-                    Page.Toast("校勘无误。" + Result(language, press, topic, Date.getCurrentYear()));
+                    Page.Toast("校勘无误。" + Result(SelectedMetas.selected_language, press, topic, Date.getCurrentYear()));
                 }
                 else wrongWord = word;
-                refresh();
-            });
+            }, proofing));
         }
 
         private static void DrawOrders(Transform parent, Language language, WanguoLanguageRecord rec,
-            ScriptEdition press, int topic, UnityAction refresh)
+            ScriptEdition press, int topic, Reading view)
         {
             int progress = press != null ? press.Progress(topic) : 0;
             bool active = press != null && press.Active == topic;
@@ -225,32 +278,29 @@ namespace CK3TabletopMod
                 int years = (100 - progress + pace - 1) / pace;
                 string timing = (active ? "刊刻中" : "开工后") + "每年 +" + pace + "，约需 " + years + " 年。";
                 Page.Body(orders, timing + (borrowed ? "已借同文字版，含 +6。" : "城邑与著书越多，刊刻越快。"));
-                if (!active && press != null && press.Active >= 0)
+                if (view.CanEdit && !active && press != null && press.Active >= 0)
                     Page.Body(orders, "改刻将暂停《" + Titles[press.Active] + "》，已有进度保留。", Page.Script);
 
                 RectTransform row = Native.CreateHRow(orders, 3f);
-                if (!TabletopConfig.EnableInstitutions)
-                    Page.Body(row, "启用制度系统后可刊刻。");
+                if (!view.CanEdit)
+                    Page.Body(row, "此处可对读。领主只能为本国官语开版和校勘。", Theme.ColMuted);
                 else if (!active)
                 {
                     string order = progress > 0 ? "接续刊刻" : press != null && press.Active >= 0 ? "改刻此册" : "开版刊刻";
-                    Page.Choice(row, order, Page.Script, () =>
+                    Page.Choice(row, order, Page.Script, view.Bind(() =>
                     {
-                        if (!Current(language, topic)) return;
                         ScriptEdition work = OpenPress(language);
                         if (work == null) Page.Toast("刊坊已满，无法开设新坊。");
                         else if (work.Begin(topic, Date.getCurrentYear())) Page.Toast("《" + Titles[topic] + "》已开版。");
-                        refresh();
-                    });
+                    }, true));
                 }
                 else if (press.CanProof(topic))
                 {
-                    Page.Choice(row, proofing ? "返回字帖" : "亲自校勘  + " + ScriptEdition.ProofPoints, Page.Script, () =>
+                    Page.Choice(row, proofing ? "返回字帖" : "亲自校勘  + " + Math.Min(ScriptEdition.ProofPoints, 100 - progress), Page.Script, view.Bind(() =>
                     {
                         proofing = !proofing;
                         wrongWord = -1;
-                        refresh();
-                    }, proofing);
+                    }, true), proofing);
                 }
                 else Page.Body(row, "此册已校勘，等待刊行。", Page.Script);
             }

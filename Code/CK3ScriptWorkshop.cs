@@ -31,7 +31,7 @@ namespace CK3TabletopMod
 
         internal static void EnsureLoaded()
         {
-            if (World.world == null || World.world.map_stats == null) return;
+            if (World.world == null || World.world.map_stats == null || SmoothLoader.isLoading()) return;
             MapStats stats = World.world.map_stats;
             if (ReferenceEquals(stats, loadedStats)) return;
             if (loadedStats != null) OnWorldCleared();
@@ -51,8 +51,7 @@ namespace CK3TabletopMod
 
         internal static void FlushToMapStats()
         {
-            if (World.world == null || World.world.map_stats == null) return;
-            EnsureLoaded();
+            if (World.world == null || loadedStats == null || !ReferenceEquals(World.world.map_stats, loadedStats)) return;
             if (loadedStats.custom_data == null) loadedStats.custom_data = new SaveCustomData();
             StringBuilder buffer = new StringBuilder();
             foreach (ScriptEdition edition in Presses.Values)
@@ -66,7 +65,11 @@ namespace CK3TabletopMod
         private static ScriptEdition Find(long languageId)
         {
             if (languageId <= 0 || World.world == null || World.world.map_stats == null) return null;
-            EnsureLoaded();
+            if (!ReferenceEquals(loadedStats, World.world.map_stats))
+            {
+                EnsureLoaded();
+                if (!ReferenceEquals(loadedStats, World.world.map_stats)) return null;
+            }
             ScriptEdition edition;
             return Presses.TryGetValue(languageId, out edition) ? edition : null;
         }
@@ -98,21 +101,68 @@ namespace CK3TabletopMod
             return edition != null && edition.Progress(topic) == 100;
         }
 
+        private static bool Live(Language language)
+        {
+            return TabletopConfig.Enabled && TabletopConfig.EnableInstitutions && !SmoothLoader.isLoading() &&
+                World.world != null && World.world.map_stats != null && World.world.languages != null &&
+                language != null && language.data != null && language.id > 0 && language.isAlive() &&
+                !language.isRekt() && World.world.languages.get(language.id) == language;
+        }
+
+        private static bool LiveRealm(Kingdom realm)
+        {
+            return World.world != null && World.world.kingdoms != null && realm != null &&
+                realm.data != null && realm.id > 0 && realm.isAlive() && !realm.isRekt() &&
+                realm.isCiv() && !realm.wild && World.world.kingdoms.get(realm.id) == realm;
+        }
+
+        // Free play may direct any workshop. A lord can inspect another
+        // language's readers, but only edit the court's current official tongue.
+        internal static bool CanPublish(Language language)
+        {
+            if (!Live(language)) return false;
+            if (!CK3LordPlaySystem.IsActive) return true;
+            Kingdom realm = CK3LordPlaySystem.GetPlayerKingdom();
+            return LiveRealm(realm) && realm.getLanguage() == language;
+        }
+
         private static Language PatronLanguage(Kingdom realm)
         {
-            if (!TabletopConfig.Enabled || !TabletopConfig.EnableInstitutions ||
-                World.world == null || World.world.map_stats == null ||
-                realm == null || !realm.isAlive()) return null;
+            if (!LiveRealm(realm) || SmoothLoader.isLoading() ||
+                (CK3LordPlaySystem.IsActive && CK3LordPlaySystem.GetPlayerKingdom() != realm)) return null;
             Language language = realm.getLanguage();
-            return language != null && language.id > 0 && language.isAlive() ? language : null;
+            return Live(language) ? language : null;
         }
 
         internal static bool CanSponsor(Kingdom realm)
         {
+            string preview, key;
+            return CanSponsor(realm, out preview, out key);
+        }
+
+        internal static bool CanSponsor(Kingdom realm, out string preview, out string key)
+        {
+            key = null;
             Language language = PatronLanguage(realm);
-            if (language == null) return false;
+            if (language == null) { preview = "尚无可委印的官方语言。"; return false; }
             ScriptEdition press = Find(language.id);
-            return press == null ? Presses.Count < Capacity : press.CanSponsor(Date.getCurrentYear());
+            if (press == null && Presses.Count >= Capacity)
+            {
+                preview = "刊坊已满，无法开设新坊。";
+                return false;
+            }
+            int topic = press != null ? press.SponsorTopic : 0;
+            if (topic < 0) { preview = "本语三册均已刊行。"; return false; }
+            if (press != null && !press.CanSponsor(Date.getCurrentYear()))
+            {
+                preview = "本语刊坊今年已受资助。";
+                return false;
+            }
+            int prior = press != null ? press.Progress(topic) : 0;
+            int next = Math.Min(100, prior + ScriptEdition.PatronPoints);
+            preview = "《" + Titles[topic] + "》" + prior + "% → " + next + "%";
+            key = language.id + "|" + topic;
+            return true;
         }
 
         // The calling court checks and pays the cost. This method only accepts
@@ -147,7 +197,7 @@ namespace CK3TabletopMod
             foreach (ScriptEdition edition in Presses.Values)
             {
                 Language language = World.world.languages.get(edition.LanguageId);
-                if (language == null || !language.isAlive())
+                if (language == null || !language.isAlive() || language.isRekt())
                 {
                     if (prune) Extinct.Add(edition.LanguageId);
                     continue;

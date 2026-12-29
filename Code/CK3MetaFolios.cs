@@ -126,6 +126,7 @@ namespace CK3TabletopMod
                 enabled: culture != null && culture.isAlive());
             CK3FolioUI.Choice(row, "宗教", CK3FolioUI.Faith, () => OpenReligion(faith),
                 enabled: faith != null && faith.isAlive());
+            CK3FolioUI.Choice(row, CK3CourtWindow.ButtonLabel(k), CK3FolioUI.Court, () => CK3CourtWindow.Open(k));
         }
 
         // Annual updates refresh only the open, relevant page, never an inactive vanilla tab.

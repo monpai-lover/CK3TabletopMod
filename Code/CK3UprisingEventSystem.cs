@@ -697,10 +697,10 @@ namespace CK3TabletopMod
             if (ult != null && !CK3LordPlaySystem.IsActive)
             {
                 Rect r = new Rect(14f, y, 248f, 30f);
-                CK3WanguoTheme.DrawPennantBadge(r, string.Format("◆ {0} 下达战书（按 F5 决断）", ult.SenderName), 0);
+                CK3WanguoTheme.DrawPennantBadge(r, string.Format("◆ {0} 下达战书（入宫裁决）", ult.SenderName), 0);
                 if (GUI.Button(r, GUIContent.none, GUIStyle.none))
                 {
-                    CK3LordPlaySystem.ToggleLordMode();
+                    CK3CourtWindow.OpenById(ult.TargetId);
                 }
                 y += 34f;
             }
@@ -709,10 +709,10 @@ namespace CK3TabletopMod
             if (fUlt != null && !CK3LordPlaySystem.IsActive)
             {
                 Rect r = new Rect(14f, y, 248f, 30f);
-                CK3WanguoTheme.DrawPennantBadge(r, string.Format("⚑ {0} 派系通牒（按 F5 决断）", fUlt.FactionName), 0);
+                CK3WanguoTheme.DrawPennantBadge(r, string.Format("⚑ {0} 派系通牒（入宫裁决）", fUlt.FactionName), 0);
                 if (GUI.Button(r, GUIContent.none, GUIStyle.none))
                 {
-                    CK3LordPlaySystem.ToggleLordMode();
+                    CK3CourtWindow.OpenById(fUlt.LiegeId);
                 }
                 y += 34f;
             }
@@ -721,10 +721,10 @@ namespace CK3TabletopMod
             if (hCh != null && !CK3LordPlaySystem.IsActive)
             {
                 Rect r = new Rect(14f, y, 248f, 30f);
-                CK3WanguoTheme.DrawPennantBadge(r, string.Format("👑 奉迎天子·{0}（按 F5 决断）", hCh.PuppetEmperorName), 0);
+                CK3WanguoTheme.DrawPennantBadge(r, string.Format("👑 奉迎天子·{0}（入宫裁决）", hCh.PuppetEmperorName), 0);
                 if (GUI.Button(r, GUIContent.none, GUIStyle.none))
                 {
-                    CK3LordPlaySystem.ToggleLordMode();
+                    CK3CourtWindow.OpenById(hCh.HolderKingdomId);
                 }
                 y += 34f;
             }
@@ -733,10 +733,10 @@ namespace CK3TabletopMod
             if (cEv != null && !CK3LordPlaySystem.IsActive)
             {
                 Rect r = new Rect(14f, y, 248f, 30f);
-                CK3WanguoTheme.DrawPennantBadge(r, string.Format("⚠ 权臣「{0}」谋变（按 F5 决断）", cEv.PlotterName), 0);
+                CK3WanguoTheme.DrawPennantBadge(r, string.Format("⚠ 权臣「{0}」谋变（入宫裁决）", cEv.PlotterName), 0);
                 if (GUI.Button(r, GUIContent.none, GUIStyle.none))
                 {
-                    CK3LordPlaySystem.ToggleLordMode();
+                    CK3CourtWindow.OpenById(cEv.KingdomId);
                 }
                 y += 34f;
             }

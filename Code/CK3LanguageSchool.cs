@@ -183,7 +183,9 @@ namespace CK3TabletopMod
 
         private static Lesson SponsorCandidate(Kingdom realm)
         {
-            if (!Ready() || realm == null || !realm.isAlive()) return null;
+            if (!Ready() || realm == null || !realm.isAlive() || realm.isRekt() || realm.data == null ||
+                World.world.kingdoms == null || World.world.kingdoms.get(realm.id) != realm ||
+                (CK3LordPlaySystem.IsActive && CK3LordPlaySystem.GetPlayerKingdom() != realm)) return null;
             EnsureLoaded();
             int year = Date.getCurrentYear();
             Lesson candidate = null;
@@ -200,7 +202,23 @@ namespace CK3TabletopMod
 
         internal static bool CanSponsor(Kingdom realm)
         {
-            return SponsorCandidate(realm) != null;
+            return CanSponsor(realm, out _, out _);
+        }
+
+        internal static bool CanSponsor(Kingdom realm, out string preview, out string key)
+        {
+            key = null;
+            preview = "请先在语言页为本国学员拜师。每名学员每年仅受助一次。";
+            Lesson course = SponsorCandidate(realm);
+            if (course == null) return false;
+            Actor pupil = FindSpeaker(course.Student);
+            Language language = FindLanguage(course.Target);
+            if (pupil == null || language == null) return false;
+            int after = Math.Min(100, course.Score + Ledger.SponsorGain);
+            preview = CK3FolioUI.Short(pupil.getName(), 8) + " 学" + CK3FolioUI.Short(language.name, 8) +
+                "　" + course.Score + "% → " + after + "%";
+            key = course.Student + "|" + course.Tutor + "|" + course.Native + "|" + course.Target;
+            return true;
         }
 
         // The court owns the payment. A student can receive support once per year.

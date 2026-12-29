@@ -223,7 +223,9 @@ namespace CK3TabletopMod
         private static Route CourtChoice(Kingdom realm)
         {
             Route best = default(Route);
-            if (!Ready() || !ValidRealm(realm) || realm.cities == null ||
+            if (!Ready() || !ValidRealm(realm) || realm.cities == null || World.world.kingdoms == null ||
+                World.world.kingdoms.get(realm.id) != realm ||
+                (CK3LordPlaySystem.IsActive && CK3LordPlaySystem.GetPlayerKingdom() != realm) ||
                 !ledger.CanSponsor(realm.id, Date.getCurrentYear())) return best;
             var network = new Network();
             for (int i = 0; i < realm.cities.Count; i++)
@@ -238,7 +240,23 @@ namespace CK3TabletopMod
 
         internal static bool CanSponsor(Kingdom realm)
         {
-            return CourtChoice(realm).Open;
+            return CanSponsor(realm, out _, out _);
+        }
+
+        internal static bool CanSponsor(Kingdom realm, out string preview, out string key)
+        {
+            key = null;
+            preview = "本年已聘师，或暂无通畅的传习路线。可在文化页查验受业城。";
+            Route route = CourtChoice(realm);
+            if (!route.Open) return false;
+            Lesson study = route.Study;
+            City city = World.world.cities.get(study.Town);
+            if (!ValidCity(city) || city.kingdom != realm) return false;
+            Lesson after = study.Advance(CourtProgress, Date.getCurrentYear());
+            preview = CK3FolioUI.Short(city.name, 8) + " 习「" + study.Tradition + "」　" +
+                study.Progress + "% → " + after.Progress + "%";
+            key = study.Town + "|" + study.Teacher + "|" + study.Host + "|" + study.Origin + "|" + study.Tradition;
+            return true;
         }
 
         // The court handles its own price. Re-select a live route before consuming the yearly grant.

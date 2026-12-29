@@ -77,7 +77,7 @@ namespace CK3TabletopMod
             }
 
             DeJureTitle title = CK3InstitutionSystem.GetDeJureTitle(tier, idx);
-            if (title == null) return;
+            if (title == null || title.ZoneCount == 0) return;
 
             _activeTier = tier;
             _activeIdx = idx;
@@ -513,6 +513,9 @@ namespace CK3TabletopMod
             // =================================================================
             RectTransform nameCard = CreateNativeBox(_contentRoot, 4, 3);
             CK3FolioUI.Body(nameCard, CK3InstitutionSystem.DescribeToponyms(tier, idx), ColCream, 7);
+            RectTransform landRow = CreateHRow(nameCard, 3f);
+            CreateButton(landRow, CK3InstitutionSystem.L("修界神力  ·  " + t.ZoneCount + " 格",
+                "Edit borders  ·  " + t.ZoneCount + " zones"), 0f, 18f, () => CK3GodPowers.Open(tier, idx), true);
             RectTransform renameRow = CreateHRow(nameCard, 3f);
             InputField nameInput = CreateInputField(renameRow, t.Named ? t.Name : string.Empty, 16f);
             CreateButton(renameRow, CK3InstitutionSystem.L("改名", "Rename"), 34f, 16f, () =>

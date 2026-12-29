@@ -94,7 +94,13 @@ namespace CK3TabletopMod
             long prevSelId = _selectedMetaId;
             MetaType prevSelType = _selectedMetaType;
             NanoObject sel = SelectedObjects.getSelectedNanoObject();
-            if (sel != null && !sel.isRekt())
+            int editIndex, editType;
+            if (CK3GodPowers.Selection(out editIndex, out editType))
+            {
+                _selectedMetaId = editIndex + 1;
+                _selectedMetaType = (MetaType)editType;
+            }
+            else if (sel != null && !sel.isRekt())
             {
                 _selectedMetaId = sel.id;
                 _selectedMetaType = sel.getMetaType();

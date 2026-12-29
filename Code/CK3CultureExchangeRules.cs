@@ -8,6 +8,8 @@ namespace CK3TabletopMod
     // A town can learn one local practice without replacing its people's identity or language.
     internal static partial class CK3CultureExchange
     {
+        internal const int CourtProgress = 25;
+
         internal enum Road { Border, Capital, Silk }
         internal enum Gift { Wheat, Bread, Peace, Coin, School, Drill, Interpreter }
 
@@ -212,7 +214,7 @@ namespace CK3TabletopMod
             {
                 funded = route.Study;
                 if (!route.Open || !CanSponsor(realm, year)) return false;
-                funded = funded.Advance(25, year);
+                funded = funded.Advance(CourtProgress, year);
                 Sponsored[realm] = year;
                 Studies[funded.Town] = funded;
                 if (funded.Learned && IsFocused(realm, funded.Town)) Focus.Remove(realm);

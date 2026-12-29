@@ -245,7 +245,7 @@ namespace CK3TabletopMod
         private static int _lastNamingCityCount = -1;
         private static int _lastNamingCultureCount = -1;
         private static int _lastNamingYear = -1;
-        private const int LastYearlyStage = 11;
+        private const int LastYearlyStage = 12;
         private static int _pendingYearlyStage;
         private static int _pendingYearlyDelta;
 
@@ -327,6 +327,8 @@ namespace CK3TabletopMod
             CK3UprisingEventSystem.OnWorldCleared();
             CK3WarSystem.OnWorldCleared();
             CK3DecreeSystem.OnWorldCleared();
+            CK3CourtWindow.Clear();
+            CK3CourtDocket.OnWorldCleared();
             CK3CourtDramaSystem.OnWorldCleared();
             CK3GrandStrategyExtras.OnWorldCleared();
             CK3HistoryBookSystem.OnWorldCleared();
@@ -386,6 +388,7 @@ namespace CK3TabletopMod
             _ready = _zoneDuchy != null && Duchies.Count > 0;
             CK3DynastySystem.OnWorldReadySync();
             CK3CourtDramaSystem.EnsureLoaded();
+            CK3CourtDocket.EnsureLoaded();
             CK3ScriptWorkshop.EnsureLoaded();
             CK3LanguageSchool.EnsureLoaded();
             CK3CultureExchange.EnsureLoaded();
@@ -499,6 +502,7 @@ namespace CK3TabletopMod
                 CK3WarSystem.FlushToMapStats();
                 CK3DecreeSystem.FlushToMapStats();
                 CK3CourtDramaSystem.FlushToMapStats();
+                CK3CourtDocket.FlushToMapStats();
                 CK3GrandStrategyExtras.FlushToMapStats();
                 CK3HistoryBookSystem.FlushToMapStats();
                 CK3MapReplaySystem.FlushToMapStats();
@@ -3408,8 +3412,12 @@ namespace CK3TabletopMod
                     case 10:
                         CK3FaithSystem.YearlyTick(_lastYear);
                         break;
+                    case 11:
+                        CK3CourtDocket.YearlyTick(_lastYear);
+                        break;
                     case LastYearlyStage:
                         CK3MetaWideWindowPatches.RefreshOpenFolio();
+                        CK3CourtWindow.Refresh();
                         break;
                 }
             }

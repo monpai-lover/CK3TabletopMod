@@ -78,6 +78,22 @@ namespace CK3TabletopMod
             return true;
         }
 
+        // The illustration is already shaped in writing order. The selectable
+        // blocks occupy screen columns, so reverse Arabic only at this boundary.
+        internal static int WordAt(int style, int topic, int column, bool shuffled)
+        {
+            int position = style == 3 ? 2 - column : column;
+            return shuffled ? (position + 1 + topic % 2) % 3 : position;
+        }
+
+        // Borrowing a script never changes the local language's grammar.
+        // Compare words by grammatical role, not by slot, across model texts.
+        internal static int ParallelWord(int scriptStyle, int localStyle, int topic, int word)
+        {
+            char role = CK3LanguageExamples.Get(scriptStyle, topic).Order[word];
+            return CK3LanguageExamples.Get(localStyle, topic).Order.IndexOf(role);
+        }
+
         // Rotate the missing word across all three parts, stable across reloads.
         internal int MissingWord(int topic)
         {
@@ -97,20 +113,29 @@ namespace CK3TabletopMod
             return true;
         }
 
+        // The quote and the eventual order must choose the same title. In
+        // particular an idle workshop may have older, partly completed work.
+        internal int SponsorTopic
+        {
+            get
+            {
+                if (Active >= 0) return Active;
+                for (int i = 0; i < Count; i++)
+                    if (progress[i] < 100) return i;
+                return -1;
+            }
+        }
+
         internal bool CanSponsor(int year)
         {
-            return year >= 0 && year > patronYear && PublishedMask != (1 << Count) - 1;
+            return year >= 0 && year > patronYear && SponsorTopic >= 0;
         }
 
         internal bool Sponsor(int year, out int topic)
         {
             topic = -1;
             if (!CanSponsor(year)) return false;
-            if (Active == -1)
-            {
-                for (int i = 0; i < Count; i++)
-                    if (Begin(i, year)) break;
-            }
+            if (Active == -1 && !Begin(SponsorTopic, year)) return false;
             topic = Active;
             patronYear = year;
             AddPoints(PatronPoints);

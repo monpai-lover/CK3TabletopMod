@@ -1279,30 +1279,38 @@ namespace CK3TabletopMod
                 "◆ 数值加成：" + CK3WanguoMetaSystem.GetScriptGameplayBuffTagZh(rec != null ? rec.ScriptTypeKey : "ideograph"),
                 6, ColCyan, TextAnchor.MiddleLeft, FontStyle.Bold);
 
-            CK3DeJureNativeWindow.CreateIconTextButton(leftBox, "iconBooks", "◆ 推行文字改革（创制新体 / 提升识字率）", 0f, 17f, () =>
+            bool canWrite = CK3ScriptWorkshop.CanPublish(language);
+            if (canWrite)
             {
-                string msg;
-                if (CK3WanguoMetaSystem.TriggerScriptReform(language, out msg))
+                CK3DeJureNativeWindow.CreateIconTextButton(leftBox, "iconBooks", "◆ 推行文字改革（创制新体 / 提升识字率）", 0f, 17f, () =>
                 {
+                    string msg;
+                    if (CK3WanguoMetaSystem.TriggerScriptReform(language, out msg))
+                    {
+                        if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(msg))
+                            TabletopControlUI.Instance.ShowToast(msg);
+                        RenderLanguageWideWindow(win, sw, language, preserveScroll: true);
+                    }
+                    else if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(msg))
+                    {
+                        TabletopControlUI.Instance.ShowToast(msg);
+                    }
+                }, flexibleWidth: true, activeHighlight: true);
+            }
+            else CK3FolioUI.Body(leftBox, "领主只能改革本国官语的文字。", CK3WanguoTheme.ColMuted, 7);
+
+            RectTransform scActions = CK3DeJureNativeWindow.CreateHRow(leftBox, 2f);
+            if (canWrite)
+            {
+                CK3DeJureNativeWindow.CreateIconTextButton(scActions, "iconLanguage", "改用世界通用文", 0f, 16f, () =>
+                {
+                    string msg;
+                    CK3WanguoMetaSystem.TryAdoptWorldLinguaFrancaScript(language, out msg);
                     if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(msg))
                         TabletopControlUI.Instance.ShowToast(msg);
                     RenderLanguageWideWindow(win, sw, language, preserveScroll: true);
-                }
-                else if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(msg))
-                {
-                    TabletopControlUI.Instance.ShowToast(msg);
-                }
-            }, flexibleWidth: true, activeHighlight: true);
-
-            RectTransform scActions = CK3DeJureNativeWindow.CreateHRow(leftBox, 2f);
-            CK3DeJureNativeWindow.CreateIconTextButton(scActions, "iconLanguage", "改用世界通用文", 0f, 16f, () =>
-            {
-                string msg;
-                CK3WanguoMetaSystem.TryAdoptWorldLinguaFrancaScript(language, out msg);
-                if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(msg))
-                    TabletopControlUI.Instance.ShowToast(msg);
-                RenderLanguageWideWindow(win, sw, language, preserveScroll: true);
-            }, flexibleWidth: true, activeHighlight: false);
+                }, flexibleWidth: true, activeHighlight: false);
+            }
             CK3DeJureNativeWindow.CreateIconTextButton(scActions, "iconBooks", "文字图层", 56f, 16f, () =>
             {
                 if (sw != null) sw.clickHide();

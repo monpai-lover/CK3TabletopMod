@@ -2413,14 +2413,15 @@ namespace CK3TabletopMod
                 case 1: // 赐银拉拢 (-50g, +25 opinion, 5y sleep)
                 {
                     const int bribeCost = 50;
-                    if (ruler != null && ruler.money < bribeCost)
+                    if (ruler == null) { msg = "君位空悬，无法动用私库。"; return false; }
+                    if (ruler.money < bribeCost)
                     {
                         msg = string.Format(CK3InstitutionSystem.L("君主私库不足（拉拢需 {0} 金，现有 {1} 金）。", "Need {0}g to bribe faction leader (have {1}g)."), bribeCost, ruler.money);
                         return false;
                     }
                     ActivePlayerFactionUltimatum = null;
-                    if (ruler != null) ruler.addLoot(-bribeCost);
-                    if (leader.hasKing() && leader.king != null && leader.king.isAlive()) leader.king.addLoot(bribeCost);
+                    ruler.spendMoney(bribeCost);
+                    if (leader.hasKing() && leader.king != null && leader.king.isAlive()) leader.king.addMoney(bribeCost);
                     CK3PersonalDiplomacySystem.AddDirectOpinionBonus(liege, leader, 25);
                     VassalSubsidyCalmUntilYear[leader.id] = curYear + 5;
                     FactionCooldownUntilYear[cdKey] = curYear + 5;

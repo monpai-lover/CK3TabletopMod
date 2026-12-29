@@ -41,6 +41,8 @@ namespace CK3TabletopMod
             Run("Toponyms", ToponymTests.Run);
             Run("Cavalry", CavalryTests.Run);
             Run("De jure register and border tools", BorderTests.Run);
+            Run("Court petitions", CourtTests.Run);
+            Run("Court calendar and treasury", CourtCalendarTests.Run);
             Console.WriteLine($"All {Check.Count} checks passed.");
         }
     }

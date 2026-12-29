@@ -19,10 +19,12 @@ namespace CK3TabletopMod
         [HarmonyPatch(typeof(ActorManager), nameof(ActorManager.loadFromSave))]
         private static class LoadHorses
         {
-            private static void Prefix() { EnsureHorseAsset(); }
+            // Save deserialization needs the type, not a Unity texture. Defer
+            // all Texture2D and Sprite work to the world-ready main thread.
+            private static void Prefix() { EnsureHorseAsset(false); }
         }
 
-        private static ActorAsset EnsureHorseAsset()
+        private static ActorAsset EnsureHorseAsset(bool graphics = true)
         {
             ActorAssetLibrary library = AssetManager.actor_library;
             if (library == null) return null;
@@ -64,7 +66,7 @@ namespace CK3TabletopMod
                 library._array = null;
             }
 
-            if (LoadAtlas() && !horse.has_override_sprite)
+            if (graphics && LoadAtlas() && !horse.has_override_sprite)
             {
                 // The game also asks for these on worker threads. Only return
                 // existing references here. Frame selection runs after the join.
@@ -156,12 +158,44 @@ namespace CK3TabletopMod
             {
                 Clip gait;
                 if (m.Speed < .15f) gait = withRider ? Clip.MountedIdle : Clip.Idle;
-                else if (withRider && m.Owner.has_attack_target && m.Run.Ready(now)) gait = Clip.Charge;
+                else if (withRider && m.Charging(now)) gait = Clip.Charge;
                 else if (m.Speed > 5f) gait = withRider ? Clip.Canter : Clip.Gallop;
                 else gait = withRider ? Clip.Ride : Clip.Walk;
                 index = Rules.Frame(gait, now + (m.HorseId % 31) * .07);
             }
             return Frames[index];
+        }
+
+        private static Mount EffectTarget(Actor actor, double now)
+        {
+            Mount m;
+            if (actor == null || actor.data == null) return null;
+            if (IsHorse(actor)) return Horses.TryGetValue(actor.id, out m) && m.Horse == actor ? m : null;
+            return Owners.TryGetValue(actor.id, out m) && m.Owner == actor && m.DrawPair(now) ? m : null;
+        }
+
+        // WorldBox draws these two brief flashes directly from the old actor
+        // sprite, outside ActorRenderData. Transfer just the affected records
+        // to the displayed frame so a second rider cannot appear during a hit.
+        private static void CollectFlashes(StackEffects effects, double now)
+        {
+            if (effects == null) return;
+            var damage = effects.actor_effect_hit;
+            for (int i = damage.Count - 1; i >= 0; --i)
+            {
+                Mount m = EffectTarget(damage[i].actor, now);
+                if (m == null) continue;
+                m.DamageAt = Math.Max(m.DamageAt, damage[i].timestamp);
+                damage.RemoveAt(i);
+            }
+            var highlights = effects.actor_effect_highlight;
+            for (int i = highlights.Count - 1; i >= 0; --i)
+            {
+                Mount m = EffectTarget(highlights[i].actor, now);
+                if (m == null) continue;
+                m.HighlightAt = Math.Max(m.HighlightAt, highlights[i].timestamp);
+                highlights.RemoveAt(i);
+            }
         }
 
         [HarmonyPatch(typeof(ActorManager), nameof(ActorManager.precalculateRenderDataParallel))]
@@ -178,6 +212,8 @@ namespace CK3TabletopMod
                 Actor[] visible = __instance.visible_units.array;
                 if (data == null || visible == null) return;
                 double now = Now;
+                double real = World.world.getCurSessionTime();
+                CollectFlashes(World.world.stack_effects, now);
                 int count = __instance.visible_units.count;
                 for (int i = 0; i < count; i++)
                 {
@@ -191,8 +227,7 @@ namespace CK3TabletopMod
                     }
                     else if (!Owners.TryGetValue(a.id, out m) || m.Owner != a) continue;
 
-                    bool pair = m.Alive && m.HasOwner && m.Owner.is_visible && !m.Owner.isInsideSomething() &&
-                        (m.Riding || now - m.ChangedAt < Rules.MountTime);
+                    bool pair = m.DrawPair(now);
                     if (horse && pair)
                     {
                         data.has_normal_render[i] = data.has_item[i] = data.shadows[i] = false;
@@ -202,6 +237,13 @@ namespace CK3TabletopMod
                     Sprite frame = SpriteFor(m, !horse, now);
                     data.main_sprites[i] = data.main_sprite_colored[i] = frame;
                     data.has_item[i] = false;
+                    double age = real - Math.Max(m.DamageAt, m.HighlightAt);
+                    if (age >= 0 && age < .3)
+                    {
+                        Color pulse = m.DamageAt >= m.HighlightAt
+                            ? new Color(1, .45f, .36f, data.colors[i].a) : new Color(1, .89f, .54f, data.colors[i].a);
+                        data.colors[i] = Color.Lerp(data.colors[i], pulse, 1 - (float)age / .3f);
+                    }
                     Vector3 p = data.positions[i];
                     p.x -= a.move_jump_offset.x;
                     p.y -= a.move_jump_offset.y;

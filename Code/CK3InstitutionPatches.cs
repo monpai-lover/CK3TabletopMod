@@ -586,6 +586,8 @@ namespace CK3TabletopMod
             if (!CK3Cavalry.Eligible(actor)) return;
             KeyValueField status = window.showStatRow(CK3InstitutionSystem.L("坐骑", "Steed"),
                 CK3Cavalry.Describe(actor), null, MetaType.None, -1L, false, "iconKings", null, null, false);
+            if (status != null && status.icon != null && CK3GodPowers.HorseIcon != null)
+                status.icon.sprite = CK3GodPowers.HorseIcon;
             if (CK3LordPlaySystem.IsActive && (actor.kingdom == null ||
                 actor.kingdom != CK3LordPlaySystem.GetPlayerKingdom())) return;
             KeyValueField action = window.showStatRow(CK3InstitutionSystem.L("骑乘指令", "Riding"),

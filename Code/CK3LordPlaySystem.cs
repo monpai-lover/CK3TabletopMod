@@ -19,6 +19,7 @@ namespace CK3TabletopMod
         public string LabelEn;
         public string HintZh;
         public string HintEn;
+        public int GoldCost;
         public Action<Kingdom, Actor> Apply;
     }
 
@@ -183,6 +184,7 @@ namespace CK3TabletopMod
             Chronicle.Clear();
             _lastTickYear = -1;
             _nextEventYear = -1;
+            _lastEventId = -1;
             _cdFeastYear = _cdHuntYear = _cdTourYear = _cdHeirYear = _cdGuardYear = _cdDecreeYear = -999;
             LastYearReportZh = string.Empty;
             _snapKingdomId = -1L;
@@ -298,9 +300,12 @@ namespace CK3TabletopMod
                     _stress = 12;
                 }
                 // Ensure a playable Day-1 royal treasury so Feasts/Hunts/Guards are immediately usable
-                if (ruler.money < 120)
+                int funded = 0;
+                if (ruler.data != null) ruler.data.get("ck3_starting_purse", out funded, 0);
+                if (funded == 0 && ruler.data != null)
                 {
-                    ruler.addLoot(120 - ruler.money);
+                    if (ruler.money < 120) ruler.addMoney(120 - ruler.money);
+                    ruler.data.set("ck3_starting_purse", 1);
                 }
             }
             else
@@ -405,20 +410,27 @@ namespace CK3TabletopMod
         public static void ResolveEventChoice(int choiceIndex)
         {
             LordNarrativeEvent ev = ActiveEvent;
-            if (ev == null) return;
-            ActiveEvent = null;
-            if (choiceIndex < 0 || choiceIndex >= ev.Choices.Count) return;
-
+            if (ev == null || choiceIndex >= ev.Choices.Count) return;
+            if (choiceIndex < 0)
+            {
+                ActiveEvent = null;
+                SaveToMapStats();
+                return;
+            }
             Kingdom k = GetPlayerKingdom();
             Actor ruler = GetPlayerRuler();
             if (k == null) return;
-
+            LordEventChoice choice = ev.Choices[choiceIndex];
+            if (choice.GoldCost > 0 && (ruler == null || !ruler.isAlive() || ruler.money < choice.GoldCost))
+            {
+                ShowToast(CK3InstitutionSystem.L("私库不足，需 " + choice.GoldCost + " 金。", "The treasury needs " + choice.GoldCost + " gold."));
+                return;
+            }
+            ActiveEvent = null;
             try
             {
-                if (ev.Choices[choiceIndex].Apply != null)
-                {
-                    ev.Choices[choiceIndex].Apply(k, ruler);
-                }
+                if (choice.GoldCost > 0) ruler.spendMoney(choice.GoldCost);
+                if (choice.Apply != null) choice.Apply(k, ruler);
                 SyncStatsToActor(ruler);
                 SaveToMapStats();
             }
@@ -509,7 +521,7 @@ namespace CK3TabletopMod
             if (ruler != null && ruler.isAlive())
             {
                 int yearlyGold = 18 + tier * 10 + (_lifestyle == LordLifestyle.Stewardship ? 25 : 0);
-                ruler.addLoot(yearlyGold);
+                ruler.addMoney(yearlyGold);
 
                 // Lifestyle passive stress / health / mandate effects
                 if (_lifestyle == LordLifestyle.Learning) _stress = Mathf.Clamp(_stress - 4, 0, 100);
@@ -1164,8 +1176,8 @@ namespace CK3TabletopMod
                 case 0: // 举办盛大宴会 (Feast)
                 {
                     int cost = 40;
-                    if (ruler != null && gold < cost) { ShowToast(CK3InstitutionSystem.L("金币不足（需 40 金）", "Need 40 Gold")); return false; }
-                    if (ruler != null) ruler.addLoot(-cost);
+                    if (ruler == null || gold < cost) { ShowToast(CK3InstitutionSystem.L("金币不足（需 40 金）", "Need 40 Gold")); return false; }
+                    if (ruler != null) ruler.spendMoney(cost);
                     _stress = Mathf.Clamp(_stress - 28, 0, 100);
                     _prestige += 45;
                     AdjustRealmMandate(k, 5);
@@ -1178,10 +1190,10 @@ namespace CK3TabletopMod
                 case 1: // 皇家围猎 (Hunt)
                 {
                     int cost = 35;
-                    if (ruler != null && gold < cost) { ShowToast(CK3InstitutionSystem.L("金币不足（需 35 金）", "Need 35 Gold")); return false; }
+                    if (ruler == null || gold < cost) { ShowToast(CK3InstitutionSystem.L("金币不足（需 35 金）", "Need 35 Gold")); return false; }
                     if (ruler != null)
                     {
-                        ruler.addLoot(-cost);
+                        ruler.spendMoney(cost);
                         ruler.addTrait("strong", false);
                         ruler.setStatsDirty();
                     }
@@ -1196,8 +1208,8 @@ namespace CK3TabletopMod
                 case 2: // 巡幸疆域 (Grand Tour)
                 {
                     int cost = 60;
-                    if (ruler != null && gold < cost) { ShowToast(CK3InstitutionSystem.L("金币不足（需 60 金）", "Need 60 Gold")); return false; }
-                    if (ruler != null) ruler.addLoot(-cost);
+                    if (ruler == null || gold < cost) { ShowToast(CK3InstitutionSystem.L("金币不足（需 60 金）", "Need 60 Gold")); return false; }
+                    if (ruler != null) ruler.spendMoney(cost);
                     _prestige += 85;
                     AdjustRealmMandate(k, 15);
                     _cdTourYear = y;
@@ -1258,13 +1270,13 @@ namespace CK3TabletopMod
                 case 4: // 招募禁卫近卫 (Muster Royal Guards)
                 {
                     int cost = 50;
-                    if (ruler != null && gold < cost) { ShowToast(CK3InstitutionSystem.L("金币不足（需 50 金）", "Need 50 Gold")); return false; }
+                    if (ruler == null || gold < cost) { ShowToast(CK3InstitutionSystem.L("金币不足（需 50 金）", "Need 50 Gold")); return false; }
                     City cap = k.capital;
                     if (cap == null || cap.isRekt()) { ShowToast(CK3InstitutionSystem.L("王国暂无首都", "No capital city")); return false; }
                     WorldTile spawnTile = cap.getTile();
                     if (spawnTile == null) return false;
 
-                    if (ruler != null) ruler.addLoot(-cost);
+                    if (ruler != null) ruler.spendMoney(cost);
                     Army army = EnsureCityArmy(cap, ruler, spawnTile);
                     int spawned = 0;
                     string raceId = (ruler != null && ruler.asset != null) ? ruler.asset.id : "human";
@@ -1669,7 +1681,7 @@ namespace CK3TabletopMod
                     AddChoice(ev, "批复奇袭（威望+60，压力+10）", "Approve night raid (+60 Prestige, +10 Stress)", "铁血军威", "Bold",
                         (kg, ac) => { _prestige += 60; _stress = Mathf.Clamp(_stress + 10, 0, 100); if (ac != null) ac.addTrait("brave", false); });
                     AddChoice(ev, "稳扎稳打（金币-20，天命+8）", "Fortify lines (-20 Gold, +8 Mandate)", "稳健用兵", "Cautious",
-                        (kg, ac) => { if (ac != null) ac.addLoot(-20); AdjustRealmMandate(kg, 8); });
+                        (kg, ac) => { AdjustRealmMandate(kg, 8); }, 20);
                     break;
                 case 1:
                     ev.TitleZh = "凯旋献俘·论功行赏"; ev.TitleEn = "Triumphal Spoils";
@@ -1678,14 +1690,14 @@ namespace CK3TabletopMod
                     AddChoice(ev, "尽数赏赐三军（威望+80，天命+6）", "Reward the troops (+80 Prestige, +6 Mandate)", "军心振奋", "Generous",
                         (kg, ac) => { _prestige += 80; AdjustRealmMandate(kg, 6); });
                     AddChoice(ev, "充入内库充盈国用（金币+75，压力-5）", "Fill the royal treasury (+75 Gold, -5 Stress)", "充实国库", "Pragmatic",
-                        (kg, ac) => { if (ac != null) ac.addLoot(75); _stress = Mathf.Clamp(_stress - 5, 0, 100); });
+                        (kg, ac) => { if (ac != null) ac.addMoney(75); _stress = Mathf.Clamp(_stress - 5, 0, 100); });
                     break;
                 case 2:
                     ev.TitleZh = "夜阑忧国·心神俱疲"; ev.TitleEn = "Sleepless Nights of Rule";
                     ev.BodyZh = "案牍堆积如山，烛火摇曳。近侍见 " + kingName + " 眉头紧锁，劝请暂歇朝政。";
                     ev.BodyEn = "Stacks of decrees weigh heavily on your mind as the palace candles burn low.";
                     AddChoice(ev, "微服游园听琴（金币-25，压力-30）", "Stroll incognito (-25 Gold, -30 Stress)", "舒缓心神", "Relax",
-                        (kg, ac) => { if (ac != null) ac.addLoot(-25); _stress = Mathf.Clamp(_stress - 30, 0, 100); });
+                        (kg, ac) => { _stress = Mathf.Clamp(_stress - 30, 0, 100); }, 25);
                     AddChoice(ev, "秉烛批阅不辍（威望+45，压力+14）", "Work through the night (+45 Prestige, +14 Stress)", "勤政爱民", "Diligent",
                         (kg, ac) => { _prestige += 45; _stress = Mathf.Clamp(_stress + 14, 0, 100); AdjustRealmMandate(kg, 5); });
                     break;
@@ -1694,7 +1706,7 @@ namespace CK3TabletopMod
                     ev.BodyZh = "数位边郡封臣联名上书，借口岁赋繁重请求减免军役。朝堂气氛顿显紧张。";
                     ev.BodyEn = "Several provincial magnates petition for lighter levies, testing your authority.";
                     AddChoice(ev, "恩威并施安抚地方（金币-45，天命+12）", "Grant tax relief (-45 Gold, +12 Mandate)", "怀柔安邦", "Appease",
-                        (kg, ac) => { if (ac != null) ac.addLoot(-45); AdjustRealmMandate(kg, 12); });
+                        (kg, ac) => { AdjustRealmMandate(kg, 12); }, 45);
                     AddChoice(ev, "严词申斥震慑百官（威望+70，压力+12）", "Rebuke them firmly (+70 Prestige, +12 Stress)", "彰显王威", "Firm",
                         (kg, ac) => { _prestige += 70; _stress = Mathf.Clamp(_stress + 12, 0, 100); });
                     break;
@@ -1703,9 +1715,9 @@ namespace CK3TabletopMod
                     ev.BodyZh = "一支满载香料、锦缎与奇书的远方商队抵达 " + rName + " 首都，请求特许通商。";
                     ev.BodyEn = "A wealthy merchant caravan carrying silks and rare manuscripts seeks a royal charter.";
                     AddChoice(ev, "赐予通关文牒征商税（金币+90）", "Grant charter & tax (+90 Gold)", "商路繁荣", "Trade",
-                        (kg, ac) => { if (ac != null) ac.addLoot(90); });
+                        (kg, ac) => { if (ac != null) ac.addMoney(90); });
                     AddChoice(ev, "重金购藏异域典籍（金币-30，威望+65，压力-10）", "Buy rare manuscripts (-30 Gold, +65 Prestige)", "礼贤尚学", "Scholar",
-                        (kg, ac) => { if (ac != null) { ac.addLoot(-30); ac.addTrait("wise", false); } _prestige += 65; _stress = Mathf.Clamp(_stress - 10, 0, 100); });
+                        (kg, ac) => { if (ac != null) { ac.addTrait("wise", false); } _prestige += 65; _stress = Mathf.Clamp(_stress - 10, 0, 100); }, 30);
                     break;
                 case 5:
                     ev.TitleZh = "开科取士·寒门英才"; ev.TitleEn = "A Brilliant Scholar at Court";
@@ -1714,7 +1726,7 @@ namespace CK3TabletopMod
                     AddChoice(ev, "破格提拔入中枢（天命+10，威望+40）", "Appoint to the high council (+10 Mandate, +40 Prestige)", "唯才是举", "Merit",
                         (kg, ac) => { AdjustRealmMandate(kg, 10); _prestige += 40; });
                     AddChoice(ev, "派往州郡督查税赋（金币+65）", "Send to audit provincial taxes (+65 Gold)", "开源节流", "Tax",
-                        (kg, ac) => { if (ac != null) ac.addLoot(65); });
+                        (kg, ac) => { if (ac != null) ac.addMoney(65); });
                     break;
                 case 6:
                     ev.TitleZh = "五谷丰登·祥瑞呈献"; ev.TitleEn = "Bountiful Harvest";
@@ -1723,7 +1735,7 @@ namespace CK3TabletopMod
                     AddChoice(ev, "开仓减赋与民同乐（天命+12，压力-12）", "Lower taxes & celebrate (+12 Mandate, -12 Stress)", "仁德之君", "Benevolent",
                         (kg, ac) => { AdjustRealmMandate(kg, 12); _stress = Mathf.Clamp(_stress - 12, 0, 100); });
                     AddChoice(ev, "广积军粮充实武库（金币+80，威望+25）", "Stockpile grain & coin (+80 Gold, +25 Prestige)", "居安思危", "Store",
-                        (kg, ac) => { if (ac != null) ac.addLoot(80); _prestige += 25; });
+                        (kg, ac) => { if (ac != null) ac.addMoney(80); _prestige += 25; });
                     break;
                 case 7:
                     ev.TitleZh = "宫廷刺客·暗影袭来"; ev.TitleEn = "Shadow in the Corridor";
@@ -1732,32 +1744,32 @@ namespace CK3TabletopMod
                     AddChoice(ev, "严审幕后主使（威望+55，压力+10）", "Interrogate ruthlessly (+55 Prestige, +10 Stress)", "明察暗访", "Intrigue",
                         (kg, ac) => { _prestige += 55; _stress = Mathf.Clamp(_stress + 10, 0, 100); });
                     AddChoice(ev, "重赏护卫增设禁军（金币-35，压力-12）", "Reward guard & reinforce security (-35 Gold, -12 Stress)", "固若金汤", "Guard",
-                        (kg, ac) => { if (ac != null) ac.addLoot(-35); _stress = Mathf.Clamp(_stress - 12, 0, 100); });
+                        (kg, ac) => { _stress = Mathf.Clamp(_stress - 12, 0, 100); }, 35);
                     break;
                 case 8:
                     ev.TitleZh = "大雪封道·赈灾济民"; ev.TitleEn = "Bitter Winter Relief";
                     ev.BodyZh = "严寒席卷北境，山道积雪没膝，饥民聚集城门祈求朝廷开仓施粥。";
                     ev.BodyEn = "Heavy blizzards bury the northern roads as hungry villagers gather at the gates.";
                     AddChoice(ev, "倾囊赈济活民无数（金币-50，天命+16，威望+50）", "Open the granaries (-50 Gold, +16 Mandate)", "仁政归心", "Mercy",
-                        (kg, ac) => { if (ac != null) ac.addLoot(-50); AdjustRealmMandate(kg, 16); _prestige += 50; });
+                        (kg, ac) => { AdjustRealmMandate(kg, 16); _prestige += 50; }, 50);
                     AddChoice(ev, "命地方豪绅自行募捐（威望-20，金币+20）", "Let local lords handle it (-20 Prestige, +20 Gold)", "节省内库", "Frugal",
-                        (kg, ac) => { _prestige = Mathf.Max(0, _prestige - 20); if (ac != null) ac.addLoot(20); });
+                        (kg, ac) => { _prestige = Mathf.Max(0, _prestige - 20); if (ac != null) ac.addMoney(20); });
                     break;
                 case 9:
                     ev.TitleZh = "能工巧匠·神兵铸成"; ev.TitleEn = "Masterwork Armory";
                     ev.BodyZh = "将作监大匠耗时三载，为 " + kingName + " 锻出一副精工明光铠与百炼宝剑。";
                     ev.BodyEn = "Your master smiths unveil a magnificent suit of ceremonial armor and a fine blade.";
                     AddChoice(ev, "重赏工匠亲佩宝剑（金币-35，威望+90）", "Reward smiths & wear it (-35 Gold, +90 Prestige)", "君临天下", "Glory",
-                        (kg, ac) => { if (ac != null) { ac.addLoot(-35); ac.setHealth(ac.getMaxHealth()); } _prestige += 90; });
+                        (kg, ac) => { if (ac != null) { ac.setHealth(ac.getMaxHealth()); } _prestige += 90; }, 35);
                     AddChoice(ev, "推广工艺武装禁卫（金币-45，首都+6精兵）", "Equip elite guards (-45 Gold, +6 Warriors)", "强军利器", "Army",
-                        (kg, ac) => { if (ac != null) ac.addLoot(-45); SpawnBonusGuards(kg, ac, 6); });
+                        (kg, ac) => { SpawnBonusGuards(kg, ac, 6); }, 45);
                     break;
                 case 10:
                     ev.TitleZh = "太史观星·天象示警"; ev.TitleEn = "Portents in the Heavens";
                     ev.BodyZh = "彗星划破夜空，民间议论纷纷。太史令入宫奏报，请圣裁应对之策。";
                     ev.BodyEn = "A bright comet streaks across the night sky, stirring whispers across the realm.";
                     AddChoice(ev, "登坛祭天颁罪己安民诏（金币-30，天命+14）", "Hold grand rites (-30 Gold, +14 Mandate)", "敬天法祖", "Rites",
-                        (kg, ac) => { if (ac != null) ac.addLoot(-30); AdjustRealmMandate(kg, 14); });
+                        (kg, ac) => { AdjustRealmMandate(kg, 14); }, 30);
                     AddChoice(ev, "斥为无稽宣扬圣德（威望+55，压力-8）", "Dismiss superstition (+55 Prestige, -8 Stress)", "理性自信", "Rational",
                         (kg, ac) => { _prestige += 55; _stress = Mathf.Clamp(_stress - 8, 0, 100); });
                     break;
@@ -1766,16 +1778,16 @@ namespace CK3TabletopMod
                     ev.BodyZh = "远邦使团携骏马珍禽入觐，盛赞 " + rName + " 声教远播，愿永结修好。";
                     ev.BodyEn = "Envoys from a distant land bring fine steeds and praise your realm's splendor.";
                     AddChoice(ev, "隆礼厚赐扬国威（金币-30，威望+85，天命+6）", "Lavish banquet (-30 Gold, +85 Prestige)", "万邦来朝", "Splendor",
-                        (kg, ac) => { if (ac != null) ac.addLoot(-30); _prestige += 85; AdjustRealmMandate(kg, 6); });
+                        (kg, ac) => { _prestige += 85; AdjustRealmMandate(kg, 6); }, 30);
                     AddChoice(ev, "收受贡礼简化仪节（金币+50，威望+20）", "Accept gifts modestly (+50 Gold, +20 Prestige)", "务实外交", "Modest",
-                        (kg, ac) => { if (ac != null) ac.addLoot(50); _prestige += 20; });
+                        (kg, ac) => { if (ac != null) ac.addMoney(50); _prestige += 20; });
                     break;
                 case 12:
                     ev.TitleZh = "猛将投效·请缨出征"; ev.TitleEn = "A Renowned Captain Offers Service";
                     ev.BodyZh = "一位久经沙场的名将携麾下亲兵前来投奔，愿为 " + rName + " 冲锋陷阵！";
                     ev.BodyEn = "A seasoned mercenary captain and his retainers swear fealty to your banner.";
                     AddChoice(ev, "高薪厚禄纳入麾下（金币-45，首都+8老兵）", "Hire the warband (-45 Gold, +8 Veterans)", "如虎添翼", "Recruit",
-                        (kg, ac) => { if (ac != null) ac.addLoot(-45); SpawnBonusGuards(kg, ac, 8); });
+                        (kg, ac) => { SpawnBonusGuards(kg, ac, 8); }, 45);
                     AddChoice(ev, "礼送出境以防尾大不掉（威望+30，天命+5）", "Politely decline (+30 Prestige, +5 Mandate)", "防微杜渐", "Safe",
                         (kg, ac) => { _prestige += 30; AdjustRealmMandate(kg, 5); });
                     break;
@@ -1784,7 +1796,7 @@ namespace CK3TabletopMod
                     ev.BodyZh = "御医采得深山灵药，进献安神延年汤剂，可驱疲惫、固元气。";
                     ev.BodyEn = "Your court physician brews a rare restorative tonic for your health and spirit.";
                     AddChoice(ev, "欣然服药静养数日（金币-25，压力-28，回满生命）", "Drink the tonic (-25 Gold, -28 Stress, Full HP)", "延年益寿", "Heal",
-                        (kg, ac) => { if (ac != null) { ac.addLoot(-25); ac.setHealth(ac.getMaxHealth()); } _stress = Mathf.Clamp(_stress - 28, 0, 100); });
+                        (kg, ac) => { if (ac != null) { ac.setHealth(ac.getMaxHealth()); } _stress = Mathf.Clamp(_stress - 28, 0, 100); }, 25);
                     AddChoice(ev, "赐予军中伤员（威望+55，天命+6）", "Share with wounded soldiers (+55 Prestige, +6 Mandate)", "爱兵如子", "Noble",
                         (kg, ac) => { _prestige += 55; AdjustRealmMandate(kg, 6); });
                     break;
@@ -1793,7 +1805,7 @@ namespace CK3TabletopMod
                     ev.BodyZh = "翰林学士奏请修撰本朝实录，将 " + kingName + " 的丰功伟绩传颂千秋。";
                     ev.BodyEn = "Court chroniclers propose compiling an illuminated chronicle of your dynasty.";
                     AddChoice(ev, "拨款精印传世典籍（金币-45，威望+110）", "Fund illuminated chronicle (-45 Gold, +110 Prestige)", "青史留名", "Legacy",
-                        (kg, ac) => { if (ac != null) ac.addLoot(-45); _prestige += 110; });
+                        (kg, ac) => { _prestige += 110; }, 45);
                     AddChoice(ev, "据实直书不尚虚华（天命+10，压力-10）", "Order a plain, honest record (+10 Mandate, -10 Stress)", "实事求是", "Honest",
                         (kg, ac) => { AdjustRealmMandate(kg, 10); _stress = Mathf.Clamp(_stress - 10, 0, 100); });
                     break;
@@ -1802,15 +1814,15 @@ namespace CK3TabletopMod
                     ev.BodyZh = "沿海大港商贾云集，提议由朝廷出资合建远洋商队，往来四海牟取厚利。";
                     ev.BodyEn = "Coastal merchants invite the crown to co-sponsor a grand maritime voyage.";
                     AddChoice(ev, "入股出海博取厚利（金币+110，压力+8）", "Sponsor the fleet (+110 Gold, +8 Stress)", "财源滚滚", "Venture",
-                        (kg, ac) => { if (ac != null) ac.addLoot(110); _stress = Mathf.Clamp(_stress + 8, 0, 100); });
+                        (kg, ac) => { if (ac != null) ac.addMoney(110); _stress = Mathf.Clamp(_stress + 8, 0, 100); });
                     AddChoice(ev, "征收常关稳健经营（金币+55，威望+30）", "Levy steady port duties (+55 Gold, +30 Prestige)", "稳健进益", "Steady",
-                        (kg, ac) => { if (ac != null) ac.addLoot(55); _prestige += 30; });
+                        (kg, ac) => { if (ac != null) ac.addMoney(55); _prestige += 30; });
                     break;
             }
             return ev;
         }
 
-        private static void AddChoice(LordNarrativeEvent ev, string lZh, string lEn, string hZh, string hEn, Action<Kingdom, Actor> apply)
+        private static void AddChoice(LordNarrativeEvent ev, string lZh, string lEn, string hZh, string hEn, Action<Kingdom, Actor> apply, int goldCost = 0)
         {
             ev.Choices.Add(new LordEventChoice
             {
@@ -1818,6 +1830,7 @@ namespace CK3TabletopMod
                 LabelEn = lEn,
                 HintZh = hZh,
                 HintEn = hEn,
+                GoldCost = goldCost,
                 Apply = apply
             });
         }
@@ -2002,6 +2015,10 @@ namespace CK3TabletopMod
             cd.set("ck3_prestige", _prestige);
             cd.set("ck3_stress", _stress);
             cd.set("ck3_ruler_leads_army", _rulerLeadsArmy ? 1 : 0);
+            cd.set("ck3_lord_event", ActiveEvent != null ? ActiveEvent.EventId : -1);
+            cd.set("ck3_lord_event_next", _nextEventYear);
+            cd.set("ck3_lord_event_last", _lastEventId);
+            cd.set("ck3_lord_reign_start", _reignStartYear);
         }
 
         private static void TryLoadFromMapStats()
@@ -2032,6 +2049,14 @@ namespace CK3TabletopMod
             _stress = Mathf.Clamp(st, 0, 100);
             _rulerLeadsArmy = lead > 0;
             EnterLordModeShell();
+            int pending;
+            cd.get("ck3_lord_event", out pending, -1);
+            cd.get("ck3_lord_event_next", out _nextEventYear, -1);
+            cd.get("ck3_lord_event_last", out _lastEventId, -1);
+            cd.get("ck3_lord_reign_start", out _reignStartYear, Date.getCurrentYear());
+            Kingdom court = GetPlayerKingdom();
+            if (pending >= 0 && pending < 16 && court != null)
+                ActiveEvent = BuildNarrativeEvent(pending, court, GetPlayerRuler());
         }
 
         private static void ShowToast(string msg)
