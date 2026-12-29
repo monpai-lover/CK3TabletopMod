@@ -19,5 +19,9 @@
     <Compile Include="../Code/CK3BorderRules.cs" />
     <Compile Include="../Code/CK3CourtCalendar.cs" />
     <Compile Include="../Code/CK3CourtDocketRules.cs" />
+    <Compile Include="../Code/CK3TerrainSurvey.cs" />
+    <Compile Include="../Code/CK3TerrainIndex.cs" />
+    <Compile Include="../Code/CK3TerrainPartition.cs" />
+    <Compile Include="../Code/CK3DeJureGenerator.cs" />
   </ItemGroup>
 </Project>

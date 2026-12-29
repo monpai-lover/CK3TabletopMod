@@ -241,6 +241,8 @@ namespace CK3TabletopMod
 
         internal void WriteTitles(StringBuilder output)
         {
+            // Distinguish a virgin ocean from a truncated save payload.
+            if (Titles[2].Count == 0) { output.Append("EMPTY\n"); return; }
             for (int tier = 0; tier < Tiers; tier++)
             {
                 foreach (DeJureTitle t in Titles[tier])
@@ -254,6 +256,7 @@ namespace CK3TabletopMod
         internal bool ReadTitles(string input, bool legacy, List<string[]> history, List<string[]> flags)
         {
             if (string.IsNullOrEmpty(input)) return false;
+            if (!legacy && input == "EMPTY\n") return true;
             foreach (string line in input.Split('\n'))
             {
                 if (line.Length == 0) continue;

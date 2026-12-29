@@ -480,6 +480,8 @@ namespace CK3TabletopMod
                 JObject root = JObject.Parse(jsonText);
                 int zonesX = root["zonesX"] != null ? root["zonesX"].Value<int>() : (mapW / 8);
                 int zonesY = root["zonesY"] != null ? root["zonesY"].Value<int>() : (mapH / 8);
+                if (zonesX <= 0 || zonesY <= 0 || zonesX != mapW / 8 || zonesY != mapH / 8)
+                    throw new InvalidDataException("Historical map and terrain have different sizes.");
                 bool zh = CK3InstitutionSystem.UseHanzi;
 
                 // 1. Empires
@@ -494,7 +496,7 @@ namespace CK3TabletopMod
                         if (o == null) continue;
                         int id = o["id"] != null ? o["id"].Value<int>() : (i + 1);
                         string name = PickLocalizedName(o, zh);
-                        empIdToIdx[id] = empires.Count;
+                        empIdToIdx.Add(id, empires.Count);
                         empires.Add(new DeJureTitle
                         {
                             Name = name,
@@ -520,7 +522,7 @@ namespace CK3TabletopMod
                         int empIdx;
                         if (!empIdToIdx.TryGetValue(empId, out empIdx)) empIdx = -1;
                         string name = PickLocalizedName(o, zh);
-                        kingIdToIdx[id] = kingdoms.Count;
+                        kingIdToIdx.Add(id, kingdoms.Count);
                         kingdoms.Add(new DeJureTitle
                         {
                             Name = name,
@@ -546,7 +548,7 @@ namespace CK3TabletopMod
                         int kingIdx;
                         if (!kingIdToIdx.TryGetValue(kingId, out kingIdx)) kingIdx = -1;
                         string name = PickLocalizedName(o, zh);
-                        duchyIdToIdx[id] = duchies.Count;
+                        duchyIdToIdx.Add(id, duchies.Count);
                         duchies.Add(new DeJureTitle
                         {
                             Name = name,
@@ -558,31 +560,24 @@ namespace CK3TabletopMod
                 }
 
                 // 4. Decode RLE zoneDuchy map (1-based index into duchies, 0 = ocean)
-                int totalZones = zonesX * zonesY;
+                int totalZones = checked(zonesX * zonesY);
                 ushort[] zoneDuchy = new ushort[totalZones];
                 JArray rle = root["zoneDuchyRle"] as JArray;
-                if (rle != null)
+                if (rle == null || (rle.Count & 1) != 0)
+                    throw new InvalidDataException("Missing or truncated historical map runs.");
+                int cursor = 0;
+                for (int i = 0; i < rle.Count; i += 2)
                 {
-                    int cursor = 0;
-                    for (int i = 0; i + 1 < rle.Count && cursor < totalZones; i += 2)
-                    {
-                        int rawDuchyId = rle[i].Value<int>();
-                        int runLen = rle[i + 1].Value<int>();
-                        ushort mapped = 0;
-                        if (rawDuchyId > 0)
-                        {
-                            int dIdx;
-                            if (duchyIdToIdx.TryGetValue(rawDuchyId, out dIdx))
-                            {
-                                mapped = (ushort)(dIdx + 1);
-                            }
-                        }
-                        int end = cursor + runLen;
-                        if (end > totalZones) end = totalZones;
-                        for (int k = cursor; k < end; k++) zoneDuchy[k] = mapped;
-                        cursor = end;
-                    }
+                    int rawId = rle[i].Value<int>();
+                    int count = rle[i + 1].Value<int>();
+                    int index = -1;
+                    if (count <= 0 || count > totalZones - cursor || rawId < 0 ||
+                        (rawId > 0 && !duchyIdToIdx.TryGetValue(rawId, out index)))
+                        throw new InvalidDataException("Invalid historical duchy or run length.");
+                    ushort mapped = checked((ushort)(index + 1));
+                    for (int j = 0; j < count; j++) zoneDuchy[cursor++] = mapped;
                 }
+                if (cursor != totalZones) throw new InvalidDataException("Incomplete historical zone map.");
 
                 CK3InstitutionSystem.LoadHistoricalDeJure(zonesX, zonesY, zoneDuchy, duchies, kingdoms, empires);
                 Debug.Log(string.Format("[CK3TabletopMod] Loaded historical De Jure: zones={0}x{1}, duchies={2}, kingdoms={3}, empires={4}",

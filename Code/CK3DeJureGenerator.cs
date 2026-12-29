@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using UnityEngine;
 
 namespace CK3TabletopMod
 {
@@ -27,451 +26,88 @@ namespace CK3TabletopMod
     }
 
     /// <summary>
-    /// v4 Hybrid Civilization-Respecting + Natural-Geography De Jure Generator:
-    ///   1. When a map already has WorldBox realms/cities (e.g. Europe, Eurasia, custom scenarios):
-    ///      - Duchy partition runs STRICTLY INSIDE each existing Kingdom (using its cities as seeds),
-    ///        preserving 100% of real Kingdom borders instead of carving blind Voronoi blobs across countries!
-    ///      - Major Kingdoms (2..6 duchies) map 1:1 to their own exact De Jure Kingdom; super-states (>6 duchies,
-    ///        e.g. Soviet Union) split cleanly inside their own borders; adjacent micro-nations (1 duchy, e.g.
-    ///        Belgium+Netherlands, Baltics) group cleanly without distorting major Kingdoms.
-    ///   2. Unclaimed wilderness partitions via strong mountain-barrier weighted Dijkstra (mountains cost 5.5x,
-    ///      water blocks) so natural mountain ranges (Alps, Pyrenees, Carpathians, Urals) form real borders.
-    ///   3. Empires cluster anchor-first (largest regional Kingdoms first, NOT south-to-north sweep!) scored by:
-    ///        same super-realm affinity (+8x) + same culture (+3x) + shared land border length
-    ///        / (mountain barrier penalty * distance), with tight sea-bridging ONLY for small islets
-    ///        (so Great Britain stays its own Maritime Empire, Spain never swallows Morocco, Turkey never
-    ///        crosses the Black Sea, and France never swallows Italy across the Alps!).
+    /// Terrain survey and shortest-path catchments respect existing realms and towns.
+    /// Above the duchy tier, shared border quality, culture and realm affinity decide
+    /// regional groupings. Historical upper borders remain authoritative on import.
     /// </summary>
     internal static class CK3DeJureGenerator
     {
-        private struct HeapItem
-        {
-            public float Cost;
-            public int Node;
-        }
-
-        private sealed class MinHeap
-        {
-            private HeapItem[] _items = new HeapItem[1024];
-            private int _count;
-
-            public int Count { get { return _count; } }
-            public void Clear() { _count = 0; }
-
-            public void Push(float cost, int node)
-            {
-                if (_count == _items.Length) Array.Resize(ref _items, _items.Length * 2);
-                int i = _count++;
-                while (i > 0)
-                {
-                    int p = (i - 1) >> 1;
-                    if (_items[p].Cost <= cost) break;
-                    _items[i] = _items[p];
-                    i = p;
-                }
-                _items[i].Cost = cost;
-                _items[i].Node = node;
-            }
-
-            public HeapItem Pop()
-            {
-                HeapItem top = _items[0];
-                _count--;
-                if (_count > 0)
-                {
-                    HeapItem last = _items[_count];
-                    int i = 0;
-                    while (true)
-                    {
-                        int l = i * 2 + 1;
-                        if (l >= _count) break;
-                        int r = l + 1;
-                        int c = (r < _count && _items[r].Cost < _items[l].Cost) ? r : l;
-                        if (_items[c].Cost >= last.Cost) break;
-                        _items[i] = _items[c];
-                        i = c;
-                    }
-                    _items[i] = last;
-                }
-                return top;
-            }
-        }
-
         private struct WeightedEdge
         {
             public int To;
             public int BorderLen;
-            public float MountSum;
+            public float BarrierSum;
             public bool IsSeaBridge;
         }
 
-        private static uint Hash(int x, int y, int salt)
-        {
-            unchecked
-            {
-                uint h = (uint)(x * 374761393 + y * 668265263 + salt * 2246822519u);
-                h = (h ^ (h >> 13)) * 1274126177u;
-                return h ^ (h >> 16);
-            }
-        }
+        private static int Clamp(int value, int min, int max) { return Math.Min(max, Math.Max(min, value)); }
+        private static float Clamp(float value, float min, float max) { return Math.Min(max, Math.Max(min, value)); }
 
-        public static bool Generate(
-            ZoneCalculator zc,
-            List<int> citySeedZones,
-            int worldSeed,
-            out ushort[] zoneDuchy,
-            out List<DeJureTitle> duchies,
-            out List<DeJureTitle> kingdoms,
-            out List<DeJureTitle> empires,
+        internal static bool Generate(
+            CK3TerrainSurvey terrain, List<int> citySeedZones, int worldSeed,
+            out ushort[] zoneDuchy, out List<DeJureTitle> duchies,
+            out List<DeJureTitle> kingdoms, out List<DeJureTitle> empires,
             out List<DeJureTitle> hegemonies)
         {
-            zoneDuchy = null;
+            int W = terrain.Width, H = terrain.Height;
+            zoneDuchy = new ushort[W * H];
             duchies = new List<DeJureTitle>();
             kingdoms = new List<DeJureTitle>();
             empires = new List<DeJureTitle>();
             hegemonies = new List<DeJureTitle>();
 
-            if (zc == null || zc.map == null || zc.zones_total_x <= 0 || zc.zones_total_y <= 0) return false;
-
-            int W = zc.zones_total_x;
-            int H = zc.zones_total_y;
-            int n = W * H;
-
-            bool[] land = new bool[n];
-            float[] stepCost = new float[n];
-            float[] mountWeight = new float[n];
-            long[] zoneKingdom = new long[n];
-            long[] zoneCulture = new long[n];
+            var areas = new Dictionary<long, List<int>>();
             int landCount = 0;
-
-            Dictionary<long, List<int>> zonesByKingdom = new Dictionary<long, List<int>>(64);
-            Dictionary<long, List<int>> citySeedsByKingdom = new Dictionary<long, List<int>>(64);
-
-            for (int zy = 0; zy < H; zy++)
+            for (int z = 0; z < zoneDuchy.Length; z++)
             {
-                for (int zx = 0; zx < W; zx++)
-                {
-                    int idx = zy * W + zx;
-                    TileZone z = zc.getZone(zx, zy);
-                    if (z == null || z.tiles == null) continue;
-
-                    int water = 0;
-                    int ground = 0;
-                    int mount = 0;
-                    int hills = 0;
-                    for (int t = 0; t < z.tiles.Length; t++)
-                    {
-                        WorldTile tile = z.tiles[t];
-                        if (tile == null) continue;
-                        TileTypeBase tt = tile.Type;
-                        if (tt != null && (tt.ocean || tt.liquid) && !tt.lava)
-                        {
-                            water++;
-                        }
-                        else
-                        {
-                            ground++;
-                            if (tt != null)
-                            {
-                                if (tt.summit) mount += 2;
-                                else if (tt.mountains) mount++;
-                                else if (tt.rocks) hills++;
-                            }
-                        }
-                    }
-
-                    if (ground >= 20)
-                    {
-                        land[idx] = true;
-                        landCount++;
-                        float mRatio = Mathf.Clamp01(mount / (float)Math.Max(1, ground));
-                        mountWeight[idx] = mRatio;
-                        // Strong natural geography barrier: mountains & alpine ridges act as real borders!
-                        stepCost[idx] = 1.0f
-                            + (mount > 20 ? 5.5f : (mount > 8 ? 2.6f : (hills > 14 ? 0.65f : 0.0f)))
-                            + (water > 10 ? 0.85f : 0.0f);
-
-                        if (z.city != null && z.city.isAlive() && z.city.kingdom != null &&
-                            z.city.kingdom.isAlive() && z.city.kingdom.isCiv() && !z.city.kingdom.wild)
-                        {
-                            long kid = z.city.kingdom.id;
-                            zoneKingdom[idx] = kid;
-                            if (z.city.culture != null) zoneCulture[idx] = z.city.culture.id;
-                            List<int> kzList;
-                            if (!zonesByKingdom.TryGetValue(kid, out kzList))
-                            {
-                                kzList = new List<int>(64);
-                                zonesByKingdom[kid] = kzList;
-                            }
-                            kzList.Add(idx);
-                        }
-                    }
-                }
+                if (!terrain.Habitable(z)) continue;
+                long realm = terrain.Realm[z];
+                List<int> cells;
+                if (!areas.TryGetValue(realm, out cells)) areas[realm] = cells = new List<int>();
+                cells.Add(z);
+                landCount++;
             }
-
-            if (landCount == 0) return false;
-
-            // Group supplied city seed zones (sorted capitals -> pop desc) by their owning WorldBox Kingdom
-            if (citySeedZones != null)
+            // A virgin ocean is a valid, editable register. An empty map with
+            // retired titles is distinct: the player intentionally removed land.
+            if (landCount == 0) return true;
+            float areaT = Clamp((landCount - 450f) / 7000f, 0, 1);
+            float targetZonesPerDuchy = Math.Max(26f + 56f * areaT, landCount / 105f);
+            float cell = (float)Math.Sqrt(targetZonesPerDuchy);
+            var ordered = new List<long>(areas.Keys);
+            ordered.Sort((a, b) =>
             {
-                for (int i = 0; i < citySeedZones.Count; i++)
-                {
-                    int idx = citySeedZones[i];
-                    if (idx < 0 || idx >= n || !land[idx]) continue;
-                    long kid = zoneKingdom[idx];
-                    if (kid == 0) continue;
-                    List<int> csList;
-                    if (!citySeedsByKingdom.TryGetValue(kid, out csList))
-                    {
-                        csList = new List<int>(8);
-                        citySeedsByKingdom[kid] = csList;
-                    }
-                    csList.Add(idx);
-                }
-            }
-
-            // ---- Area-adaptive granularity ----
-            float areaT = Mathf.Clamp01((landCount - 450.0f) / 7000.0f);
-            float targetZonesPerDuchy = Mathf.Lerp(26.0f, 82.0f, areaT);
-            if (landCount > 9000)
+                if (a == b) return 0;
+                if (a == 0 || b == 0) return a == 0 ? 1 : -1;
+                int bySize = areas[b].Count.CompareTo(areas[a].Count);
+                return bySize == 0 ? a.CompareTo(b) : bySize;
+            });
+            var source = new List<long>();
+            var partition = new CK3TerrainPartition(terrain, citySeedZones, worldSeed);
+            foreach (long owner in ordered)
             {
-                targetZonesPerDuchy = Mathf.Max(targetZonesPerDuchy, landCount / 105.0f);
+                List<int> cells = areas[owner];
+                int desired = Clamp((int)Math.Round(cells.Count / targetZonesPerDuchy), 1, owner == 0 ? 128 : 24);
+                if (!partition.Divide(cells, desired, -1, false, duchies, zoneDuchy)) return false;
+                while (source.Count < duchies.Count) source.Add(owner);
             }
-            float cell = Mathf.Sqrt(targetZonesPerDuchy);
-            int minSeedDist = Mathf.Max(3, Mathf.RoundToInt(cell * 0.62f));
-            int minMergeZones = Mathf.Max(4, Mathf.RoundToInt(targetZonesPerDuchy * 0.22f));
-
-            // ---- 1. Border-Respecting Duchy Partition ----
-            // Each existing WorldBox Kingdom is partitioned STRICTLY WITHIN its own borders!
-            int[] owner = new int[n];
-            float[] dist = new float[n];
-            for (int i = 0; i < n; i++) { owner[i] = -1; dist[i] = float.MaxValue; }
-
-            List<long> rawDuchySourceKingdom = new List<long>(192);
-            MinHeap heap = new MinHeap();
-            int nextDuchyRawId = 0;
-
-            // 1A. Partition each existing WorldBox Kingdom internally
-            List<long> sortedKids = new List<long>(zonesByKingdom.Keys);
-            sortedKids.Sort((a, b) => zonesByKingdom[b].Count.CompareTo(zonesByKingdom[a].Count));
-
-            for (int ki = 0; ki < sortedKids.Count; ki++)
-            {
-                long kid = sortedKids[ki];
-                List<int> kZones = zonesByKingdom[kid];
-                int kArea = kZones.Count;
-                if (kArea == 0) continue;
-
-                // Small / medium country -> stays 1 razor-sharp intact Duchy matching its EXACT real borders!
-                if (kArea <= targetZonesPerDuchy * 1.48f)
-                {
-                    int did = nextDuchyRawId++;
-                    rawDuchySourceKingdom.Add(kid);
-                    for (int i = 0; i < kArea; i++) owner[kZones[i]] = did;
-                    continue;
-                }
-
-                // Larger country (France, Germany, Poland, Italy, Britain, Spain, Soviet Union...) ->
-                // partition cleanly INSIDE its own borders using its actual WorldBox cities as seeds!
-                int desiredDuchies = Mathf.Clamp(Mathf.RoundToInt(kArea / targetZonesPerDuchy), 2, 24);
-                float kCell = Mathf.Sqrt((float)kArea / desiredDuchies);
-                int kMinDist = Mathf.Max(2, Mathf.RoundToInt(kCell * 0.58f));
-
-                List<int> kSeeds = new List<int>(desiredDuchies + 2);
-                List<int> knownCitySeeds;
-                if (citySeedsByKingdom.TryGetValue(kid, out knownCitySeeds))
-                {
-                    for (int i = 0; i < knownCitySeeds.Count && kSeeds.Count < desiredDuchies; i++)
-                    {
-                        int sIdx = knownCitySeeds[i];
-                        if (!TooCloseToList(sIdx, kSeeds, W, kMinDist)) kSeeds.Add(sIdx);
-                    }
-                }
-                // Farthest-point seeding strictly inside Kingdom K if more duchy seeds are needed
-                while (kSeeds.Count < desiredDuchies)
-                {
-                    int bestIdx = -1;
-                    float bestMinDistSq = -1f;
-                    int stride = Math.Max(1, kArea / 400);
-                    for (int i = 0; i < kArea; i += stride)
-                    {
-                        int cand = kZones[i];
-                        if (kSeeds.Count == 0) { bestIdx = cand; break; }
-                        float md = MinDistSqToList(cand, kSeeds, W);
-                        if (md > bestMinDistSq) { bestMinDistSq = md; bestIdx = cand; }
-                    }
-                    if (bestIdx < 0 || (kSeeds.Count > 0 && bestMinDistSq < kMinDist * kMinDist * 0.55f)) break;
-                    kSeeds.Add(bestIdx);
-                }
-                if (kSeeds.Count == 0) kSeeds.Add(kZones[0]);
-
-                // Run multi-source mountain-aware Dijkstra RESTRICTED strictly to zoneKingdom == kid!
-                heap.Clear();
-                int firstDuchyOfK = nextDuchyRawId;
-                for (int s = 0; s < kSeeds.Count; s++)
-                {
-                    int did = nextDuchyRawId++;
-                    rawDuchySourceKingdom.Add(kid);
-                    int sIdx = kSeeds[s];
-                    owner[sIdx] = did;
-                    dist[sIdx] = 0f;
-                    heap.Push(0f, sIdx);
-                }
-                FloodRestricted(heap, owner, dist, land, stepCost, zoneKingdom, kid, W, H, float.MaxValue, false);
-
-                // Any disconnected island/exclave of Kingdom K: attach to nearest duchy of K or make its own if substantial
-                for (int i = 0; i < kArea; i++)
-                {
-                    int zIdx = kZones[i];
-                    if (owner[zIdx] >= 0) continue;
-                    int did = nextDuchyRawId++;
-                    rawDuchySourceKingdom.Add(kid);
-                    owner[zIdx] = did;
-                    dist[zIdx] = 0f;
-                    heap.Clear();
-                    heap.Push(0f, zIdx);
-                    FloodRestricted(heap, owner, dist, land, stepCost, zoneKingdom, kid, W, H, float.MaxValue, true);
-                }
-
-                // Merge any tiny sliver duchies strictly within Kingdom K so K stays clean
-                int kMinMerge = Mathf.Max(4, Mathf.RoundToInt(kArea / (float)Math.Max(2, desiredDuchies * 3)));
-                MergeTinyInsideGroup(owner, kZones, firstDuchyOfK, nextDuchyRawId, kMinMerge, W, H);
-            }
-
-            // 1B. Partition Unclaimed Wilderness (zoneKingdom == 0) with strong mountain-barrier Dijkstra
-            List<int> wildZones = new List<int>(landCount / 2);
-            for (int i = 0; i < n; i++)
-            {
-                if (land[i] && zoneKingdom[i] == 0) wildZones.Add(i);
-            }
-
-            if (wildZones.Count > 0)
-            {
-                bool[] wildSeedMap = new bool[n];
-                List<int> wildSeeds = new List<int>(96);
-                int jitterSearch = Mathf.Clamp(Mathf.RoundToInt(cell * 0.35f), 2, 4);
-                for (float fy = cell * 0.5f; fy < H; fy += cell)
-                {
-                    for (float fx = cell * 0.5f; fx < W; fx += cell)
-                    {
-                        uint h = Hash((int)fx, (int)fy, worldSeed);
-                        float jx = fx + ((h & 255u) / 255.0f - 0.5f) * (cell * 0.45f);
-                        float jy = fy + (((h >> 8) & 255u) / 255.0f - 0.5f) * (cell * 0.45f);
-                        int best = -1;
-                        float bestD = 1e9f;
-                        for (int dy = -jitterSearch; dy <= jitterSearch; dy++)
-                        {
-                            for (int dx = -jitterSearch; dx <= jitterSearch; dx++)
-                            {
-                                int px = (int)jx + dx;
-                                int py = (int)jy + dy;
-                                if (px < 0 || py < 0 || px >= W || py >= H) continue;
-                                int idx = py * W + px;
-                                if (!land[idx] || zoneKingdom[idx] != 0) continue;
-                                float d = (px - jx) * (px - jx) + (py - jy) * (py - jy);
-                                if (d < bestD) { bestD = d; best = idx; }
-                            }
-                        }
-                        if (best < 0 || wildSeedMap[best]) continue;
-                        if (NearSeed(wildSeedMap, W, H, best, minSeedDist)) continue;
-                        wildSeedMap[best] = true;
-                        wildSeeds.Add(best);
-                    }
-                }
-
-                int wildStartDuchy = nextDuchyRawId;
-                heap.Clear();
-                for (int s = 0; s < wildSeeds.Count; s++)
-                {
-                    int did = nextDuchyRawId++;
-                    rawDuchySourceKingdom.Add(0L);
-                    int idx = wildSeeds[s];
-                    owner[idx] = did;
-                    dist[idx] = 0f;
-                    heap.Push(0f, idx);
-                }
-                FloodRestricted(heap, owner, dist, land, stepCost, zoneKingdom, 0L, W, H, cell * 3.4f, false);
-
-                // Leftover wilderness pockets/islands
-                for (int i = 0; i < wildZones.Count; i++)
-                {
-                    int idx = wildZones[i];
-                    if (owner[idx] >= 0) continue;
-                    int did = nextDuchyRawId++;
-                    rawDuchySourceKingdom.Add(0L);
-                    owner[idx] = did;
-                    dist[idx] = 0f;
-                    heap.Clear();
-                    heap.Push(0f, idx);
-                    FloodRestricted(heap, owner, dist, land, stepCost, zoneKingdom, 0L, W, H, cell * 2.2f, true);
-                }
-
-                MergeTinyInsideGroup(owner, wildZones, wildStartDuchy, nextDuchyRawId, minMergeZones, W, H);
-            }
-
-            // ---- 2. Compact Duchies & Record Source Kingdom / Culture ----
-            int D = nextDuchyRawId;
-            int[] counts = new int[D];
-            for (int i = 0; i < n; i++) if (owner[i] >= 0) counts[owner[i]]++;
-
-            int[] compact = new int[D];
-            int duchyTotal = 0;
-            for (int d = 0; d < D; d++) compact[d] = counts[d] > 0 ? duchyTotal++ : -1;
-            if (duchyTotal == 0) return false;
-            if (duchyTotal > 65000) duchyTotal = 65000;
-
-            zoneDuchy = new ushort[n];
-            DeJureTitle[] duchyArr = new DeJureTitle[duchyTotal];
-            long[] duchySrcKing = new long[duchyTotal];
+            int duchyTotal = duchies.Count;
+            long[] duchySrcKing = source.ToArray();
             long[] duchySrcCult = new long[duchyTotal];
-            double[] sumX = new double[duchyTotal];
-            double[] sumY = new double[duchyTotal];
-            Dictionary<long, int>[] duchyCultHist = new Dictionary<long, int>[duchyTotal];
-
-            for (int i = 0; i < duchyTotal; i++) duchyArr[i] = new DeJureTitle();
-            for (int d = 0; d < D; d++)
+            var histograms = new Dictionary<long, int>[duchyTotal];
+            for (int z = 0; z < zoneDuchy.Length; z++)
             {
-                int c = compact[d];
-                if (c >= 0 && c < duchyTotal) duchySrcKing[c] = rawDuchySourceKingdom[d];
+                int d = zoneDuchy[z] - 1;
+                long culture = terrain.Culture[z];
+                if (d < 0 || culture <= 0) continue;
+                var hist = histograms[d] ?? (histograms[d] = new Dictionary<long, int>());
+                int count;
+                hist.TryGetValue(culture, out count);
+                hist[culture] = ++count;
+                long best = duchySrcCult[d];
+                if (best == 0 || count > hist[best] || (count == hist[best] && culture < best))
+                    duchySrcCult[d] = culture;
             }
-
-            for (int i = 0; i < n; i++)
-            {
-                if (owner[i] < 0) continue;
-                int c = compact[owner[i]];
-                if (c < 0 || c >= duchyTotal) continue;
-                zoneDuchy[i] = (ushort)(c + 1);
-                duchyArr[c].ZoneCount++;
-                sumX[c] += i % W;
-                sumY[c] += i / W;
-                long cu = zoneCulture[i];
-                if (cu != 0)
-                {
-                    if (duchyCultHist[c] == null) duchyCultHist[c] = new Dictionary<long, int>(2);
-                    int prev;
-                    duchyCultHist[c].TryGetValue(cu, out prev);
-                    duchyCultHist[c][cu] = prev + 1;
-                }
-            }
-            for (int i = 0; i < duchyTotal; i++)
-            {
-                int zc2 = Math.Max(1, duchyArr[i].ZoneCount);
-                duchyArr[i].Cx = (float)(sumX[i] / zc2);
-                duchyArr[i].Cy = (float)(sumY[i] / zc2);
-                if (duchyCultHist[i] != null)
-                {
-                    long bestCu = 0; int bestCnt = 0;
-                    foreach (KeyValuePair<long, int> kv in duchyCultHist[i])
-                    {
-                        if (kv.Value > bestCnt) { bestCnt = kv.Value; bestCu = kv.Key; }
-                    }
-                    duchySrcCult[i] = bestCu;
-                }
-                duchies.Add(duchyArr[i]);
-            }
-
-            // ---- 3. Weighted Duchy Adjacency Graph (Shared Border Length + Mountain Barrier) ----
-            List<WeightedEdge>[] dAdj = BuildWeightedAdjacency(zoneDuchy, mountWeight, duchyTotal, W, H);
+            var dAdj = BuildWeightedAdjacency(zoneDuchy, terrain, duchyTotal, W, H);
 
             // ---- 4. De Jure Kingdoms (Preserve Existing Real Kingdoms 100%!) ----
             int[] kingdomOf = new int[duchyTotal];
@@ -504,7 +140,7 @@ namespace CK3TabletopMod
             // 4A. Major existing Kingdoms -> FIRST split disconnected overseas colonies (e.g. Italy vs Libya across wide sea),
             // preserving true mainland borders 100% while preventing cross-Mediterranean blobs!
             float microThreshold = targetZonesPerDuchy * 0.88f;
-            float colonyStraitMax = Mathf.Max(6.5f, cell * 1.15f);
+            float colonyStraitMax = Math.Max(6.5f, cell * 1.15f);
             foreach (KeyValuePair<long, List<int>> kv in duchiesByKing)
             {
                 long sk = kv.Key;
@@ -533,8 +169,10 @@ namespace CK3TabletopMod
                     }
                     else
                     {
-                        // Super-state (e.g. Soviet Union) -> cluster STRICTLY within its own duchies (3-5 duchies/kingdom)
-                        int subGroups = ClusterSubsetBorderAware(dList, duchies, dAdj, duchySrcKing, duchySrcCult, 3, 5, targetZonesPerDuchy * 4.2f, kingdomOf, kingdomTotal, worldSeed + (int)(sk & 0xFFFF) + ci * 17);
+                        // Only small straits within this realm can link its islands.
+                        BridgeIsolatedSubset(dList, duchies, dAdj, colonyStraitMax);
+                        int subGroups = ClusterSubsetBorderAware(dList, duchies, dAdj, duchySrcCult,
+                            3, 5, targetZonesPerDuchy * 4.2f, kingdomOf, kingdomTotal);
                         for (int g = 0; g < subGroups; g++) kingdomSrcKing.Add(compSrcKing);
                         kingdomTotal += subGroups;
                     }
@@ -545,7 +183,8 @@ namespace CK3TabletopMod
             // without EVER breaking or cannibalizing a major Kingdom!
             if (microKingDuchies.Count > 0)
             {
-                int microGroups = ClusterSubsetBorderAware(microKingDuchies, duchies, dAdj, null, duchySrcCult, 1, 3, targetZonesPerDuchy * 2.4f, kingdomOf, kingdomTotal, worldSeed + 31);
+                int microGroups = ClusterSubsetBorderAware(microKingDuchies, duchies, dAdj, duchySrcCult,
+                    1, 3, targetZonesPerDuchy * 2.4f, kingdomOf, kingdomTotal);
                 for (int g = 0; g < microGroups; g++) kingdomSrcKing.Add(0L);
                 kingdomTotal += microGroups;
             }
@@ -555,7 +194,8 @@ namespace CK3TabletopMod
             {
                 // Bridge tiny isolated wilderness islets to nearest wilderness neighbor
                 BridgeIsolatedSubset(wildDuchies, duchies, dAdj, cell * 3.0f);
-                int wildGroups = ClusterSubsetBorderAware(wildDuchies, duchies, dAdj, null, null, 3, 5, targetZonesPerDuchy * 4.5f, kingdomOf, kingdomTotal, worldSeed + 53);
+                int wildGroups = ClusterSubsetBorderAware(wildDuchies, duchies, dAdj, null,
+                    3, 5, targetZonesPerDuchy * 4.5f, kingdomOf, kingdomTotal);
                 for (int g = 0; g < wildGroups; g++) kingdomSrcKing.Add(0L);
                 kingdomTotal += wildGroups;
             }
@@ -604,7 +244,8 @@ namespace CK3TabletopMod
                     long bestCu = 0; int bestCnt = 0;
                     foreach (KeyValuePair<long, int> kv in kCultHist[k])
                     {
-                        if (kv.Value > bestCnt) { bestCnt = kv.Value; bestCu = kv.Key; }
+                        if (kv.Value > bestCnt || (kv.Value == bestCnt && kv.Key < bestCu))
+                        { bestCnt = kv.Value; bestCu = kv.Key; }
                     }
                     kingCult[k] = bestCu;
                 }
@@ -612,16 +253,14 @@ namespace CK3TabletopMod
 
             // ---- 5. Weighted Kingdom Adjacency Graph ----
             List<WeightedEdge>[] kAdj = BuildUpperAdjacency(duchies, dAdj, kingdomTotal);
-            float targetEmpireZones = Mathf.Clamp(landCount / Mathf.Clamp(Mathf.Round(landCount / 620f), 4f, 12f), targetZonesPerDuchy * 4.5f, targetZonesPerDuchy * 15.0f);
-            // Bridge sea-isolated small islands (e.g. Ireland -> Britain, Iceland -> Britain/Norway, Corsica -> Italy/France)
-            // using ACTUAL closest coast-to-coast zone distance (not crude centroids!) while NEVER forcing large
-            // island powers like Great Britain to merge into continental Europe!
-            BridgeSmallIsolatedIslandsByCoast(kingdoms, zoneDuchy, duchies, kAdj, W, H, targetEmpireZones * 0.42f, Mathf.Max(14f, cell * 4.6f));
+            float targetEmpireZones = Clamp(landCount / Clamp((float)Math.Round(landCount / 620f), 4f, 12f), targetZonesPerDuchy * 4.5f, targetZonesPerDuchy * 15.0f);
+            BridgeSmallIsolatedIslandsByCoast(kingdoms, zoneDuchy, duchies, kAdj, terrain,
+                targetEmpireZones * 0.42f, Math.Max(14f, cell * 4.6f));
 
             // ---- 6. Simultaneous Multi-Anchor Geopolitical De Jure Empires ----
             // Phase A locks ALL major regional powers (Germany, France, Spain, Italy, Britain, Poland, Turkey, Sweden, Soviet...)
             // as separate Empire Anchors FIRST, so France can NEVER swallow Germany before Germany gets a turn!
-            int[] empireOf = ClusterEmpiresSimultaneousAnchors(kingdoms, kAdj, kingdomSrcKing.ToArray(), kingCult, targetEmpireZones, worldSeed + 91);
+            int[] empireOf = ClusterEmpiresSimultaneousAnchors(kingdoms, kAdj, kingdomSrcKing.ToArray(), kingCult, targetEmpireZones);
 
             int empireTotal = 0;
             for (int k = 0; k < kingdomTotal; k++) if (empireOf[k] + 1 > empireTotal) empireTotal = empireOf[k] + 1;
@@ -653,14 +292,84 @@ namespace CK3TabletopMod
             return true;
         }
 
-        /// <summary>
-        /// 6-Tier De Jure Subdivision (aligned with AncientWarfare3.0 County -&gt; Marquessate/City -&gt; Duchy):
-        /// - Splits each Duchy into 1..3 Marquessates (侯爵领 / 大城, Tier 1, Parent = Duchy).
-        /// - Splits each Marquessate into 1..3 Counties (伯爵领 / 县, Tier 0, Parent = Marquessate, ~18-25 zones each).
-        /// - Sets each Marquessate's TotalChildCount so emergent great-city activation tracks BuiltChildCount/TotalChildCount!
-        /// </summary>
-        public static void BuildMarquessatesAndCountiesFromDuchies(
-            ZoneCalculator zc, int W, int H, ushort[] zoneDuchy, List<DeJureTitle> duchies,
+        internal static bool BuildSubdivisions(CK3TerrainSurvey terrain, ushort[] zoneDuchy,
+            List<DeJureTitle> duchies, int seed, out List<DeJureTitle> marquessates,
+            out ushort[] zoneMarquessate, out List<DeJureTitle> counties, out ushort[] zoneCounty)
+        {
+            int n = terrain.Town.Length;
+            zoneMarquessate = new ushort[n];
+            zoneCounty = new ushort[n];
+            marquessates = new List<DeJureTitle>();
+            counties = new List<DeJureTitle>();
+            if (zoneDuchy == null || zoneDuchy.Length != n || duchies == null) return false;
+            var partition = new CK3TerrainPartition(terrain, null, seed);
+            for (int level = 1; level >= 0; level--)
+            {
+                bool lower = level == 0;
+                var parents = lower ? marquessates : duchies;
+                var result = lower ? counties : marquessates;
+                ushort[] mask = lower ? zoneMarquessate : zoneDuchy;
+                ushort[] output = lower ? zoneCounty : zoneMarquessate;
+                var byParent = new List<int>[parents.Count];
+                for (int cell = 0; cell < n; cell++)
+                {
+                    int parent = mask[cell] - 1;
+                    if (parent < 0) continue;
+                    if (parent >= parents.Count) return false;
+                    if (byParent[parent] == null) byParent[parent] = new List<int>();
+                    byParent[parent].Add(cell);
+                }
+                for (int i = 0; i < parents.Count; i++)
+                {
+                    List<int> cells = byParent[i];
+                    if (cells == null) continue;
+                    // Keep very small domains whole, but do not force a large
+                    // historical province into only three oversized counties.
+                    int count = cells.Count;
+                    int desired = lower ? (count < 22 ? 1 : Math.Max(2, (count + 20) / 21))
+                                        : (count < 36 ? 1 : Math.Max(2, (count + 43) / 44));
+                    int before = result.Count;
+                    if (!partition.Divide(cells, desired, i, lower, result, output)) return false;
+                    parents[i].TotalChildCount = result.Count - before;
+                }
+            }
+            return true;
+        }
+
+        // Prepare a detached hierarchy. No live title is changed if a historical
+        // map has missing layers, broken parent IDs or different dimensions.
+        internal static CK3DeJureRegister ImportHistorical(CK3TerrainSurvey terrain, int seed,
+            ushort[] map, List<DeJureTitle> duchies, List<DeJureTitle> kingdoms, List<DeJureTitle> empires)
+        {
+            if (map == null || map.Length != terrain.Town.Length || duchies == null || duchies.Count == 0 ||
+                kingdoms == null || empires == null || !Array.Exists(map, value => value != 0)) return null;
+            var next = new CK3DeJureRegister(terrain.Width, terrain.Height);
+            int tier = 2;
+            foreach (var source in new[] { duchies, kingdoms, empires })
+            {
+                if (source.Count > CK3DeJureRegister.MaxTitles) return null;
+                foreach (DeJureTitle title in source)
+                {
+                    if (title == null) return null;
+                    next.Titles[tier].Add(title.Copy());
+                }
+                tier++;
+            }
+            if (!BuildSubdivisions(terrain, map, next.Titles[2], seed, out next.Titles[1],
+                out next.March, out next.Titles[0], out next.County) || !next.Rebuild(map)) return null;
+            // The bundled maps omit areas and centroids. Measure them before
+            // grouping empires so even the top tier follows the lay of the land.
+            var edges = BuildWeightedAdjacency(map, terrain, duchies.Count, terrain.Width, terrain.Height);
+            var upper = BuildUpperAdjacency(next.Titles[2], edges, kingdoms.Count);
+            next.Titles[5] = BuildHegemoniesFromEmpires(next.Titles[4],
+                BuildUpperAdjacency(next.Titles[3], upper, empires.Count));
+            return next.Rebuild(map) ? next : null;
+        }
+
+        // Kept exclusively for importing v5. Its row-major IDs identify the
+        // marquessate histories and explicit grants in those saved worlds.
+        internal static void BuildLegacySubdivisions(
+            long[] zoneCityId, int W, int H, ushort[] zoneDuchy, List<DeJureTitle> duchies,
             out List<DeJureTitle> marquessates, out ushort[] zoneMarquessate,
             out List<DeJureTitle> counties, out ushort[] zoneCounty)
         {
@@ -678,21 +387,6 @@ namespace CK3TabletopMod
             {
                 int d = zoneDuchy[i] - 1;
                 if (d >= 0 && d < D) dZones[d].Add(i);
-            }
-
-            // Capture real WorldBox city ownership per zone so existing settlements stay clean
-            long[] zoneCityId = new long[n];
-            if (zc != null && zc.map != null)
-            {
-                for (int y = 0; y < H; y++)
-                {
-                    int row = y * W;
-                    for (int x = 0; x < W; x++)
-                    {
-                        TileZone z = zc.map[x, y];
-                        if (z != null && z.city != null && z.city.isAlive()) zoneCityId[row + x] = z.city.id;
-                    }
-                }
             }
 
             int[] marqOwner = new int[n];
@@ -901,207 +595,6 @@ namespace CK3TabletopMod
         }
 
         /// <summary>
-        /// Partitions every De Jure Duchy cleanly into 1..4 De Jure Counties (伯爵领, Tier 0),
-        /// 1:1 aligned with real WorldBox Cities inside each Duchy (plus compact geographic counties
-        /// in wilderness or large single-city duchies). Fast (&lt;3ms) and deterministic.
-        /// </summary>
-        public static List<DeJureTitle> BuildCountiesFromDuchies(
-            ZoneCalculator zc, int W, int H, ushort[] zoneDuchy, List<DeJureTitle> duchies, out ushort[] zoneCounty)
-        {
-            List<DeJureTitle> counties = new List<DeJureTitle>();
-            int n = W * H;
-            zoneCounty = new ushort[n];
-            if (zoneDuchy == null || zoneDuchy.Length != n || duchies == null || duchies.Count == 0) return counties;
-
-            int D = duchies.Count;
-            List<int>[] dZones = new List<int>[D];
-            for (int d = 0; d < D; d++) dZones[d] = new List<int>(Math.Max(4, duchies[d].ZoneCount));
-            for (int i = 0; i < n; i++)
-            {
-                int d = zoneDuchy[i] - 1;
-                if (d >= 0 && d < D) dZones[d].Add(i);
-            }
-
-            // Capture real WorldBox city ownership per zone so Counties match actual cities cleanly
-            long[] zoneCityId = new long[n];
-            if (zc != null && zc.map != null)
-            {
-                for (int y = 0; y < H; y++)
-                {
-                    int row = y * W;
-                    for (int x = 0; x < W; x++)
-                    {
-                        TileZone z = zc.map[x, y];
-                        if (z != null && z.city != null && z.city.isAlive()) zoneCityId[row + x] = z.city.id;
-                    }
-                }
-            }
-
-            int[] owner = new int[n];
-            for (int i = 0; i < n; i++) owner[i] = -1;
-            int[] qBuf = new int[n];
-            int nextCid = 0;
-
-            for (int d = 0; d < D; d++)
-            {
-                List<int> list = dZones[d];
-                int cnt = list.Count;
-                if (cnt == 0) continue;
-
-                // Small duchy (< 10 zones) -> 1 County unless 2 distinct real cities already share it
-                Dictionary<long, List<int>> byCity = new Dictionary<long, List<int>>(4);
-                for (int i = 0; i < cnt; i++)
-                {
-                    int zIdx = list[i];
-                    long cid = zoneCityId[zIdx];
-                    if (cid <= 0) continue;
-                    List<int> cz;
-                    if (!byCity.TryGetValue(cid, out cz)) { cz = new List<int>(8); byCity[cid] = cz; }
-                    cz.Add(zIdx);
-                }
-
-                if (byCity.Count >= 2)
-                {
-                    // Multi-city Duchy: each living City inside this Duchy gets its own exact County,
-                    // and any unclaimed gaps inside the Duchy flood from those City territories!
-                    int qHead = 0, qTail = 0;
-                    foreach (KeyValuePair<long, List<int>> kv in byCity)
-                    {
-                        int cid = nextCid++;
-                        counties.Add(new DeJureTitle { Parent = d });
-                        List<int> cz = kv.Value;
-                        for (int i = 0; i < cz.Count; i++)
-                        {
-                            owner[cz[i]] = cid;
-                            qBuf[qTail++] = cz[i];
-                        }
-                    }
-                    // Multi-source BFS strictly within Duchy d to absorb any city-less border zones
-                    while (qHead < qTail)
-                    {
-                        int cur = qBuf[qHead++];
-                        int own = owner[cur];
-                        int x = cur % W, y = cur / W;
-                        for (int dir = 0; dir < 4; dir++)
-                        {
-                            int nb = dir == 0 ? (x > 0 ? cur - 1 : -1)
-                                   : dir == 1 ? (x + 1 < W ? cur + 1 : -1)
-                                   : dir == 2 ? (y > 0 ? cur - W : -1)
-                                   : (y + 1 < H ? cur + W : -1);
-                            if (nb < 0 || zoneDuchy[nb] != d + 1 || owner[nb] >= 0) continue;
-                            owner[nb] = own;
-                            qBuf[qTail++] = nb;
-                        }
-                    }
-                    // Disconnected island pocket inside Duchy d -> attach to first county of this duchy
-                    int fallbackC = counties.Count - 1;
-                    for (int i = 0; i < cnt; i++) if (owner[list[i]] < 0) owner[list[i]] = fallbackC;
-                }
-                else
-                {
-                    // Single-city or wilderness Duchy -> cleanly subdivide into 2..4 compact geographic Counties
-                    int desired = cnt < 10 ? 1 : Mathf.Clamp(Mathf.RoundToInt(cnt / 9.0f), 2, 4);
-                    if (desired <= 1)
-                    {
-                        int cid = nextCid++;
-                        counties.Add(new DeJureTitle { Parent = d });
-                        for (int i = 0; i < cnt; i++) owner[list[i]] = cid;
-                    }
-                    else
-                    {
-                        List<int> seeds = new List<int>(desired);
-                        // Pick first seed near city center (or duchy centroid)
-                        int firstSeed = list[0];
-                        float bestC = float.MaxValue;
-                        for (int i = 0; i < cnt; i++)
-                        {
-                            int idx = list[i];
-                            float dx = (idx % W) - duchies[d].Cx;
-                            float dy = (idx / W) - duchies[d].Cy;
-                            float dd = dx * dx + dy * dy;
-                            if (dd < bestC) { bestC = dd; firstSeed = idx; }
-                        }
-                        seeds.Add(firstSeed);
-                        while (seeds.Count < desired)
-                        {
-                            int best = -1;
-                            float bestD2 = -1f;
-                            for (int i = 0; i < cnt; i++)
-                            {
-                                float md = MinDistSqToList(list[i], seeds, W);
-                                if (md > bestD2) { bestD2 = md; best = list[i]; }
-                            }
-                            if (best < 0 || bestD2 < 4f) break;
-                            seeds.Add(best);
-                        }
-
-                        int qHead = 0, qTail = 0;
-                        for (int s = 0; s < seeds.Count; s++)
-                        {
-                            int cid = nextCid++;
-                            counties.Add(new DeJureTitle { Parent = d });
-                            owner[seeds[s]] = cid;
-                            qBuf[qTail++] = seeds[s];
-                        }
-                        while (qHead < qTail)
-                        {
-                            int cur = qBuf[qHead++];
-                            int own = owner[cur];
-                            int x = cur % W, y = cur / W;
-                            for (int dir = 0; dir < 4; dir++)
-                            {
-                                int nb = dir == 0 ? (x > 0 ? cur - 1 : -1)
-                                       : dir == 1 ? (x + 1 < W ? cur + 1 : -1)
-                                       : dir == 2 ? (y > 0 ? cur - W : -1)
-                                       : (y + 1 < H ? cur + W : -1);
-                                if (nb < 0 || zoneDuchy[nb] != d + 1 || owner[nb] >= 0) continue;
-                                owner[nb] = own;
-                                qBuf[qTail++] = nb;
-                            }
-                        }
-                        // Assign any disconnected islets to nearest county seed in this duchy
-                        int baseC = nextCid - seeds.Count;
-                        for (int i = 0; i < cnt; i++)
-                        {
-                            int zIdx = list[i];
-                            if (owner[zIdx] >= 0) continue;
-                            int bx = zIdx % W, by = zIdx / W;
-                            int bestS = 0; float bestD2 = float.MaxValue;
-                            for (int s = 0; s < seeds.Count; s++)
-                            {
-                                float dx = (seeds[s] % W) - bx, dy = (seeds[s] / W) - by;
-                                float d2 = dx * dx + dy * dy;
-                                if (d2 < bestD2) { bestD2 = d2; bestS = s; }
-                            }
-                            owner[zIdx] = baseC + bestS;
-                        }
-                    }
-                }
-            }
-
-            int C = counties.Count;
-            if (C > 65000) C = 65000;
-            double[] sx = new double[C];
-            double[] sy = new double[C];
-            for (int i = 0; i < n; i++)
-            {
-                int c = owner[i];
-                if (c < 0 || c >= C) continue;
-                zoneCounty[i] = (ushort)(c + 1);
-                counties[c].ZoneCount++;
-                sx[c] += i % W;
-                sy[c] += i / W;
-            }
-            for (int c = 0; c < C; c++)
-            {
-                int zcCnt = Math.Max(1, counties[c].ZoneCount);
-                counties[c].Cx = (float)(sx[c] / zcCnt);
-                counties[c].Cy = (float)(sy[c] / zcCnt);
-            }
-            return counties;
-        }
-
-        /// <summary>
         /// Groups De Jure Empires into 1..5 Continental De Jure Hegemonies (Tier 5: 霸权),
         /// setting each Empire's Parent index cleanly. Works for both procedural & historical maps!
         /// </summary>
@@ -1120,8 +613,8 @@ namespace CK3TabletopMod
             for (int i = 0; i < E; i++) hegOf[i] = -1;
 
             // Target 2-4 empires per Hegemony (small maps with <=3 empires form 1 grand Hegemony; mega maps form 2-4!)
-            int targetHegs = E <= 3 ? 1 : (E <= 6 ? 2 : (E <= 10 ? 3 : Mathf.Clamp(Mathf.RoundToInt(E / 3.2f), 3, 5)));
-            int maxPerHeg = Mathf.Max(2, Mathf.CeilToInt((float)E / targetHegs));
+            int targetHegs = E <= 3 ? 1 : (E <= 6 ? 2 : (E <= 10 ? 3 : Clamp((int)Math.Round(E / 3.2f), 3, 5)));
+            int maxPerHeg = Math.Max(2, (int)Math.Ceiling((float)E / targetHegs));
 
             // Anchor-first: largest empires seed each continental Hegemony, spread apart spatially!
             int[] order = new int[E];
@@ -1151,7 +644,7 @@ namespace CK3TabletopMod
                         if (d2 < minD2) minD2 = d2;
                     }
                     // Prefer distant AND substantial empires as continental Hegemony anchors
-                    float sc = Mathf.Sqrt(minD2) * Mathf.Sqrt(Mathf.Max(1, empires[cand].ZoneCount));
+                    float sc = (float)Math.Sqrt(minD2) * (float)Math.Sqrt(Math.Max(1, empires[cand].ZoneCount));
                     if (sc > bestScore) { bestScore = sc; best = cand; }
                 }
                 if (best < 0) break;
@@ -1177,7 +670,7 @@ namespace CK3TabletopMod
                 {
                     float dx = empires[e].Cx - empires[seeds[h]].Cx;
                     float dy = empires[e].Cy - empires[seeds[h]].Cy;
-                    float dist = Mathf.Sqrt(dx * dx + dy * dy) + 5.0f;
+                    float dist = (float)Math.Sqrt(dx * dx + dy * dy) + 5.0f;
                     float borderBonus = 1.0f;
                     if (empAdj != null && e < empAdj.Length)
                     {
@@ -1220,19 +713,6 @@ namespace CK3TabletopMod
         // Helpers: Restricted Flood, Weighted Adjacency, Anchor-First Clustering
         // =====================================================================
 
-        private static bool TooCloseToList(int idx, List<int> list, int W, int minDist)
-        {
-            int x = idx % W, y = idx / W;
-            int r2 = minDist * minDist;
-            for (int i = 0; i < list.Count; i++)
-            {
-                int dx = (list[i] % W) - x;
-                int dy = (list[i] / W) - y;
-                if (dx * dx + dy * dy < r2) return true;
-            }
-            return false;
-        }
-
         private static float MinDistSqToList(int idx, List<int> list, int W)
         {
             int x = idx % W, y = idx / W;
@@ -1247,114 +727,7 @@ namespace CK3TabletopMod
             return best;
         }
 
-        private static bool NearSeed(bool[] seedMap, int W, int H, int idx, int radius)
-        {
-            int x = idx % W, y = idx / W;
-            int rSq = radius * radius;
-            for (int dy = -radius; dy <= radius; dy++)
-            {
-                int py = y + dy;
-                if (py < 0 || py >= H) continue;
-                for (int dx = -radius; dx <= radius; dx++)
-                {
-                    if (dx * dx + dy * dy > rSq) continue;
-                    int px = x + dx;
-                    if (px < 0 || px >= W) continue;
-                    if (seedMap[py * W + px]) return true;
-                }
-            }
-            return false;
-        }
-
-        private static void FloodRestricted(
-            MinHeap heap, int[] owner, float[] dist, bool[] land, float[] stepCost,
-            long[] zoneKingdom, long allowedKingdom, int W, int H, float maxCost, bool onlyUnowned)
-        {
-            while (heap.Count > 0)
-            {
-                HeapItem it = heap.Pop();
-                int cur = it.Node;
-                if (it.Cost > dist[cur]) continue;
-                int own = owner[cur];
-                int x = cur % W;
-                int y = cur / W;
-
-                for (int dir = 0; dir < 4; dir++)
-                {
-                    int nb;
-                    if (dir == 0) { if (x == 0) continue; nb = cur - 1; }
-                    else if (dir == 1) { if (x == W - 1) continue; nb = cur + 1; }
-                    else if (dir == 2) { if (y == 0) continue; nb = cur - W; }
-                    else { if (y == H - 1) continue; nb = cur + W; }
-
-                    if (!land[nb] || zoneKingdom[nb] != allowedKingdom) continue;
-                    if (onlyUnowned && owner[nb] >= 0 && owner[nb] != own) continue;
-
-                    float nd = it.Cost + stepCost[nb];
-                    if (nd > maxCost) continue;
-                    if (nd < dist[nb])
-                    {
-                        dist[nb] = nd;
-                        owner[nb] = own;
-                        heap.Push(nd, nb);
-                    }
-                }
-            }
-        }
-
-        private static void MergeTinyInsideGroup(int[] owner, List<int> groupZones, int dStart, int dEnd, int minZones, int W, int H)
-        {
-            int span = dEnd - dStart;
-            if (span <= 1) return;
-            int[] cnt = new int[span];
-            for (int i = 0; i < groupZones.Count; i++)
-            {
-                int o = owner[groupZones[i]];
-                if (o >= dStart && o < dEnd) cnt[o - dStart]++;
-            }
-
-            Dictionary<int, int> border = new Dictionary<int, int>(4);
-            for (int d = dStart; d < dEnd; d++)
-            {
-                if (cnt[d - dStart] == 0 || cnt[d - dStart] >= minZones) continue;
-                border.Clear();
-                for (int i = 0; i < groupZones.Count; i++)
-                {
-                    int idx = groupZones[i];
-                    if (owner[idx] != d) continue;
-                    int x = idx % W, y = idx / W;
-                    AddBorderSameRange(owner, border, d, dStart, dEnd, x - 1, y, W, H);
-                    AddBorderSameRange(owner, border, d, dStart, dEnd, x + 1, y, W, H);
-                    AddBorderSameRange(owner, border, d, dStart, dEnd, x, y - 1, W, H);
-                    AddBorderSameRange(owner, border, d, dStart, dEnd, x, y + 1, W, H);
-                }
-                int bestN = -1, bestC = 0;
-                foreach (KeyValuePair<int, int> kv in border)
-                {
-                    if (cnt[kv.Key - dStart] > 0 && kv.Value > bestC) { bestC = kv.Value; bestN = kv.Key; }
-                }
-                if (bestN >= 0)
-                {
-                    for (int i = 0; i < groupZones.Count; i++)
-                    {
-                        if (owner[groupZones[i]] == d) owner[groupZones[i]] = bestN;
-                    }
-                    cnt[bestN - dStart] += cnt[d - dStart];
-                    cnt[d - dStart] = 0;
-                }
-            }
-        }
-
-        private static void AddBorderSameRange(int[] owner, Dictionary<int, int> border, int self, int dStart, int dEnd, int x, int y, int W, int H)
-        {
-            if (x < 0 || y < 0 || x >= W || y >= H) return;
-            int o = owner[y * W + x];
-            if (o < dStart || o >= dEnd || o == self) return;
-            int c; border.TryGetValue(o, out c);
-            border[o] = c + 1;
-        }
-
-        private static List<WeightedEdge>[] BuildWeightedAdjacency(ushort[] zoneDuchy, float[] mountWeight, int total, int W, int H)
+        private static List<WeightedEdge>[] BuildWeightedAdjacency(ushort[] zoneDuchy, CK3TerrainSurvey terrain, int total, int W, int H)
         {
             Dictionary<long, WeightedEdge> edgeMap = new Dictionary<long, WeightedEdge>(total * 4);
             for (int y = 0; y < H; y++)
@@ -1365,16 +738,17 @@ namespace CK3TabletopMod
                     int idx = row + x;
                     int a = zoneDuchy[idx] - 1;
                     if (a < 0) continue;
-                    float ma = mountWeight[idx];
                     if (x + 1 < W)
                     {
                         int b = zoneDuchy[idx + 1] - 1;
-                        if (b >= 0 && b != a) AccumEdge(edgeMap, a, b, 0.5f * (ma + mountWeight[idx + 1]));
+                        if (b >= 0 && b != a && terrain.Crossing(idx, idx + 1) != CK3TerrainSurvey.Sea)
+                            AccumEdge(edgeMap, a, b, terrain.Barrier(idx, idx + 1));
                     }
                     if (y + 1 < H)
                     {
                         int b = zoneDuchy[idx + W] - 1;
-                        if (b >= 0 && b != a) AccumEdge(edgeMap, a, b, 0.5f * (ma + mountWeight[idx + W]));
+                        if (b >= 0 && b != a && terrain.Crossing(idx, idx + W) != CK3TerrainSurvey.Sea)
+                            AccumEdge(edgeMap, a, b, terrain.Barrier(idx, idx + W));
                     }
                 }
             }
@@ -1399,7 +773,7 @@ namespace CK3TabletopMod
                     WeightedEdge cur;
                     edgeMap.TryGetValue(key, out cur);
                     cur.BorderLen += e.BorderLen;
-                    cur.MountSum += e.MountSum;
+                    cur.BarrierSum += e.BarrierSum;
                     edgeMap[key] = cur;
                 }
             }
@@ -1413,7 +787,7 @@ namespace CK3TabletopMod
             WeightedEdge e;
             map.TryGetValue(key, out e);
             e.BorderLen++;
-            e.MountSum += m;
+            e.BarrierSum += m;
             map[key] = e;
         }
 
@@ -1434,6 +808,7 @@ namespace CK3TabletopMod
         private static void BridgeIsolatedSubset(List<int> subset, List<DeJureTitle> nodes, List<WeightedEdge>[] adj, float maxDist)
         {
             HashSet<int> set = new HashSet<int>(subset);
+            CK3TerrainIndex nearby = null;
             float maxSq = maxDist * maxDist;
             for (int i = 0; i < subset.Count; i++)
             {
@@ -1442,18 +817,12 @@ namespace CK3TabletopMod
                 for (int e = 0; e < adj[a].Count; e++) if (set.Contains(adj[a][e].To)) { hasInSubset = true; break; }
                 if (hasInSubset) continue;
                 int best = -1; float bestSq = maxSq;
-                for (int j = 0; j < subset.Count; j++)
-                {
-                    int b = subset[j];
-                    if (b == a) continue;
-                    float dx = nodes[b].Cx - nodes[a].Cx, dy = nodes[b].Cy - nodes[a].Cy;
-                    float d2 = dx * dx + dy * dy;
-                    if (d2 < bestSq) { bestSq = d2; best = b; }
-                }
+                if (nearby == null) nearby = new CK3TerrainIndex(subset, nodes);
+                nearby.Nearest(a, nodes[a].Cx, nodes[a].Cy, 0, ref bestSq, ref best);
                 if (best >= 0)
                 {
-                    adj[a].Add(new WeightedEdge { To = best, BorderLen = 1, MountSum = 0.5f, IsSeaBridge = true });
-                    adj[best].Add(new WeightedEdge { To = a, BorderLen = 1, MountSum = 0.5f, IsSeaBridge = true });
+                    adj[a].Add(new WeightedEdge { To = best, BorderLen = 1, BarrierSum = 0.5f, IsSeaBridge = true });
+                    adj[best].Add(new WeightedEdge { To = a, BorderLen = 1, BarrierSum = 0.5f, IsSeaBridge = true });
                 }
             }
         }
@@ -1474,6 +843,8 @@ namespace CK3TabletopMod
             HashSet<int> visited = new HashSet<int>();
             Queue<int> q = new Queue<int>();
             float straitSq = maxStraitDist * maxStraitDist;
+            var nearby = new CK3TerrainIndex(dList, duchies);
+            var straits = new List<int>();
 
             for (int i = 0; i < dList.Count; i++)
             {
@@ -1498,19 +869,9 @@ namespace CK3TabletopMod
                             q.Enqueue(v);
                         }
                     }
-                    // 2. Very narrow coastal strait (e.g. Sicily <-> Calabria, Scottish isles <-> Britain)
-                    for (int j = 0; j < dList.Count; j++)
-                    {
-                        int v = dList[j];
-                        if (visited.Contains(v)) continue;
-                        float dx = duchies[v].Cx - duchies[u].Cx;
-                        float dy = duchies[v].Cy - duchies[u].Cy;
-                        if (dx * dx + dy * dy <= straitSq)
-                        {
-                            visited.Add(v);
-                            q.Enqueue(v);
-                        }
-                    }
+                    nearby.Within(u, duchies[u].Cx, duchies[u].Cy, straitSq, straits);
+                    foreach (int v in straits)
+                        if (visited.Add(v)) q.Enqueue(v);
                 }
                 comps.Add(comp);
             }
@@ -1528,90 +889,58 @@ namespace CK3TabletopMod
             return comps;
         }
 
-        /// <summary>
-        /// Connects small sea-isolated island Kingdoms (like Ireland, Iceland, Sardinia, Cyprus) to their
-        /// closest coastal Kingdom using actual coast-to-coast zone distance so they NEVER become tiny
-        /// standalone "Ireland Empire" orphans, while leaving substantial island powers (Great Britain) independent!
-        /// </summary>
+        // Islets may join the nearest coast of a similar or larger realm. Use
+        // the actual closest pair of shore zones, including channels that pass
+        // between two occupied zones. A large island may remain independent.
         private static void BridgeSmallIsolatedIslandsByCoast(
             List<DeJureTitle> kingdoms, ushort[] zoneDuchy, List<DeJureTitle> duchies,
-            List<WeightedEdge>[] kAdj, int W, int H, float maxIslandZones, float maxSeaDist)
+            List<WeightedEdge>[] kAdj, CK3TerrainSurvey terrain, float maxIslandZones, float maxSeaDist)
         {
-            int K = kingdoms.Count;
-            if (K <= 1) return;
+            int count = kingdoms.Count;
+            if (count <= 1) return;
+            bool needsLinks = false;
+            for (int k = 0; k < count; k++)
+                if (kAdj[k].Count == 0 && kingdoms[k].ZoneCount <= maxIslandZones) { needsLinks = true; break; }
+            if (!needsLinks) return;
 
-            // Collect coastal boundary zones per De Jure Kingdom (subsampled cleanly for O(coast) speed)
-            List<int>[] coastZones = new List<int>[K];
-            for (int k = 0; k < K; k++) coastZones[k] = new List<int>(16);
-
-            for (int y = 0; y < H; y++)
+            var coast = new List<int>[count];
+            var points = new List<CK3TerrainIndex.Point>();
+            int width = terrain.Width;
+            for (int z = 0; z < zoneDuchy.Length; z++)
             {
-                int row = y * W;
-                for (int x = 0; x < W; x++)
+                if (zoneDuchy[z] == 0) continue;
+                int k = duchies[zoneDuchy[z] - 1].Parent;
+                if (k < 0 || k >= count) continue;
+                for (int dir = 0; dir < 4; dir++)
                 {
-                    int idx = row + x;
-                    int d = zoneDuchy[idx] - 1;
-                    if (d < 0) continue;
-                    int k = duchies[d].Parent;
-                    if (k < 0 || k >= K) continue;
-                    bool isCoast = (x > 0 && zoneDuchy[idx - 1] == 0) || (x + 1 < W && zoneDuchy[idx + 1] == 0)
-                                || (y > 0 && zoneDuchy[idx - W] == 0) || (y + 1 < H && zoneDuchy[idx + W] == 0);
-                    if (isCoast) coastZones[k].Add(idx);
+                    int next = terrain.Neighbor(z, dir);
+                    if (next < 0 || (zoneDuchy[next] != 0 &&
+                        terrain.Crossing(z, next) != CK3TerrainSurvey.Sea)) continue;
+                    if (coast[k] == null) coast[k] = new List<int>(8);
+                    coast[k].Add(z);
+                    points.Add(new CK3TerrainIndex.Point(k, z % width, z / width, kingdoms[k].ZoneCount));
+                    break;
                 }
             }
 
-            float maxSq = maxSeaDist * maxSeaDist;
-            for (int i = 0; i < K; i++)
+            var nearby = new CK3TerrainIndex(points.ToArray());
+            for (int k = 0; k < count; k++)
             {
-                // Only bridge isolated islands (0 land neighbors) below maxIslandZones
-                if (kAdj[i].Count > 0 || kingdoms[i].ZoneCount > maxIslandZones) continue;
-                List<int> ci = coastZones[i];
-                int stepI = Math.Max(1, ci.Count / 28);
-
+                if (coast[k] == null || kAdj[k].Count > 0 || kingdoms[k].ZoneCount > maxIslandZones) continue;
                 int best = -1;
-                float bestSq = maxSq;
-                for (int j = 0; j < K; j++)
-                {
-                    if (j == i) continue;
-                    // Prefer bridging into a larger neighbor (e.g. Ireland -> Great Britain)
-                    if (kingdoms[j].ZoneCount < kingdoms[i].ZoneCount * 0.85f) continue;
-
-                    List<int> cj = coastZones[j];
-                    if (ci.Count > 0 && cj.Count > 0)
-                    {
-                        int stepJ = Math.Max(1, cj.Count / 28);
-                        for (int a = 0; a < ci.Count; a += stepI)
-                        {
-                            int ax = ci[a] % W, ay = ci[a] / W;
-                            for (int b = 0; b < cj.Count; b += stepJ)
-                            {
-                                float dx = (cj[b] % W) - ax;
-                                float dy = (cj[b] / W) - ay;
-                                float d2 = dx * dx + dy * dy;
-                                if (d2 < bestSq) { bestSq = d2; best = j; }
-                            }
-                        }
-                    }
-                    else
-                    {
-                        float dx = kingdoms[j].Cx - kingdoms[i].Cx;
-                        float dy = kingdoms[j].Cy - kingdoms[i].Cy;
-                        float d2 = dx * dx + dy * dy;
-                        if (d2 < bestSq) { bestSq = d2; best = j; }
-                    }
-                }
-                if (best >= 0)
-                {
-                    kAdj[i].Add(new WeightedEdge { To = best, BorderLen = 3, MountSum = 0.2f, IsSeaBridge = true });
-                    kAdj[best].Add(new WeightedEdge { To = i, BorderLen = 3, MountSum = 0.2f, IsSeaBridge = true });
-                }
+                float bestSq = maxSeaDist * maxSeaDist;
+                foreach (int z in coast[k])
+                    nearby.Nearest(k, z % width, z / width, kingdoms[k].ZoneCount * 0.85f, ref bestSq, ref best);
+                if (best < 0) continue;
+                kAdj[k].Add(new WeightedEdge { To = best, BorderLen = 3, BarrierSum = 0.2f, IsSeaBridge = true });
+                kAdj[best].Add(new WeightedEdge { To = k, BorderLen = 3, BarrierSum = 0.2f, IsSeaBridge = true });
             }
         }
 
         private static int ClusterSubsetBorderAware(
             List<int> subset, List<DeJureTitle> nodes, List<WeightedEdge>[] adj,
-            long[] srcKing, long[] srcCult, int minSize, int maxSize, float targetZones,
-            int[] outGroupOf, int baseGroupId, int seed)
+            long[] srcCult, int minSize, int maxSize, float targetZones,
+            int[] outGroupOf, int baseGroupId)
         {
             HashSet<int> allowed = new HashSet<int>(subset);
             // Seed from largest/central nodes first rather than bottom-left corner
@@ -1624,7 +953,7 @@ namespace CK3TabletopMod
 
             int created = 0;
             List<int> members = new List<int>(maxSize + 2);
-            List<int> groupZoneTotals = new List<int>(32);
+            int[] groupCount = new int[subset.Count];
 
             for (int oi = 0; oi < order.Count; oi++)
             {
@@ -1652,10 +981,10 @@ namespace CK3TabletopMod
                             WeightedEdge we = edges[e];
                             int cand = we.To;
                             if (!allowed.Contains(cand) || outGroupOf[cand] >= 0) continue;
-                            float avgMount = we.MountSum / Mathf.Max(1, we.BorderLen);
+                            float avgBarrier = we.BarrierSum / Math.Max(1, we.BorderLen);
                             float dx = nodes[cand].Cx - cx, dy = nodes[cand].Cy - cy;
-                            float distVal = Mathf.Sqrt(dx * dx + dy * dy) + 3.0f;
-                            float borderScore = (we.BorderLen + 1.0f) / (1.0f + avgMount * 3.0f);
+                            float distVal = (float)Math.Sqrt(dx * dx + dy * dy) + 3.0f;
+                            float borderScore = (we.BorderLen + 1.0f) / (1.0f + avgBarrier * 3.0f);
                             if (we.IsSeaBridge) borderScore *= 0.25f;
                             float cultMul = (seedCult != 0 && srcCult != null && srcCult[cand] == seedCult) ? 2.6f : 1.0f;
                             float score = (borderScore * cultMul) / distVal;
@@ -1674,7 +1003,7 @@ namespace CK3TabletopMod
                     }
                     cx = (float)(sx / sw); cy = (float)(sy / sw);
                 }
-                groupZoneTotals.Add(curZones);
+                groupCount[gid - baseGroupId] = members.Count;
             }
 
             // Fold tiny 1-node orphans into their best-bordering neighbor inside the same subset
@@ -1684,9 +1013,7 @@ namespace CK3TabletopMod
                 {
                     int u = order[oi];
                     int g = outGroupOf[u];
-                    int gMembers = 0;
-                    for (int j = 0; j < subset.Count; j++) if (outGroupOf[subset[j]] == g) gMembers++;
-                    if (gMembers >= minSize) continue;
+                    if (groupCount[g - baseGroupId] >= minSize) continue;
 
                     int bestG = -1; float bestScore = -1f;
                     List<WeightedEdge> edges = adj[u];
@@ -1696,11 +1023,16 @@ namespace CK3TabletopMod
                         if (!allowed.Contains(v)) continue;
                         int ng = outGroupOf[v];
                         if (ng < 0 || ng == g) continue;
-                        float avgM = edges[e].MountSum / Mathf.Max(1, edges[e].BorderLen);
+                        float avgM = edges[e].BarrierSum / Math.Max(1, edges[e].BorderLen);
                         float sc = (edges[e].BorderLen + 0.5f) / (1.0f + avgM * 2.5f);
                         if (sc > bestScore) { bestScore = sc; bestG = ng; }
                     }
-                    if (bestG >= 0) outGroupOf[u] = bestG;
+                    if (bestG >= 0)
+                    {
+                        groupCount[g - baseGroupId]--;
+                        groupCount[bestG - baseGroupId]++;
+                        outGroupOf[u] = bestG;
+                    }
                 }
             }
 
@@ -1734,7 +1066,7 @@ namespace CK3TabletopMod
         /// </summary>
         private static int[] ClusterEmpiresSimultaneousAnchors(
             List<DeJureTitle> kingdoms, List<WeightedEdge>[] kAdj,
-            long[] kingSrcRealRealm, long[] kingCult, float targetEmpireZones, int seed)
+            long[] kingSrcRealRealm, long[] kingCult, float targetEmpireZones)
         {
             int K = kingdoms.Count;
             int[] empOf = new int[K];
@@ -1754,8 +1086,11 @@ namespace CK3TabletopMod
             });
 
             // Count distinct major kingdoms (substantial real countries or regional cores)
-            int desiredAnchors = Mathf.Clamp(Mathf.RoundToInt(totalLand / Mathf.Max(1f, targetEmpireZones * 0.92f)), 3, Math.Min(K, 15));
-            float majorMinZones = Mathf.Max(targetEmpireZones * 0.22f, avgK * 0.68f);
+            int desiredAnchors = Clamp((int)Math.Round(totalLand / Math.Max(1f, targetEmpireZones * 0.92f)), 3, Math.Min(K, 15));
+            // Archipelagos and city-state maps may have no single realm large
+            // enough for the conventional floor. Keep several regional centers.
+            float majorMinZones = Math.Max(avgK * 0.68f, Math.Min(targetEmpireZones * 0.22f,
+                kingdoms[order[desiredAnchors - 1]].ZoneCount));
 
             List<int> anchorK = new List<int>(desiredAnchors + 4);
             List<int> empZones = new List<int>(desiredAnchors + 4);
@@ -1826,7 +1161,7 @@ namespace CK3TabletopMod
 
             // ---- Phase A1: Lock every truly major regional power (e.g. Soviet, France, Germany, Spain, Turkey, Poland, Britain, Italy, Sweden)
             // using area * spatial-separation so neighboring powers (France & Germany!) BOTH become anchors! ----
-            float minAnchorSep = Mathf.Sqrt(Mathf.Max(16f, targetEmpireZones)) * 0.58f;
+            float minAnchorSep = (float)Math.Sqrt(Math.Max(16f, targetEmpireZones)) * 0.58f;
             float minAnchorSepSq = minAnchorSep * minAnchorSep;
 
             // Always lock the #1 largest realm first
@@ -1865,14 +1200,14 @@ namespace CK3TabletopMod
                         int nbE = empOf[edges[e].To];
                         if (nbE >= 0)
                         {
-                            float avgM = edges[e].MountSum / Mathf.Max(1, edges[e].BorderLen);
+                            float avgM = edges[e].BarrierSum / Math.Max(1, edges[e].BorderLen);
                             if (avgM < 0.35f) directFlatLandNeighborOfAnchor = true;
                         }
                     }
 
                     // Major real powers (>= 38% targetEmpireZones, e.g. Germany next to France!) STILL score high!
-                    float powerWeight = Mathf.Pow(Mathf.Max(1f, kingdoms[cand].ZoneCount), 0.72f);
-                    float sepWeight = Mathf.Sqrt(minD2);
+                    float powerWeight = (float)Math.Pow(Math.Max(1f, kingdoms[cand].ZoneCount), 0.72f);
+                    float sepWeight = (float)Math.Sqrt(minD2);
                     float barrierBonus = directFlatLandNeighborOfAnchor ? 0.85f : 1.25f;
                     float sc = powerWeight * sepWeight * barrierBonus;
                     if (sc > bestScore) { bestScore = sc; best = cand; }
@@ -1890,17 +1225,21 @@ namespace CK3TabletopMod
             Dictionary<int, bool> seaOnlyByEmp = new Dictionary<int, bool>(8);
             HashSet<int> anchorSet = new HashSet<int>(anchorK);
 
-            bool progress = true;
-            while (progress)
+            // Only neighbors of a claimed realm are eligible. Keeping the
+            // frontier sorted preserves the original stable tie resolution.
+            var frontier = new SortedSet<int>();
+            for (int k = 0; k < K; k++)
+                if (empOf[k] >= 0)
+                    foreach (WeightedEdge edge in kAdj[k])
+                        if (empOf[edge.To] < 0) frontier.Add(edge.To);
+            while (frontier.Count > 0)
             {
-                progress = false;
                 int bestCand = -1;
                 int bestEmp = -1;
                 float bestScore = float.NegativeInfinity;
 
-                for (int k = 0; k < K; k++)
+                foreach (int k in frontier)
                 {
-                    if (empOf[k] >= 0) continue;
                     List<WeightedEdge> edges = kAdj[k];
                     if (edges == null || edges.Count == 0) continue;
 
@@ -1924,7 +1263,7 @@ namespace CK3TabletopMod
                         bool hadEntry = seaOnlyByEmp.TryGetValue(ne, out prevSea);
 
                         borderByEmp[ne] = prevB + we.BorderLen;
-                        mountByEmp[ne] = prevM + we.MountSum;
+                        mountByEmp[ne] = prevM + we.BarrierSum;
                         seaOnlyByEmp[ne] = hadEntry ? (prevSea && we.IsSeaBridge) : we.IsSeaBridge;
                     }
                     if (borderByEmp.Count == 0) continue;
@@ -1935,11 +1274,11 @@ namespace CK3TabletopMod
                     {
                         int ne = kv.Key;
                         float sharedB = kv.Value;
-                        float avgMount = mountByEmp[ne] / Mathf.Max(1f, sharedB);
-                        float mountPenalty = 1.0f + avgMount * 6.5f;
+                        float avgBarrier = mountByEmp[ne] / Math.Max(1f, sharedB);
+                        float mountPenalty = 1.0f + avgBarrier * 6.5f;
 
                         // Dynamic Empire centroid blended with original anchor (65% centroid / 35% anchor)
-                        float ezf = Mathf.Max(1f, empZones[ne]);
+                        float ezf = Math.Max(1f, empZones[ne]);
                         float ecx = (float)(empSumX[ne] / ezf);
                         float ecy = (float)(empSumY[ne] / ezf);
                         int seedK = anchorK[ne];
@@ -1947,21 +1286,21 @@ namespace CK3TabletopMod
                         float refY = ecy * 0.65f + kingdoms[seedK].Cy * 0.35f;
                         float dx = kx - refX;
                         float dy = ky - refY;
-                        float distVal = Mathf.Sqrt(dx * dx + dy * dy) + 4.5f;
-                        float distPenalty = Mathf.Pow(distVal, 1.55f);
+                        float distVal = (float)Math.Sqrt(dx * dx + dy * dy) + 4.5f;
+                        float distPenalty = (float)Math.Pow(distVal, 1.55f);
 
                         // Compactness bonus: strongly favors kingdoms nestled inside / surrounded by this Empire!
-                        float wrapRatio = sharedB / Mathf.Max(1f, totalLandBorder);
-                        float compactMul = 0.45f + 1.65f * Mathf.Clamp01(wrapRatio);
+                        float wrapRatio = sharedB / Math.Max(1f, totalLandBorder);
+                        float compactMul = 0.45f + 1.65f * Clamp(wrapRatio, 0f, 1f);
 
                         // Aspect-ratio elongation penalty: stops skinny horizontal strips & vertical dumbbells!
-                        float nMinX = Mathf.Min(empMinX[ne], kx);
-                        float nMaxX = Mathf.Max(empMaxX[ne], kx);
-                        float nMinY = Mathf.Min(empMinY[ne], ky);
-                        float nMaxY = Mathf.Max(empMaxY[ne], ky);
-                        float spanX = Mathf.Max(6f, nMaxX - nMinX);
-                        float spanY = Mathf.Max(6f, nMaxY - nMinY);
-                        float newAspect = Mathf.Max(spanX / spanY, spanY / spanX);
+                        float nMinX = Math.Min(empMinX[ne], kx);
+                        float nMaxX = Math.Max(empMaxX[ne], kx);
+                        float nMinY = Math.Min(empMinY[ne], ky);
+                        float nMaxY = Math.Max(empMaxY[ne], ky);
+                        float spanX = Math.Max(6f, nMaxX - nMinX);
+                        float spanY = Math.Max(6f, nMaxY - nMinY);
+                        float newAspect = Math.Max(spanX / spanY, spanY / spanX);
                         float aspectPenalty = newAspect > 1.75f ? (1.0f / (1.0f + (newAspect - 1.75f) * 0.72f)) : 1.0f;
 
                         // Mild culture affinity (nudges ties instead of distorting geography into finger-poking corridors!)
@@ -1969,7 +1308,7 @@ namespace CK3TabletopMod
                         bool isSeaOnlyEdge = seaOnlyByEmp[ne];
                         float seaMul = isSeaOnlyEdge ? (kIsSeaOnly ? 1.15f : 0.14f) : 1.0f;
 
-                        float fillRatio = ezf / Mathf.Max(1f, targetEmpireZones);
+                        float fillRatio = ezf / Math.Max(1f, targetEmpireZones);
                         float sizeBal = 1.0f / (0.65f + fillRatio * fillRatio * 0.95f);
                         if (empMemberCount[ne] >= 6) sizeBal *= 0.42f;
 
@@ -1997,8 +1336,11 @@ namespace CK3TabletopMod
                     if (ky < empMinY[bestEmp]) empMinY[bestEmp] = ky;
                     if (ky > empMaxY[bestEmp]) empMaxY[bestEmp] = ky;
                     empMemberCount[bestEmp]++;
-                    progress = true;
+                    frontier.Remove(bestCand);
+                    foreach (WeightedEdge edge in kAdj[bestCand])
+                        if (empOf[edge.To] < 0) frontier.Add(edge.To);
                 }
+                else break;
             }
 
             // ---- Phase B2: 2 Deterministic Connectivity-Preserving Compactness Swap Passes ----
@@ -2029,7 +1371,7 @@ namespace CK3TabletopMod
                         borderByEmp.TryGetValue(ne, out pb);
                         mountByEmp.TryGetValue(ne, out pm);
                         borderByEmp[ne] = pb + we.BorderLen;
-                        mountByEmp[ne] = pm + we.MountSum;
+                        mountByEmp[ne] = pm + we.BarrierSum;
                     }
                     if (!borderByEmp.ContainsKey(curE) || borderByEmp.Count < 2) continue;
 
@@ -2038,11 +1380,11 @@ namespace CK3TabletopMod
 
                     // Helper score (pure compactness + mountain + centroid distance + mild culture)
                     float curB = borderByEmp[curE];
-                    float curM = 1.0f + (mountByEmp[curE] / Mathf.Max(1f, curB)) * 6.0f;
-                    float curEz = Mathf.Max(1f, empZones[curE] - kz);
+                    float curM = 1.0f + (mountByEmp[curE] / Math.Max(1f, curB)) * 6.0f;
+                    float curEz = Math.Max(1f, empZones[curE] - kz);
                     float curCx = (float)((empSumX[curE] - kx * kz) / curEz);
                     float curCy = (float)((empSumY[curE] - ky * kz) / curEz);
-                    float curD = Mathf.Pow(Mathf.Sqrt((kx - curCx) * (kx - curCx) + (ky - curCy) * (ky - curCy)) + 4.5f, 1.45f);
+                    float curD = (float)Math.Pow((float)Math.Sqrt((kx - curCx) * (kx - curCx) + (ky - curCy) * (ky - curCy)) + 4.5f, 1.45f);
                     float curCult = (kingCult[k] != 0 && empSeedCult[curE] == kingCult[k]) ? 1.30f : 1.0f;
                     float curScore = ((curB + 1.0f) * curCult) / (curM * curD);
 
@@ -2053,11 +1395,11 @@ namespace CK3TabletopMod
                         int ne = kv.Key;
                         if (ne == curE) continue;
                         float ab = kv.Value;
-                        float am = 1.0f + (mountByEmp[ne] / Mathf.Max(1f, ab)) * 6.0f;
-                        float aEz = Mathf.Max(1f, empZones[ne]);
+                        float am = 1.0f + (mountByEmp[ne] / Math.Max(1f, ab)) * 6.0f;
+                        float aEz = Math.Max(1f, empZones[ne]);
                         float aCx = (float)(empSumX[ne] / aEz);
                         float aCy = (float)(empSumY[ne] / aEz);
-                        float aD = Mathf.Pow(Mathf.Sqrt((kx - aCx) * (kx - aCx) + (ky - aCy) * (ky - aCy)) + 4.5f, 1.45f);
+                        float aD = (float)Math.Pow((float)Math.Sqrt((kx - aCx) * (kx - aCx) + (ky - aCy) * (ky - aCy)) + 4.5f, 1.45f);
                         float aCult = (kingCult[k] != 0 && empSeedCult[ne] == kingCult[k]) ? 1.30f : 1.0f;
                         float aScore = ((ab + 1.0f) * aCult) / (am * aD);
                         if (aScore > bestAltScore) { bestAltScore = aScore; bestAlt = ne; }
@@ -2139,7 +1481,7 @@ namespace CK3TabletopMod
                 {
                     int ne = empOf[edges[j].To];
                     if (ne < 0 || ne == e || empZones[ne] <= 0) continue;
-                    float sc = (edges[j].BorderLen + 1.0f) / (1.0f + edges[j].MountSum);
+                    float sc = (edges[j].BorderLen + 1.0f) / (1.0f + edges[j].BarrierSum);
                     if (sc > bestScore) { bestScore = sc; bestTarget = ne; }
                 }
                 if (bestTarget < 0)

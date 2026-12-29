@@ -54,6 +54,11 @@ namespace CK3TabletopMod
 
         internal static void Run()
         {
+            var virgin = Reload(Map(2, 1, 0, 0));
+            Check.Equal(0, virgin.Titles[2].Count, "untouched ocean stays distinct from retired land");
+            Check.Equal(6, Plan(virgin, BorderTool.Found, -1, 1).Created, "new island in a virgin ocean");
+            Check.True(!virgin.ReadTitles("", false, new List<string[]>(), new List<string[]>()),
+                "a truncated save is never treated as an ocean");
             var r = Map(6, 2, 1,1,1,2,2,2, 1,1,1,2,2,2);
             r.Titles[0][0].ToponymStyle = -2;
             r.Titles[0][0].Name = "白|水\n城";

@@ -43,6 +43,7 @@ namespace CK3TabletopMod
             Run("De jure register and border tools", BorderTests.Run);
             Run("Court petitions", CourtTests.Run);
             Run("Court calendar and treasury", CourtCalendarTests.Run);
+            Run("Terrain and historical maps", TerrainTests.Run);
             Console.WriteLine($"All {Check.Count} checks passed.");
         }
     }

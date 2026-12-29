@@ -371,7 +371,7 @@ namespace CK3TabletopMod
             if (_hasWorldInit) return;
             if (SmoothLoader.isLoading() || World.world == null || World.world.zone_calculator == null) return;
             ZoneCalculator zc = World.world.zone_calculator;
-            if (zc.map == null || zc.zones == null || zc.zones.Count == 0 || zc.zones_total_x <= 0) return;
+            if (zc.map == null || zc.zones == null || zc.zones.Count == 0 || zc.zones_total_x <= 0 || zc.zones_total_y <= 0) return;
             if (World.world.map_stats == null) return;
 
             _hasWorldInit = true;
@@ -380,12 +380,9 @@ namespace CK3TabletopMod
             _zh = zc.zones_total_y;
 
             bool loaded = TryLoadFromMapStats();
-            if (!loaded)
-            {
-                GenerateFresh(zc);
-            }
-
-            _ready = _zoneDuchy != null && Duchies.Count > 0;
+            _ready = loaded || GenerateFresh(zc);
+            if (!_ready)
+                Debug.LogWarning("[CK3TabletopMod] Could not construct a consistent de jure map.");
             CK3DynastySystem.OnWorldReadySync();
             CK3CourtDramaSystem.EnsureLoaded();
             CK3CourtDocket.EnsureLoaded();
@@ -409,8 +406,10 @@ namespace CK3TabletopMod
         // Generation
         // =====================================================================
 
-        private static void GenerateFresh(ZoneCalculator zc)
+        private static bool GenerateFresh(ZoneCalculator zc)
         {
+            int width = zc.zones_total_x, height = zc.zones_total_y;
+            if (width <= 0 || height <= 0) return false;
             // Existing realms act as seeds: capitals first (sorted by realm population desc), then largest non-capital regional hubs
             List<int> citySeeds = new List<int>(128);
             if (World.world.cities != null && World.world.cities.list != null)
@@ -430,30 +429,33 @@ namespace CK3TabletopMod
                     int ca = a.isCapitalCity() ? 1 : 0;
                     int cb = b.isCapitalCity() ? 1 : 0;
                     if (ca != cb) return cb.CompareTo(ca);
-                    return b.getPopulationPeople().CompareTo(a.getPopulationPeople());
+                    int cmp = b.getPopulationPeople().CompareTo(a.getPopulationPeople());
+                    return cmp == 0 ? a.id.CompareTo(b.id) : cmp;
                 });
                 for (int i = 0; i < sorted.Count; i++)
                 {
                     WorldTile t = sorted[i].getTile();
                     if (t == null || t.zone == null) continue;
-                    citySeeds.Add(t.zone.y * _zw + t.zone.x);
+                    citySeeds.Add(t.zone.y * width + t.zone.x);
                 }
             }
 
             ushort[] zd;
             List<DeJureTitle> d, k2, e, h2;
-            bool ok = CK3DeJureGenerator.Generate(zc, citySeeds, MapBox.current_world_seed_id, out zd, out d, out k2, out e, out h2);
-            if (!ok) return;
+            var terrain = CK3LandReader.Capture(zc, width, height);
+            bool ok = CK3DeJureGenerator.Generate(terrain, citySeeds, MapBox.current_world_seed_id, out zd, out d, out k2, out e, out h2);
+            if (!ok) return false;
 
             List<DeJureTitle> marqs, counties;
             ushort[] countyMap, marchMap;
-            CK3DeJureGenerator.BuildMarquessatesAndCountiesFromDuchies(zc, _zw, _zh, zd, d,
-                out marqs, out marchMap, out counties, out countyMap);
-            var next = new CK3DeJureRegister(_zw, _zh, countyMap, counties, marqs, d, k2, e, h2);
-            if (!next.Rebuild(zd)) return;
+            if (!CK3DeJureGenerator.BuildSubdivisions(terrain, zd, d, MapBox.current_world_seed_id,
+                out marqs, out marchMap, out counties, out countyMap)) return false;
+            var next = new CK3DeJureRegister(width, height, countyMap, counties, marqs, d, k2, e, h2);
+            if (!next.Rebuild(zd)) return false;
             if (_ready && _zoneCounty != null && _zoneCounty.Length == countyMap.Length)
                 next.InheritManualNames(CurrentRegister());
             PublishRegister(next);
+            return true;
         }
 
         private static CK3DeJureRegister CurrentRegister()
@@ -466,6 +468,8 @@ namespace CK3TabletopMod
 
         private static void PublishRegister(CK3DeJureRegister register)
         {
+            _zw = register.Width;
+            _zh = register.Height;
             for (int tier = TierCounty; tier <= TierHegemony; tier++)
             {
                 List<DeJureTitle> titles = GetListForTier(tier);
@@ -550,21 +554,16 @@ namespace CK3TabletopMod
             if (World.world == null || World.world.zone_calculator == null) return;
             ZoneCalculator zc = World.world.zone_calculator;
             if (zc.map == null || zc.zones_total_x <= 0) return;
-            _zw = zc.zones_total_x;
-            _zh = zc.zones_total_y;
+            if (!GenerateFresh(zc)) return;
             ClearBorderHistory();
-            GenerateFresh(zc);
-            _ready = _zoneDuchy != null && Duchies.Count > 0;
+            _ready = true;
             _lastYear = -1;
             _slowTickDirty = true;
             _lastNamingCityCount = -1;
             _lastNamingYear = -1;
-            if (_ready)
-            {
-                RefreshToponyms();
-                SlowTick();
-                FlushToMapStats();
-            }
+            RefreshToponyms();
+            SlowTick();
+            FlushToMapStats();
             StateVersion++;
         }
 
@@ -646,7 +645,8 @@ namespace CK3TabletopMod
                 title.Cy /= Math.Max(1, title.ZoneCount);
             }
             List<DeJureTitle> old = data.Titles[TierMarquessate];
-            CK3DeJureGenerator.BuildMarquessatesAndCountiesFromDuchies(World.world.zone_calculator,
+            var terrain = CK3LandReader.Capture(World.world.zone_calculator, _zw, _zh);
+            CK3DeJureGenerator.BuildLegacySubdivisions(terrain.Town,
                 _zw, _zh, map, duchies, out data.Titles[TierMarquessate], out data.March,
                 out data.Titles[TierCounty], out data.County);
             List<DeJureTitle> rebuilt = data.Titles[TierMarquessate];
@@ -881,22 +881,16 @@ namespace CK3TabletopMod
             int zonesX, int zonesY, ushort[] zoneDuchy,
             List<DeJureTitle> duchies, List<DeJureTitle> kingdoms, List<DeJureTitle> empires)
         {
-            if (zoneDuchy == null || duchies == null || duchies.Count == 0) return;
+            var zc = World.world != null ? World.world.zone_calculator : null;
+            if (zc == null || zonesX <= 0 || zonesY <= 0 || zc.zones_total_x != zonesX || zc.zones_total_y != zonesY)
+                throw new ArgumentException("Historical map dimensions do not match the current world.");
+
+            var terrain = CK3LandReader.Capture(zc, zonesX, zonesY);
+            var next = CK3DeJureGenerator.ImportHistorical(terrain, MapBox.current_world_seed_id,
+                zoneDuchy, duchies, kingdoms, empires);
+            if (next == null) throw new ArgumentException("Inconsistent historical title hierarchy.");
             ClearBorderHistory();
-            _zw = zonesX;
-            _zh = zonesY;
-            _zoneDuchy = zoneDuchy;
-            Duchies.Clear(); Duchies.AddRange(duchies);
-            Kingdoms.Clear(); Kingdoms.AddRange(kingdoms);
-            Empires.Clear(); Empires.AddRange(empires);
-            Hegemonies.Clear(); Hegemonies.AddRange(CK3DeJureGenerator.BuildHegemoniesFromEmpires(Empires));
-            Counties.Clear();
-            Marquessates.Clear();
-            List<DeJureTitle> histMarqs, histCounties;
-            CK3DeJureGenerator.BuildMarquessatesAndCountiesFromDuchies(World.world != null ? World.world.zone_calculator : null, _zw, _zh, _zoneDuchy, Duchies, out histMarqs, out _zoneMarquessate, out histCounties, out _zoneCounty);
-            Marquessates.AddRange(histMarqs);
-            Counties.AddRange(histCounties);
-            RefreshTerritoryCounts();
+            PublishRegister(next);
             Infos.Clear();
             _lastYear = Date.getCurrentYear();
             _slowTickDirty = true;
@@ -2865,6 +2859,15 @@ namespace CK3TabletopMod
             ZoneCalculator zc = World.world.zone_calculator;
             if (zc.map == null || zc.zones_total_x != _zw || zc.zones_total_y != _zh) return;
 
+            // Only a never-settled, never-edited ocean may bootstrap. A map
+            // deliberately erased by the player retains its retired title IDs.
+            if (Duchies.Count == 0 && !CanUndoBorder && !CK3MapReplaySystem.IsReplaying &&
+                !CK3GodPowers.Editing && CK3LandReader.FirstLand(zc) && GenerateFresh(zc) && Duchies.Count > 0)
+            {
+                _slowTickDirty = true;
+                RefreshToponyms();
+                StateVersion++;
+            }
             bool changed = false;
 
             string lang = UseHanzi ? "zh" : "en";

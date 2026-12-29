@@ -1,0 +1,60 @@
+namespace CK3TabletopMod
+{
+    internal static class CK3LandReader
+    {
+        // TileZone maintains this count as the brush changes the world. Avoid
+        // scanning every pixel of a blank ocean on each slow tick.
+        internal static bool FirstLand(ZoneCalculator zc)
+        {
+            for (int y = 0; y < zc.zones_total_y; y++)
+                for (int x = 0; x < zc.zones_total_x; x++)
+                {
+                    TileZone zone = zc.map[x, y];
+                    if (zone != null && (zone.tiles_with_ground >= CK3TerrainSurvey.MinimumLand ||
+                        (zone.city != null && zone.city.isAlive() && zone.tiles_with_ground > 0))) return true;
+                }
+            return false;
+        }
+
+        // Read the engine once. Partitioning and all later hierarchy passes
+        // reuse the same topography and settlement ownership snapshot.
+        internal static CK3TerrainSurvey Capture(ZoneCalculator zc, int width, int height)
+        {
+            var map = new CK3TerrainSurvey(width, height);
+            if (zc != null && zc.map != null && zc.zones_total_x == width && zc.zones_total_y == height)
+            {
+                for (int y = 0; y < height; y++)
+                {
+                    for (int x = 0; x < width; x++)
+                    {
+                        TileZone zone = zc.map[x, y];
+                        if (zone == null) continue;
+                        int cell = x + y * width;
+                        var city = zone.city;
+                        if (city != null && city.isAlive())
+                        {
+                            map.Town[cell] = city.id;
+                            Kingdom k = city.kingdom;
+                            if (k != null && k.isAlive() && k.isCiv() && !k.wild)
+                            {
+                                map.Realm[cell] = k.id;
+                                if (city.culture != null) map.Culture[cell] = city.culture.id;
+                            }
+                        }
+                        if (zone.tiles == null) continue;
+                        foreach (WorldTile tile in zone.tiles)
+                        {
+                            TileTypeBase type = tile != null ? tile.Type : null;
+                            if (type == null) continue;
+                            bool solid = !type.liquid && !type.ocean && !type.lava;
+                            int relief = type.summit ? 3 : type.mountains ? 2 : type.rocks ? 1 : 0;
+                            map.Observe(cell, tile.x, tile.y, solid, tile.Height, relief, type.road);
+                        }
+                    }
+                }
+            }
+            map.Complete();
+            return map;
+        }
+    }
+}
