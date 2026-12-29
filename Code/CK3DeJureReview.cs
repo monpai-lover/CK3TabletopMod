@@ -141,9 +141,8 @@ namespace CK3TabletopMod
             Layout();
         }
 
-        private static void Plot(Transform box, F survey)
+        private static void Plot(Transform box, F.Miniature map, int sector)
         {
-            var map = new F.Miniature(survey, tier, mode);
             texture = new Texture2D(map.Width, map.Height, TextureFormat.RGB24, false)
             {
                 filterMode = FilterMode.Point,
@@ -152,10 +151,10 @@ namespace CK3TabletopMod
             texture.LoadRawTextureData(map.RGB);
             texture.Apply(false, true);
             Rect slice = new Rect(0, 0, map.Width, map.Height);
-            if (region != 0)
+            if (sector != 0)
             {
                 int w = (map.Width + 1) / 2, h = (map.Height + 1) / 2;
-                slice = new Rect(region % 2 == 0 ? map.Width - w : 0, region <= 2 ? map.Height - h : 0, w, h);
+                slice = new Rect(sector % 2 == 0 ? map.Width - w : 0, sector <= 2 ? map.Height - h : 0, w, h);
             }
             chart = Sprite.Create(texture, slice, new Vector2(.5f, .5f), 100f, 0, SpriteMeshType.FullRect);
             GameObject go = new GameObject("SurveyChart", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
@@ -168,6 +167,84 @@ namespace CK3TabletopMod
             size.minWidth = size.preferredWidth = 0;
             size.flexibleWidth = 1;
             size.minHeight = size.preferredHeight = Mathf.Clamp(326f * map.Height / map.Width, 80f, 185f);
+        }
+
+        // This is a separate read-only view. Replacing the survey, navigating
+        // the ledger or going back invalidates callbacks from the previous view.
+        private static void Names(bool lost, int index, string query = "")
+        {
+            F survey = plan.Forecast;
+            var missing = query.Length == 0 ? survey.LostNames : survey.LostNames.FindAll(n => n.Matches(query));
+            var retained = query.Length == 0 ? survey.KeptNames : survey.KeptNames.FindAll(n => n.Matches(query));
+            if (index == 0 && (lost ? missing : retained).Count == 0) lost = !lost;
+            var list = lost ? missing : retained;
+            if (index < 0 || (index != 0 && index >= list.Count)) return;
+            int token = ++revision;
+            Native.ClearChildrenImmediate(content);
+            DisposeChart();
+            if (window.titleText != null) window.titleText.text = L("手定地名簿", "Custom names");
+            var nav = Native.CreateHRow(content, 3f);
+            UI.Choice(nav, L("返回勘测", "Back to survey"), UI.Language,
+                Bind(token, () => { Render(); Layout(); }));
+            UI.Choice(nav, L("未承接  ", "Unmatched  ") + missing.Count, Lost,
+                Bind(token, () => Names(true, 0, query)), lost, missing.Count > 0);
+            UI.Choice(nav, L("能沿用  ", "Retained  ") + retained.Count, UI.Culture,
+                Bind(token, () => Names(false, 0, query)), !lost, retained.Count > 0);
+
+            var search = Native.CreateHRow(content, 3f);
+            InputField text = Native.CreateInputField(search, query, 18f);
+            text.characterLimit = 32;
+            Native.CreateButton(search, L("查地名 / 称呼", "Search"), 60f, 18f,
+                Bind(token, () => Names(lost, 0, text.text.Trim())));
+            Native.CreateButton(search, L("清空", "Clear"), 36f, 18f,
+                Bind(token, () => Names(lost, 0)));
+            if (list.Count == 0)
+            {
+                UI.Body(content, L("查无相符地名。可按原名、新本名或手定文化称呼查找。",
+                    "No match. Search by current, proposed or custom cultural name."));
+                Layout();
+                return;
+            }
+
+            var entry = list[index];
+            Color ink = lost ? Lost : UI.Culture;
+            var picker = UI.Panel(content, ink, L("手定地名  ·  ", "Custom names  ·  ") + (index + 1) + " / " + list.Count,
+                lost ? L("这些地方没有独立的承接地。确认重算后，所列的手定称呼将失效。",
+                    "These places have no separate successor. A redraw removes the listed custom names.") :
+                L("手定称呼将随地块迁移。未锁定的本名仍可能随新地界变化。",
+                    "Custom names follow their territories. Unlocked base names can change."));
+            const int pageSize = 4;
+            int start = index / pageSize * pageSize;
+            var names = Native.CreateHRow(picker, 3f);
+            for (int i = start; i < start + pageSize && i < list.Count; i++)
+            {
+                int pageItem = i;
+                UI.Choice(names, UI.Short(list[i].Name, 10), ink, Bind(token, () => Names(lost, pageItem, query)), i == index);
+            }
+            var turn = Native.CreateHRow(picker, 3f);
+            UI.Choice(turn, L("上一页", "Previous page"), UI.Language,
+                Bind(token, () => Names(lost, start - pageSize, query)), enabled: start > 0);
+            UI.Choice(turn, L("下一页", "Next page"), UI.Language,
+                Bind(token, () => Names(lost, start + pageSize, query)), enabled: start + pageSize < list.Count);
+
+            string tierName = SystemMap.TierLabel(entry.Tier);
+            string destination = lost ? L("未承接", "Unmatched") : entry.NewName;
+            var box = UI.Panel(content, ink, tierName + "  ·  " + UI.Short(entry.Name, 32) + "  →  " + UI.Short(destination, 32));
+            var line = Native.CreateHRow(box, 5);
+            UI.Body(line, L("原地 ", "Original ") + entry.Original.Count, Lost);
+            UI.Body(line, L("重叠 ", "Shared ") + entry.Overlap, UI.Script);
+            UI.Body(line, L("新地 ", "Proposed ") + entry.Proposed.Count, UI.Culture);
+            Plot(box, new F.Miniature(survey, entry), 0);
+            UI.Body(box, L("红为仅原有，金为重叠，青为仅新增。北向上，按地块放大。",
+                "Red is old only, gold shared, green new only. Local view, north up."), Native.ColMuted, 7);
+            if (entry.Locked) UI.Body(box, L("手定本名   ", "Locked base   ") + entry.Name, UI.Script);
+            if (entry.Readings != null)
+            {
+                for (int i = 0; i < entry.Readings.Length; i++)
+                    if (!string.IsNullOrEmpty(entry.Readings[i]))
+                        UI.Body(box, SystemMap.ToponymStyleLabel(i) + "    " + entry.Readings[i], UI.Language);
+            }
+            Layout();
         }
 
         private static void Render()
@@ -202,7 +279,7 @@ namespace CK3TabletopMod
             UI.Choice(views, L("原图", "Current"), Lost, Bind(token, () => { mode = F.Before; Render(); }), mode == F.Before);
             UI.Choice(views, L("叠看", "Overlay"), UI.Script, Bind(token, () => { mode = F.Both; Render(); }), mode == F.Both);
             UI.Choice(views, L("重算后", "Proposed"), UI.Culture, Bind(token, () => { mode = F.After; Render(); }), mode == F.After);
-            Plot(box, survey);
+            Plot(box, new F.Miniature(survey, tier, mode), region);
             var zoom = Native.CreateHRow(box, 2);
             for (int i = 0; i < SectorZh.Length; i++)
             {
@@ -227,8 +304,13 @@ namespace CK3TabletopMod
             {
                 UI.Body(notes, L("新旧同级领地重叠均过半，延续原名和头衔沿革。手定本名和各文化称呼按重叠面积优先迁移。",
                     "History continues where both territories overlap by more than half. Custom names take priority."));
-                if (survey.AfterLocks < survey.BeforeLocks)
-                    UI.Body(notes, L("注意，有手定名无法保留。", "Some custom names cannot be kept."), Lost);
+                if (survey.BeforeLocks > 0)
+                {
+                    int lost = survey.LostNames.Count;
+                    string label = L("核对手定地名", "Review custom names");
+                    if (lost > 0) label += L("   ·   无法保留 ", "   ·   Unmatched ") + lost;
+                    UI.Choice(notes, label, lost > 0 ? Lost : UI.Language, Bind(token, () => Names(lost > 0, 0)));
+                }
                 UI.Body(notes, local
                     ? L("将替换伯侯手绘边界并清空撤销记录。城邑实际归属不变。",
                         "Replaces lower borders and clears undo history. City ownership stays put.")

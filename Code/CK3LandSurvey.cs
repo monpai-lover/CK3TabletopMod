@@ -27,7 +27,8 @@ namespace CK3TabletopMod
                     sites.LearnStyles(old);
                     sites.Apply(proposed);
                 }
-                Forecast = new CK3DeJureForecast(old, proposed, Matches.NewIndex);
+                AssignSurveyNames(proposed);
+                Forecast = new CK3DeJureForecast(old, proposed, Matches.NewIndex, Matches.ManualSuccessor);
             }
 
             internal bool SameMap()

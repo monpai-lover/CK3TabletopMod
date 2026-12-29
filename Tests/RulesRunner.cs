@@ -48,6 +48,7 @@ namespace CK3TabletopMod
             Run("Court calendar and treasury", CourtCalendarTests.Run);
             Run("Personal events and succession", LordEventTests.Run);
             Run("Terrain and historical maps", TerrainTests.Run);
+            Run("Custom name survey", SurveyNameTests.Run);
             Run("Civilization saves", MetaArchiveTests.Run);
             Run("Annual stage recovery", AnnualCycleTests.Run);
             Console.WriteLine($"All {Check.Count} checks passed.");

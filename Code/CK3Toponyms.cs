@@ -104,6 +104,57 @@ namespace CK3TabletopMod
                 ? CK3DynastySystem.GetOrAssignCultureNamingStyle(culture, city.kingdom) : Unsettled;
         }
 
+        private static void GatherSeats(CK3DeJureRegister map, List<City> cities)
+        {
+            for (int i = 0; cities != null && i < cities.Count; i++)
+            {
+                City city = cities[i];
+                if (city == null || !city.isAlive()) continue;
+                TileZone zone = SettlementZone(city);
+                if (zone == null || zone.x < 0 || zone.y < 0 || zone.x >= map.Width || zone.y >= map.Height) continue;
+                int index = map.County[zone.y * map.Width + zone.x] - 1;
+                for (int tier = TierCounty; index >= 0 && tier <= TierHegemony; tier++)
+                {
+                    if (index >= map.Titles[tier].Count) break;
+                    DeJureTitle title = map.Titles[tier][index];
+                    if (title == null || title.ZoneCount <= 0) break;
+                    City previous;
+                    if (!ToponymSeats.TryGetValue(title, out previous) ||
+                        city.getPopulationPeople() > previous.getPopulationPeople() ||
+                        (city.getPopulationPeople() == previous.getPopulationPeople() && city.id < previous.id))
+                        ToponymSeats[title] = city;
+                    index = title.Parent;
+                }
+            }
+        }
+
+        private static void AssignBaseNames(CK3DeJureRegister map, bool recoverOldSeats)
+        {
+            foreach (DeJureTitle county in map.Titles[TierCounty])
+            {
+                City seat;
+                if (!ToponymSeats.TryGetValue(county, out seat)) continue;
+                bool custom = seat.data != null && seat.data.custom_name;
+                if (recoverOldSeats || custom) AdoptSeat(county, seat.name, custom);
+            }
+            for (int tier = TierCounty; tier <= TierHegemony; tier++)
+                AssignNames(map.Titles[tier], tier, MapBox.current_world_seed_id, TerrainAt);
+        }
+
+        // Show the eventual destination of every custom reading. Work on
+        // the detached proposal only. Never assign a culture, change a city,
+        // publish a register or write map data while inspecting a survey.
+        private static void AssignSurveyNames(CK3DeJureRegister proposal)
+        {
+            ToponymSeats.Clear();
+            try
+            {
+                GatherSeats(proposal, World.world?.cities?.list);
+                AssignBaseNames(proposal, false);
+            }
+            finally { ToponymSeats.Clear(); }
+        }
+
         private static bool SyncToponyms(bool initialize, bool recoverOldSeats = false)
         {
             List<City> cities = World.world != null && World.world.cities != null ? World.world.cities.list : null;
@@ -111,23 +162,8 @@ namespace CK3TabletopMod
             ToponymSeats.Clear();
             try
             {
-                for (int i = 0; cities != null && i < cities.Count; i++)
-                {
-                    City city = cities[i];
-                    if (city == null || !city.isAlive()) continue;
-                    int index = CountyIndexOfZone(SettlementZone(city));
-                    for (int tier = TierCounty; index >= 0 && tier <= TierHegemony; tier++)
-                    {
-                        DeJureTitle title = GetDeJureTitle(tier, index);
-                        if (title == null || title.ZoneCount <= 0) break;
-                        City previous;
-                        if (!ToponymSeats.TryGetValue(title, out previous) ||
-                            city.getPopulationPeople() > previous.getPopulationPeople() ||
-                            (city.getPopulationPeople() == previous.getPopulationPeople() && city.id < previous.id))
-                            ToponymSeats[title] = city;
-                        index = title.Parent;
-                    }
-                }
+                var map = CurrentRegister();
+                GatherSeats(map, cities);
 
                 CK3ToponymSites sites = null;
                 // v5 stored no county names. Only recover automatic names at load.
@@ -136,20 +172,13 @@ namespace CK3TabletopMod
                 {
                     sites = ReadHistoricalSites();
                     if (sites == null && recoverOldSeats) sites = RecoverHistoricalSites(cities);
-                    if (sites != null) sites.Apply(CurrentRegister());
-                    foreach (DeJureTitle county in Counties)
-                    {
-                        City seat;
-                        if (!ToponymSeats.TryGetValue(county, out seat)) continue;
-                        bool custom = seat.data != null && seat.data.custom_name;
-                        if (recoverOldSeats || custom) AdoptSeat(county, seat.name, custom);
-                    }
+                    if (sites != null) sites.Apply(map);
+                    AssignBaseNames(map, recoverOldSeats);
                 }
 
                 for (int tier = TierCounty; tier <= TierHegemony; tier++)
                 {
                     List<DeJureTitle> titles = GetListForTier(tier);
-                    if (initialize) AssignNames(titles, tier, MapBox.current_world_seed_id, TerrainAt);
                     for (int i = 0; i < titles.Count; i++)
                     {
                         DeJureTitle title = titles[i];
@@ -159,7 +188,7 @@ namespace CK3TabletopMod
                     }
                 }
                 changed |= SyncSettlementNames(sites: sites);
-                if (sites != null && sites.LearnStyles(CurrentRegister())) SaveHistoricalSites(sites);
+                if (sites != null && sites.LearnStyles(map)) SaveHistoricalSites(sites);
             }
             finally
             {

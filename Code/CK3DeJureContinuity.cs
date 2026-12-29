@@ -11,11 +11,20 @@ namespace CK3TabletopMod
     {
         // As with the zone map, zero means absent and positive IDs are one-based.
         private readonly ushort[][] _successors = new ushort[CK3DeJureRegister.Tiers][];
+        private readonly ushort[][] _manual = new ushort[CK3DeJureRegister.Tiers][];
 
         internal int NewIndex(int tier, int previousIndex)
+            => Lookup(_successors, tier, previousIndex);
+
+        // A name can survive a split even when the legal identity cannot.
+        // This is the final destination of the manual name, after conflicts.
+        internal int ManualSuccessor(int tier, int oldIndex)
+            => Lookup(_manual, tier, oldIndex);
+
+        private static int Lookup(ushort[][] matches, int tier, int previousIndex)
         {
-            if (tier < 0 || tier >= _successors.Length || previousIndex < 0) return -1;
-            ushort[] row = _successors[tier];
+            if (tier < 0 || tier >= matches.Length || previousIndex < 0) return -1;
+            ushort[] row = matches[tier];
             return row == null || previousIndex >= row.Length ? -1 : row[previousIndex] - 1;
         }
 
@@ -26,33 +35,20 @@ namespace CK3TabletopMod
                 previous.County == null || next.County == null || previous.County.Length != next.County.Length)
                 return matches;
 
-            // A player's name may survive even an exact split. Award each set
-            // of manual readings once, before assigning automatic roots.
-            next.InheritManualNames(previous);
-            var overlaps = new Dictionary<int, int>();
+            var overlaps = new Dictionary<uint, int>();
             for (int tier = 0; tier < CK3DeJureRegister.Tiers; tier++)
             {
                 var oldTitles = previous.Titles[tier];
                 var newTitles = next.Titles[tier];
                 if (oldTitles.Count == 0 || newTitles.Count == 0) continue;
                 var row = matches._successors[tier] = new ushort[oldTitles.Count];
-                overlaps.Clear();
-                for (int z = 0; z < previous.County.Length; z++)
-                {
-                    int before = previous.At(tier, z);
-                    int after = next.At(tier, z);
-                    if (before < 0 || after < 0) continue;
-                    // Rebuild limits each list to 65535 entries. Packing both
-                    // indices in one int also avoids identical hashes for i -> i.
-                    int pair = (before << 16) | after;
-                    int count;
-                    overlaps.TryGetValue(pair, out count);
-                    overlaps[pair] = count + 1;
-                }
+                next.CountOverlaps(previous, tier, overlaps);
+                if (oldTitles.Exists(t => t.HasManualName && t.ZoneCount > 0))
+                    matches._manual[tier] = next.InheritManualNames(previous, tier, overlaps);
                 foreach (var overlap in overlaps)
                 {
-                    int before = (int)((uint)overlap.Key >> 16);
-                    int after = overlap.Key & ushort.MaxValue;
+                    int before = (int)(overlap.Key >> 16);
+                    int after = (int)(overlap.Key & ushort.MaxValue);
                     DeJureTitle origin = oldTitles[before], target = newTitles[after];
                     // A strict majority on BOTH sides makes successors unique
                     // in each direction, even when part of the land disappeared.

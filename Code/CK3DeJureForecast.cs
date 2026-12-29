@@ -36,15 +36,44 @@ namespace CK3TabletopMod
         internal readonly Layer[] Layers = new Layer[CK3DeJureRegister.Tiers];
         internal readonly int AddedLand, RemovedLand, BeforeLocks, AfterLocks;
         internal readonly bool Changed;
-        // A disappearing title has no proposed copy to compare on confirmation.
-        // Preserve just the manual fields, including edits made to a single style.
-        private struct ManualName
+        // The old and new outlines are needed only for manually named
+        // territories. A title can lose its name even if its land survives.
+        internal sealed class ManualName
         {
-            internal int Key;
-            internal string LockedBase;
-            internal string[] Readings;
+            internal readonly int Tier, Index, Target;
+            internal readonly string Name, NewName;
+            internal readonly bool Locked;
+            internal readonly string[] Readings;
+            internal readonly List<int> Original = new List<int>();
+            internal readonly List<int> Proposed = new List<int>();
+            internal int Overlap;
+
+            internal bool Matches(string query)
+            {
+                if (string.IsNullOrEmpty(query)) return true;
+                bool Contains(string text) => text != null && text.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
+                if (Contains(Name) || Contains(NewName)) return true;
+                if (Readings != null)
+                    foreach (string reading in Readings)
+                        if (Contains(reading)) return true;
+                return false;
+            }
+
+            internal ManualName(int tier, int index, DeJureTitle source, int target, DeJureTitle destination)
+            {
+                Tier = tier;
+                Index = index;
+                Target = target;
+                Name = source.Name;
+                NewName = destination?.Name;
+                Locked = source.ToponymStyle == -2;
+                if (source.HasReadings) Readings = (string[])source.Readings.Clone();
+            }
         }
+
         private readonly List<ManualName> manualNames;
+        internal readonly List<ManualName> KeptNames = new List<ManualName>();
+        internal readonly List<ManualName> LostNames = new List<ManualName>();
 
         internal bool SameManualNames(CK3DeJureForecast other)
         {
@@ -52,13 +81,14 @@ namespace CK3TabletopMod
             for (int i = 0; i < BeforeLocks; i++)
             {
                 ManualName a = manualNames[i], b = other.manualNames[i];
-                if (a.Key != b.Key || a.LockedBase != b.LockedBase ||
+                if (a.Tier != b.Tier || a.Index != b.Index || a.Name != b.Name || a.Locked != b.Locked ||
                     !DeJureTitle.SameReadings(a.Readings, b.Readings)) return false;
             }
             return true;
         }
 
-        internal CK3DeJureForecast(CK3DeJureRegister old, CK3DeJureRegister next, Func<int, int, int> successor)
+        internal CK3DeJureForecast(CK3DeJureRegister old, CK3DeJureRegister next, Func<int, int, int> successor,
+            Func<int, int, int> manualSuccessor = null)
         {
             if (old == null || next == null || old.Width != next.Width || old.Height != next.Height ||
                 old.County == null || next.County == null || old.County.Length != next.County.Length || successor == null)
@@ -70,6 +100,7 @@ namespace CK3TabletopMod
             for (int tier = 0; tier < Layers.Length; ++tier)
             {
                 var layer = Layers[tier] = new Layer(length);
+                ManualName[] originalNames = null, proposedNames = null;
                 for (int i = 0; i < old.Titles[tier].Count; i++)
                 {
                     if (!old.Active(tier, i)) continue;
@@ -78,12 +109,23 @@ namespace CK3TabletopMod
                     DeJureTitle title = old.Titles[tier][i];
                     if (!title.HasManualName) continue;
                     if (manualNames == null) manualNames = new List<ManualName>();
-                    manualNames.Add(new ManualName
+                    if (originalNames == null)
                     {
-                        Key = (tier << 16) | i,
-                        LockedBase = title.ToponymStyle == -2 ? title.Name : null,
-                        Readings = title.HasReadings ? (string[])title.Readings.Clone() : null
-                    });
+                        originalNames = new ManualName[old.Titles[tier].Count];
+                        proposedNames = new ManualName[next.Titles[tier].Count];
+                    }
+                    int to = (manualSuccessor ?? successor)(tier, i);
+                    var destination = next.Active(tier, to) ? next.Titles[tier][to] : null;
+                    if (destination == null || !destination.SameManualName(title)) { destination = null; to = -1; }
+                    var entry = new ManualName(tier, i, title, to, destination);
+                    manualNames.Add(entry);
+                    originalNames[i] = entry;
+                    if (to < 0) LostNames.Add(entry);
+                    else
+                    {
+                        proposedNames[to] = entry;
+                        KeptNames.Add(entry);
+                    }
                     BeforeLocks++;
                 }
                 foreach (var title in next.Titles[tier])
@@ -96,6 +138,16 @@ namespace CK3TabletopMod
                 {
                     int original = previous[z] = old.At(tier, z);
                     int drawn = proposed[z] = next.At(tier, z);
+                    if (originalNames != null)
+                    {
+                        ManualName name = original >= 0 ? originalNames[original] : null;
+                        if (name != null)
+                        {
+                            name.Original.Add(z);
+                            if (drawn >= 0 && drawn == name.Target) name.Overlap++;
+                        }
+                        if (drawn >= 0) proposedNames[drawn]?.Proposed.Add(z);
+                    }
                     int coverage = (original >= 0 ? Before : 0) | (drawn >= 0 ? After : 0);
                     layer.Cells[z] = (byte)coverage;
                     if (tier == 0 && coverage == Before) RemovedLand++;
@@ -144,6 +196,59 @@ namespace CK3TabletopMod
                         RGB[i++] = (byte)(color >> 16);
                         RGB[i++] = (byte)(color >> 8);
                         RGB[i++] = (byte)color;
+                    }
+                }
+            }
+
+            // Automatic close-up for a name in the ledger. Red is the old
+            // footprint only, gold is the common ground and green is new land.
+            internal Miniature(CK3DeJureForecast survey, ManualName place)
+            {
+                int stride = survey.Width;
+                int x0 = stride, y0 = survey.Height, x1 = 0, y1 = 0;
+                void Include(int z)
+                {
+                    int x = z % stride, y = z / stride;
+                    x0 = Math.Min(x0, x);
+                    x1 = Math.Max(x1, x);
+                    y0 = Math.Min(y0, y);
+                    y1 = Math.Max(y1, y);
+                }
+                foreach (int cell in place.Original) Include(cell);
+                foreach (int cell in place.Proposed) Include(cell);
+                int h = Math.Max(9, Math.Max(y1 - y0 + 5, (x1 - x0 + 6) / 2));
+                int w = h * 2;
+                int left = (x0 + x1 + 1 - w) / 2, bottom = (y0 + y1 + 1 - h) / 2;
+                // Allocate by the actual map size, never the padded crop.
+                var focus = new byte[stride * survey.Height];
+                foreach (int cell in place.Original) focus[cell] |= Before;
+                foreach (int cell in place.Proposed) focus[cell] |= After;
+
+                Width = 640;
+                Height = 320;
+                RGB = new byte[Width * Height * 3];
+                var cells = survey.Layers[place.Tier].Cells;
+                Fill(0, 0, Width, Height, Grid);
+                int lastX = Math.Min(w, stride - left), lastY = Math.Min(h, survey.Height - bottom);
+                for (int y = Math.Max(0, -bottom); y < lastY; y++)
+                {
+                    int sy = y + bottom;
+                    for (int x = Math.Max(0, -left); x < lastX; x++)
+                    {
+                        int sx = x + left;
+                        int cell = cells[sy * stride + sx];
+                        int selected = focus[sy * stride + sx];
+                        int tint = selected != 0 ? Ink(selected) : (cell & Both) != 0 ? Land : Water;
+                        int xMin = x * Width / w, xMax = (x + 1) * Width / w;
+                        int yMin = y * Height / h, yMax = (y + 1) * Height / h;
+                        if (xMax <= xMin || yMax <= yMin) continue;
+                        int gutter = w <= 96 ? 1 : 0;
+                        Fill(xMin, yMin, xMax - gutter, yMax - gutter, tint);
+                        // Dim the surrounding borders so the selected territory
+                        // remains clear even among many single-cell counties.
+                        if (selected != 0 || w > 240) continue;
+                        if (((cell >> East) & Both) != 0) Fill(xMax - 2, yMin, xMax, yMax, Coast);
+                        if (((cell >> North) & Both) != 0) Fill(xMin, yMax - 2, xMax, yMax, Coast);
                     }
                 }
             }

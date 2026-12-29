@@ -350,6 +350,11 @@ namespace CK3TabletopMod
             Check.True(view.BeforeLocks == 3 && view.AfterLocks == 2 && matches.NewIndex(0, 0) < 0 &&
                 !winner.Named && winner.ToponymStyle == Unsettled && winner.HolderId == 0 && winner.SameReadings(left),
                 "an equal split preserves one set of exceptions without moving its old root or holder");
+            Check.True(matches.ManualSuccessor(0, 0) == 0 && matches.ManualSuccessor(0, 1) == 2 &&
+                matches.ManualSuccessor(0, 2) == -1 && matches.ManualSuccessor(1, 0) == -1 &&
+                matches.ManualSuccessor(-1, 0) == -1 && matches.ManualSuccessor(6, 0) == -1 &&
+                matches.ManualSuccessor(0, -1) == -1 && matches.ManualSuccessor(0, 3) == -1,
+                "only a transferred manual name has a destination, independent of identity");
             Check.True(!split.Titles[0][1].HasReadings && split.Titles[0][2].SameManualName(right),
                 "a base lock and its local readings count once and follow one successor");
             CK3DeJureContinuity.Match(old, split);
@@ -394,11 +399,104 @@ namespace CK3TabletopMod
             var swap = Survey(2,2,2,1,1,1,1);
             for (int t = 0; t < CK3DeJureRegister.Tiers; t++)
                 SetReading(same.Titles[t][0], 6, "मण्डल " + t);
-            CK3DeJureContinuity.Match(same, swap);
+            var swapped = CK3DeJureContinuity.Match(same, swap);
             var saved = Reload(swap);
             for (int t = 0; t < CK3DeJureRegister.Tiers; t++)
-                Check.True(Custom(saved.Titles[t][1], 6) == "मण्डल " + t && Custom(saved.Titles[t][0], 6) == "",
+                Check.True(swapped.ManualSuccessor(t, 0) == 1 &&
+                    Custom(saved.Titles[t][1], 6) == "मण्डल " + t && Custom(saved.Titles[t][0], 6) == "",
                     "reading follows geography across a renumbering on layer " + t);
+        }
+
+        // Each row is an old county, each column is a proposed county. Extra
+        // rows without expected destinations supply land without player names.
+        private static void Contest(int[,] overlaps, int[] expected, string reason, bool same = false)
+        {
+            var before = new List<ushort>();
+            var after = new List<ushort>();
+            for (int i = 0; i < overlaps.GetLength(0); i++)
+            for (int j = 0; j < overlaps.GetLength(1); j++)
+            for (int z = 0; z < overlaps[i, j]; z++)
+            {
+                before.Add((ushort)(i + 1));
+                after.Add((ushort)(j + 1));
+            }
+            for (int direction = 0; direction < 2; direction++)
+            {
+                var old = Survey(before.ToArray());
+                var next = Survey(after.ToArray());
+                for (int i = 0; i < expected.Length; i++)
+                {
+                    var from = old.Titles[0][i];
+                    from.Name = "原名" + i;
+                    from.Named = true;
+                    from.ToponymStyle = same || i % 2 == 0 ? 0 : Locked;
+                    SetReading(from, 3, same ? "同名" : "别称" + i);
+                }
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    var links = CK3DeJureContinuity.Match(old, next);
+                    var preview = new CK3DeJureForecast(old, next, links.NewIndex);
+                    int awards = 0;
+                    for (int i = 0; i < expected.Length; i++)
+                    {
+                        int j = links.ManualSuccessor(0, i);
+                        Check.Equal(expected[i], j, reason + " for source " + i);
+                        if (j < 0) continue;
+                        awards++;
+                        Check.True(overlaps[i, j] > 0 && old.Titles[0][i].SameManualName(next.Titles[0][j]),
+                            "a successful claim moves the whole set to a real overlap");
+                    }
+                    Check.True(preview.BeforeLocks == expected.Length && preview.AfterLocks == awards,
+                        "forecast and individual destinations agree");
+                }
+                before.Reverse();
+                after.Reverse();
+            }
+        }
+
+        private static void ContestedNames()
+        {
+            Contest(new[,] { { 4, 3 }, { 4, 0 } }, new[] { 1, 0 },
+                "redirect the first winner to preserve both names");
+            Contest(new[,] { { 4, 3 }, { 4, 0 } }, new[] { 1, 0 },
+                "a repeated proposal with equal labels still represents both places", true);
+            Contest(new[,] { { 5, 3 }, { 4, 0 } }, new[] { 0, -1 },
+                "a majority of both regions protects the original winner");
+            Contest(new[,] { { 5, 2 }, { 5, 0 } }, new[] { 0, -1 },
+                "an odd area rounds its half-area requirement up");
+            Contest(new[,] { { 90, 1 }, { 1, 0 }, { 100, 0 } }, new[] { 0, -1 },
+                "never trade ninety shared cells for a single distant cell");
+            Contest(new[,] { { 6, 3 }, { 2, 0 }, { 4, 0 } }, new[] { 0, -1 },
+                "even half-area moves cannot shrink total coverage");
+            Contest(new[,] { { 4, 3, 3 }, { 4, 0, 0 } }, new[] { 1, 0 },
+                "equal coverage uses the stable destination ID");
+            Contest(new[,] { { 8, 0, 4, 0 }, { 0, 7, 6, 0 }, { 0, 0, 7, 6 },
+                { 3, 2, 0, 0 }, { 5, 5, 0, 0 } }, new[] { 0, 2, 3, 1 },
+                "a second route of the same length can preserve more land than the first");
+
+            // A single chain that would overflow a recursive island search.
+            const int count = 2048;
+            var a = new ushort[2 * count - 1];
+            var b = new ushort[a.Length];
+            for (int i = 0; i < count - 1; i++)
+            {
+                a[2 * i] = a[2 * i + 1] = b[2 * i] = (ushort)(i + 1);
+                b[2 * i + 1] = (ushort)(i + 2);
+            }
+            a[a.Length - 1] = count;
+            b[b.Length - 1] = 1;
+            var old = Survey(a);
+            var next = Survey(b);
+            for (int i = 0; i < count; i++) SetReading(old.Titles[0][i], 1, "Port " + i);
+            var match = CK3DeJureContinuity.Match(old, next);
+            bool intact = true;
+            for (int i = 0; i < count; i++)
+            {
+                int target = (i + 1) % count;
+                intact &= match.ManualSuccessor(0, i) == target &&
+                    Custom(next.Titles[0][target], 1) == "Port " + i;
+            }
+            Check.True(intact, "a long non-recursive path transfers every island name once");
         }
 
         private static void ReadingEditHistory()
@@ -445,6 +543,7 @@ namespace CK3TabletopMod
             SurveyContinuity();
             SurveySplitsAndMergers();
             ReadingContinuity();
+            ContestedNames();
             ReadingEditHistory();
             var virgin = Reload(Map(2, 1, 0, 0));
             Check.Equal(0, virgin.Titles[2].Count, "untouched ocean stays distinct from retired land");

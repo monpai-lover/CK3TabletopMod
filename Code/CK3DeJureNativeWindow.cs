@@ -1636,7 +1636,7 @@ namespace CK3TabletopMod
             return btn;
         }
 
-        private static InputField CreateInputField(Transform parent, string initialText, float height)
+        internal static InputField CreateInputField(Transform parent, string initialText, float height)
         {
             GameObject go = new GameObject("NameInput", typeof(RectTransform), typeof(Image), typeof(InputField), typeof(LayoutElement));
             go.transform.SetParent(parent, false);

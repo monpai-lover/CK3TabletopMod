@@ -143,53 +143,179 @@ namespace CK3TabletopMod
             return tier >= 0 && tier < Tiers && id >= 0 && id < Titles[tier].Count && Titles[tier][id].ZoneCount > 0;
         }
 
-        // Move the player's base lock and local readings together to one successor.
-        // The largest shared area wins, with stable old/new IDs breaking ties.
-        // An unlocked root follows the separate identity and historical site rules.
+        // Both indices fit in 16 bits. A 64-bit pair would hash every unchanged
+        // i -> i into the same bucket on large island maps. Share this pass with
+        // identity matching so names never require a second walk of the map.
+        internal void CountOverlaps(CK3DeJureRegister old, int tier, Dictionary<uint, int> counts)
+        {
+            counts.Clear();
+            for (int z = 0; z < County.Length; z++)
+            {
+                int before = old.At(tier, z), after = At(tier, z);
+                if (before < 0 || after < 0) continue;
+                uint key = ((uint)before << 16) | (uint)after;
+                int area;
+                counts.TryGetValue(key, out area);
+                counts[key] = area + 1;
+            }
+        }
+
         internal void InheritManualNames(CK3DeJureRegister old)
         {
-            if (old == null || Width != old.Width || Height != old.Height) return;
+            if (old == null || Width != old.Width || Height != old.Height || County == null ||
+                old.County == null || County.Length != old.County.Length) return;
+            var counts = new Dictionary<uint, int>();
             for (int tier = 0; tier < Tiers; tier++)
             {
-                var previous = old.Titles[tier];
-                if (!previous.Exists(t => t.HasManualName && t.ZoneCount > 0)) continue;
-                // Both indices fit in 16 bits. A 64-bit pair would hash every
-                // unchanged i -> i into the same bucket on large island maps.
-                var counts = new Dictionary<uint, int>();
-                for (int z = 0; z < County.Length; z++)
+                if (!old.Titles[tier].Exists(t => t.HasManualName && t.ZoneCount > 0)) continue;
+                CountOverlaps(old, tier, counts);
+                InheritManualNames(old, tier, counts);
+            }
+        }
+
+        private struct NameClaim
+        {
+            internal int From, To, Area;
+        }
+
+        // Move the base lock and all custom readings together. Rank only real
+        // intersections. Unlocked roots follow the separate identity/site rules.
+        internal ushort[] InheritManualNames(CK3DeJureRegister old, int tier, Dictionary<uint, int> counts)
+        {
+            var previous = old.Titles[tier];
+            var proposed = Titles[tier];
+            var claims = new List<NameClaim>();
+            foreach (var pair in counts)
+            {
+                int from = (int)(pair.Key >> 16), to = (int)(pair.Key & ushort.MaxValue);
+                if (!previous[from].HasManualName) continue;
+                // Lower-only surveys copy the upper titles. Never overwrite an
+                // unrelated manual name or duplicate one on a repeated preview.
+                if (proposed[to].HasManualName && !proposed[to].SameManualName(previous[from])) continue;
+                claims.Add(new NameClaim { From = from, To = to, Area = pair.Value });
+            }
+            if (claims.Count == 0) return null;
+            claims.Sort((a, b) => a.Area != b.Area ? b.Area.CompareTo(a.Area) :
+                a.From != b.From ? a.From.CompareTo(b.From) : a.To.CompareTo(b.To));
+
+            // A mutual majority is necessarily the largest incident overlap on
+            // both sides. It is selected here and protected during reassignment.
+            var successor = new ushort[previous.Count];
+            var owner = new ushort[proposed.Count];
+            foreach (var claim in claims)
+            {
+                if (successor[claim.From] != 0 || owner[claim.To] != 0) continue;
+                successor[claim.From] = (ushort)(claim.To + 1);
+                owner[claim.To] = (ushort)(claim.From + 1);
+            }
+            if (claims.Exists(c => successor[c.From] == 0) && claims.Exists(c => owner[c.To] == 0))
+                RecoverContestedNames(claims, previous, proposed, successor, owner);
+
+            for (int from = 0; from < successor.Length; from++)
+            {
+                int to = successor[from] - 1;
+                if (to < 0 || proposed[to].HasManualName) continue;
+                DeJureTitle origin = previous[from], target = proposed[to];
+                if (origin.ToponymStyle == -2)
                 {
-                    int prev = old.At(tier, z);
-                    if (prev < 0 || !previous[prev].HasManualName) continue;
-                    int next = At(tier, z);
-                    if (next < 0) continue;
-                    uint pair = ((uint)prev << 16) | (uint)next;
-                    int count;
-                    counts.TryGetValue(pair, out count);
-                    counts[pair] = count + 1;
+                    target.Name = origin.Name;
+                    target.ToponymStyle = -2;
+                    target.Named = true;
                 }
-                var pairs = new List<KeyValuePair<uint, int>>(counts);
-                pairs.Sort((a, b) => a.Value != b.Value ? b.Value.CompareTo(a.Value) : a.Key.CompareTo(b.Key));
-                var used = new HashSet<int>();
-                var claimed = new HashSet<int>();
-                foreach (KeyValuePair<uint, int> pair in pairs)
+                if (origin.HasReadings) target.Readings = (string[])origin.Readings.Clone();
+                target.LocalStem = target.Display = string.Empty;
+            }
+            return successor;
+        }
+
+        // A blocked name can displace a tentative winner if a chain of real
+        // intersections reaches an unused title. Each reassigned name keeps at
+        // least half its best awarded area, and total covered area cannot drop.
+        private static void RecoverContestedNames(List<NameClaim> claims, List<DeJureTitle> previous,
+            List<DeJureTitle> proposed, ushort[] successor, ushort[] owner)
+        {
+            int count = previous.Count;
+            var first = new int[count];
+            var next = new int[claims.Count];
+            var area = new int[count];
+            var minimum = new int[count];
+            // One-based links keep candidates in the same area/ID order as the
+            // initial awards, without allocating a separate list for each island.
+            for (int i = claims.Count - 1; i >= 0; i--)
+            {
+                NameClaim c = claims[i];
+                next[i] = first[c.From];
+                first[c.From] = i + 1;
+                if (successor[c.From] != c.To + 1) continue;
+                area[c.From] = c.Area;
+                bool fixedName = c.Area > Math.Max(previous[c.From].ZoneCount, proposed[c.To].ZoneCount) / 2;
+                minimum[c.From] = fixedName ? int.MaxValue : c.Area - c.Area / 2;
+            }
+
+            var queue = new int[count];
+            var position = new int[count];
+            var seen = new int[count];
+            var via = new int[count];
+            var gain = new int[count];
+            // A dense web of overlapping claims must not stall the preview.
+            // On exhaustion keep all awards from completed paths.
+            long visits = Math.Max(4096L, 32L * claims.Count);
+            for (int i = 0; i < claims.Count; i++)
+            {
+                int root = claims[i].From;
+                if (first[root] != i + 1 || successor[root] != 0) continue;
+                int mark = root + 1;
+                queue[0] = root;
+                position[root] = 0;
+                seen[root] = mark;
+                int finish = 0, bestGain = -1;
+                // Iterative breadth first search favours the fewest disruptions,
+                // then the greatest gain in shared land and the stable claim order.
+                for (int head = 0, tail = 1; head < tail && finish == 0;)
                 {
-                    int prev = (int)(pair.Key >> 16), next = (int)(pair.Key & ushort.MaxValue);
-                    if (used.Contains(prev) || claimed.Contains(next)) continue;
-                    DeJureTitle origin = previous[prev], target = Titles[tier][next];
-                    // Rechecking a proposal or copying unchanged upper tiers:
-                    // never duplicate an already inherited name after a split.
-                    if (target.HasManualName && !target.SameManualName(origin)) continue;
-                    used.Add(prev);
-                    claimed.Add(next);
-                    if (target.HasManualName) continue;
-                    if (origin.ToponymStyle == -2)
+                    int limit = tail;
+                    while (head < limit)
                     {
-                        target.Name = origin.Name;
-                        target.ToponymStyle = -2;
-                        target.Named = true;
+                        int from = queue[head++];
+                        for (int edge = first[from]; edge != 0; edge = next[edge - 1])
+                        {
+                            if (--visits < 0) return;
+                            NameClaim c = claims[edge - 1];
+                            if (c.Area < minimum[from]) break;
+                            int displaced = owner[c.To] - 1;
+                            int delta = gain[from] + c.Area - area[from];
+                            if (displaced < 0)
+                            {
+                                if (delta >= 0 && (delta > bestGain || delta == bestGain && edge < finish))
+                                {
+                                    finish = edge;
+                                    bestGain = delta;
+                                }
+                                continue;
+                            }
+                            if (minimum[displaced] == int.MaxValue) continue;
+                            if (seen[displaced] != mark)
+                            {
+                                seen[displaced] = mark;
+                                position[displaced] = tail;
+                                queue[tail++] = displaced;
+                            }
+                            // A second route of equal length can reach the
+                            // same owner with better coverage before its turn.
+                            else if (position[displaced] < limit || delta <= gain[displaced]) continue;
+                            via[displaced] = edge;
+                            gain[displaced] = delta;
+                        }
                     }
-                    if (origin.HasReadings) target.Readings = (string[])origin.Readings.Clone();
-                    target.LocalStem = target.Display = string.Empty;
+                }
+                while (finish != 0)
+                {
+                    NameClaim c = claims[finish - 1];
+                    successor[c.From] = (ushort)(c.To + 1);
+                    owner[c.To] = (ushort)(c.From + 1);
+                    area[c.From] = c.Area;
+                    minimum[c.From] = Math.Max(minimum[c.From], c.Area - c.Area / 2);
+                    finish = via[c.From];
                 }
             }
         }
