@@ -38,6 +38,44 @@ namespace CK3TabletopMod
             }
         }
 
+        private static void MarriageDecree()
+        {
+            // An existing save may resume between the decree and culture stages.
+            for (int year = 199; year <= 206; year++)
+            {
+                int left = year >= 200 && year < 205 ? 205 - year : 0;
+                Check.Equal(left, Integration.MarriageYears(200, 205, year, false), "Remaining term on the city page");
+                Check.Equal(left, Integration.MarriageYears(200, 205, year + 1, true), "Next settlement agrees with preview");
+            }
+            Check.Equal(1, Integration.MarriageYears(200, 205, 205, true), "Keep the fifth year when the slot reopens");
+            Check.Equal(0, Integration.MarriageYears(205, 210, 205, true), "Renewal never doubles the final payment");
+            Check.Equal(0, Integration.MarriageYears(205, 200, 203, false), "Ignore a reversed term");
+            var factors = new Integration.Factors { MarriageYears = 5 };
+            Check.Equal(10, factors.Under(Integration.Integrate).Total, "Marriage helps a town learn the realm culture");
+            Check.Equal(14, factors.Under(Integration.Integrate).YearsLeft(0), "Five boosted years then nine ordinary ones");
+            Check.Equal(0, factors.Under(Integration.Autonomy).Total, "Marriage cannot override autonomy");
+            factors.Occupied = true;
+            Check.Equal(0, factors.Under(Integration.Resettle).Total, "Marriage cannot override occupation");
+            Check.Equal(37, Integration.MaxSpeed, "Policy bar includes the temporary bonus");
+
+            // Simulate each projected date, including exact expiry and an
+            // unfinished final year. Use independent rates for the reference.
+            factors.Occupied = false;
+            foreach (int policy in new[] { Integration.Integrate, Integration.Resettle })
+            for (int term = 0; term <= 5; term++)
+            {
+                factors.MarriageYears = term;
+                int normal = policy == Integration.Integrate ? 6 : 15;
+                for (int progress = 0; progress < 100; progress++)
+                {
+                    var preview = factors.Forecast(policy, progress, 30, 5, 4, true);
+                    int elapsed = 0;
+                    for (int p = progress; p < 100; elapsed++) p += normal + (elapsed < term ? 4 : 0);
+                    Check.Equal(elapsed, preview.Years, "Policy comparison honors remaining decree years");
+                }
+            }
+        }
+
         private static void PolicyPreviews()
         {
             for (int combination = 0; combination < 128; combination++)
@@ -82,6 +120,7 @@ namespace CK3TabletopMod
         internal static void Run()
         {
             CivicIntegration();
+            MarriageDecree();
             PolicyPreviews();
             var native = new[] { "丝路行商", "水利农耕" };
             var source = new Town { Id = long.MaxValue, Realm = 2, Culture = 12, Traditions = native, Merchant = true };

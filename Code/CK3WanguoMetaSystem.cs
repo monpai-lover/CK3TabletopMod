@@ -707,6 +707,11 @@ namespace CK3TabletopMod
 
         public static void YearlyTick()
         {
+            if (World.world != null) YearlyTick(Date.getCurrentYear());
+        }
+
+        internal static void YearlyTick(int curYear)
+        {
             if (!TabletopConfig.Enabled || World.world == null) return;
             EnsureLoaded();
             if (_loadedMap == null) return;
@@ -714,8 +719,6 @@ namespace CK3TabletopMod
 
             try
             {
-                int curYear = Date.getCurrentYear();
-
                 // The annual faith census refreshes religious heads and holy cities
                 // with the same living members that determine the year's offerings.
                 // 1. Refresh Languages (literacy & lingua franca rank)

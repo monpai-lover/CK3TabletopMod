@@ -52,6 +52,9 @@ namespace CK3TabletopMod
                 Folio.Body(panel, "异俗动荡  +" + forecast.CulturalUnrest, Folio.Script);
                 Folio.Body(panel, "传习修正  " + (studies > 0 ? "+" : "") + studies);
             }
+            if (city.Factors.MarriageYears > 0)
+                Folio.Body(parent, "奖励通婚还剩 " + city.Factors.MarriageYears + " 年，年限预估已计入期满后的速度。自治或失守时暂停融汇。",
+                    Folio.Script, 7);
             Folio.Body(parent, "按当前人口估算完成时的变化。异俗动荡仅计文化差异，传习修正仅用于开放的技艺路线。",
                 CK3WanguoTheme.ColMuted, 7);
         }
@@ -146,6 +149,7 @@ namespace CK3TabletopMod
                 return CK3CulturalIntegration.Observe(city, out Trend active) && active.Realm == realm &&
                     city.id == id && active.From == selected.From && active.To == selected.To &&
                     active.Policy == selected.Policy && active.Occupied == selected.Occupied &&
+                    active.Factors.MarriageYears == selected.Factors.MarriageYears &&
                     active.Progress == selected.Progress && active.Official == selected.Official;
             }
             var nav = Native.CreateHRow(intro, 3f);
@@ -192,6 +196,7 @@ namespace CK3TabletopMod
                 if (rate.Literacy > 0) why.Append("   识字 +").Append(rate.Literacy);
                 if (rate.Affinity > 0) why.Append("   同圈 +").Append(rate.Affinity);
                 if (rate.Capital > 0) why.Append("   都城 +").Append(rate.Capital);
+                if (rate.Marriage > 0) why.Append("   通婚 +").Append(rate.Marriage);
                 Folio.Body(census, why.ToString(), CK3WanguoTheme.ColMuted);
             }
             Folio.Body(census, "进度满时，当地约七成居民采用王国文化，已有成员计入。转向另一种文化时重新累计。", CK3WanguoTheme.ColMuted, 7);

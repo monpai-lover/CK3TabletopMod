@@ -44,23 +44,51 @@ namespace CK3TabletopMod
         private static readonly int[] IssueCostGold = { 15, 20, 25, 25, 15 };
 
         private static readonly List<ActiveDecreeRecord> AllDecrees = new List<ActiveDecreeRecord>(32);
-        private static bool _loaded;
+        private static MapStats _loadedMap;
+        private static SaveCustomData _loadedData;
 
         public static void OnWorldCleared()
         {
             AllDecrees.Clear();
-            _loaded = false;
+            _loadedMap = null;
+            _loadedData = null;
         }
 
         public static void EnsureLoaded()
         {
-            if (_loaded) return;
-            _loaded = true;
-            AllDecrees.Clear();
-            if (World.world == null || World.world.map_stats == null || World.world.map_stats.custom_data == null) return;
+            BindMap();
+        }
 
+        // A loader can replace the save data while reusing the MapStats object.
+        private static bool BoundTo(MapStats map)
+        {
+            return map != null && ReferenceEquals(_loadedMap, map) && ReferenceEquals(_loadedData, map.custom_data);
+        }
+
+        private static bool BindMap(bool issuing = false)
+        {
+            MapStats map = World.world == null ? null : World.world.map_stats;
+            if (map == null || SmoothLoader.isLoading()) return false;
+            if (BoundTo(map)) return true;
+            OnWorldCleared();
+            // A query from a window can precede the map's year or save data.
+            // Only issuing the first decree needs a ledger on a blank map.
+            if (Date.getCurrentYear() < 0 || (map.custom_data == null && !issuing)) return false;
+            _loadedMap = map;
+            _loadedData = map.custom_data;
+            if (_loadedData != null) ReadDecrees(_loadedData);
+            return true;
+        }
+
+        private static bool Ready(Kingdom realm, bool issuing = false)
+        {
+            return CK3CourtAuthority.Live(realm) && BindMap(issuing);
+        }
+
+        private static void ReadDecrees(SaveCustomData data)
+        {
             string raw;
-            World.world.map_stats.custom_data.get(MapStatsKey, out raw, string.Empty);
+            data.get(MapStatsKey, out raw, string.Empty);
             if (string.IsNullOrEmpty(raw)) return;
 
             string[] parts = raw.Split(';');
@@ -92,13 +120,14 @@ namespace CK3TabletopMod
 
         public static void FlushToMapStats()
         {
-            if (World.world == null || World.world.map_stats == null) return;
-            if (World.world.map_stats.custom_data == null)
-                World.world.map_stats.custom_data = new SaveCustomData();
+            // Saving immediately after loading can precede the first decree
+            // query. The existing record is still authoritative in that case.
+            if (World.world == null || !BoundTo(World.world.map_stats) || SmoothLoader.isLoading()) return;
+            if (_loadedData == null) _loadedData = _loadedMap.custom_data = new SaveCustomData();
 
             if (AllDecrees.Count == 0)
             {
-                World.world.map_stats.custom_data.set(MapStatsKey, string.Empty);
+                _loadedData.set(MapStatsKey, string.Empty);
                 return;
             }
 
@@ -113,7 +142,7 @@ namespace CK3TabletopMod
                   .Append(r.StartYear).Append(',')
                   .Append(r.EndYear);
             }
-            World.world.map_stats.custom_data.set(MapStatsKey, sb.ToString());
+            _loadedData.set(MapStatsKey, sb.ToString());
         }
 
         public static string DecreeLabel(int type)
@@ -151,8 +180,9 @@ namespace CK3TabletopMod
                         "5y: Recruits bonus capital warriors yearly and restores army health.");
                 case DecreeIntegration:
                     return CK3InstitutionSystem.L(
-                        "持续 5 年：每年推进境内异文化城邑向主体文化融合，动荡 -8。",
-                        "5y: Gradually assimilates foreign-culture cities to realm culture; unrest -8.");
+                        "持续 5 年，异文化城邑每年融汇 +" + CK3IntegrationRules.MarriageBonus + "，自治或失守时暂停。动荡 -8。",
+                        "For 5 years, foreign-culture towns gain +" + CK3IntegrationRules.MarriageBonus +
+                        " integration per year unless autonomous or occupied. Unrest -8.");
                 default:
                     return string.Empty;
             }
@@ -167,8 +197,7 @@ namespace CK3TabletopMod
         public static List<ActiveDecreeRecord> GetActiveDecrees(Kingdom k)
         {
             List<ActiveDecreeRecord> list = new List<ActiveDecreeRecord>(MaxDecrees);
-            if (k == null || !k.isAlive()) return list;
-            EnsureLoaded();
+            if (!Ready(k)) return list;
             int curYear = Date.getCurrentYear();
             for (int i = 0; i < AllDecrees.Count; i++)
             {
@@ -183,8 +212,7 @@ namespace CK3TabletopMod
 
         public static bool HasDecree(Kingdom k, int decreeType)
         {
-            if (k == null || !k.isAlive()) return false;
-            EnsureLoaded();
+            if (!Ready(k)) return false;
             int curYear = Date.getCurrentYear();
             for (int i = 0; i < AllDecrees.Count; i++)
             {
@@ -197,10 +225,23 @@ namespace CK3TabletopMod
             return false;
         }
 
+        internal static int IntegrationYearsLeft(Kingdom realm, int? applyingYear = null)
+        {
+            if (!Ready(realm)) return 0;
+            int year = applyingYear ?? Date.getCurrentYear();
+            for (int i = 0; i < AllDecrees.Count; i++)
+            {
+                ActiveDecreeRecord r = AllDecrees[i];
+                if (r == null || r.KingdomId != realm.id || r.Type != DecreeIntegration) continue;
+                int years = CK3IntegrationRules.MarriageYears(r.StartYear, r.EndYear, year, applyingYear.HasValue);
+                if (years > 0) return Math.Min(DecreeDurationYears, years);
+            }
+            return 0;
+        }
+
         public static int GetYearlyMandateBonus(Kingdom k)
         {
-            if (k == null || !k.isAlive()) return 0;
-            EnsureLoaded();
+            if (!Ready(k)) return 0;
             int curYear = Date.getCurrentYear();
             int bonus = 0;
             for (int i = 0; i < AllDecrees.Count; i++)
@@ -215,8 +256,7 @@ namespace CK3TabletopMod
 
         public static int GetUnrestReductionBonus(Kingdom k)
         {
-            if (k == null || !k.isAlive()) return 0;
-            EnsureLoaded();
+            if (!Ready(k)) return 0;
             int curYear = Date.getCurrentYear();
             int red = 0;
             for (int i = 0; i < AllDecrees.Count; i++)
@@ -234,7 +274,7 @@ namespace CK3TabletopMod
         public static bool TryIssueDecree(Kingdom k, int decreeType, out string msg)
         {
             msg = string.Empty;
-            if (k == null || !k.isAlive() || !k.isCiv())
+            if (!Ready(k, issuing: true))
             {
                 msg = CK3InstitutionSystem.L("当前国家无效，无法颁行诏令。", "Invalid kingdom.");
                 return false;
@@ -245,7 +285,6 @@ namespace CK3TabletopMod
                 return false;
             }
 
-            EnsureLoaded();
             int curYear = Date.getCurrentYear();
             int activeCount = 0;
             for (int i = 0; i < AllDecrees.Count; i++)
@@ -311,12 +350,11 @@ namespace CK3TabletopMod
         public static bool TryCancelDecree(Kingdom k, int slotIdx, out string msg)
         {
             msg = string.Empty;
-            if (k == null || !k.isAlive())
+            if (!Ready(k))
             {
                 msg = CK3InstitutionSystem.L("国家无效。", "Invalid kingdom.");
                 return false;
             }
-            EnsureLoaded();
             int curYear = Date.getCurrentYear();
             int foundIdx = -1;
             int seen = 0;
@@ -351,11 +389,14 @@ namespace CK3TabletopMod
 
         public static void YearlyTick()
         {
-            if (World.world == null || World.world.kingdoms == null) return;
-            EnsureLoaded();
-            if (AllDecrees.Count == 0) return;
+            if (World.world != null) YearlyTick(Date.getCurrentYear());
+        }
 
-            int curYear = Date.getCurrentYear();
+        // New time may already be queued while this year's stages are running.
+        internal static void YearlyTick(int curYear)
+        {
+            if (World.world == null || World.world.kingdoms == null || !BindMap() || AllDecrees.Count == 0) return;
+
             Kingdom playerK = CK3LordPlaySystem.IsActive ? CK3LordPlaySystem.GetPlayerKingdom() : null;
             bool changed = false;
 
@@ -377,8 +418,17 @@ namespace CK3TabletopMod
                     continue;
                 }
 
-                // Apply yearly benefit before checking completion
-                ApplyYearlyDecreeEffect(k, r.Type, k == playerK);
+                if (curYear < r.StartYear) continue;
+
+                // The culture stage follows this one and can be separated by
+                // a save. Keep the final interval until the next annual sweep.
+                // Expired entries already take no slot and grant no live perks.
+                if (r.Type == DecreeIntegration)
+                {
+                    if (curYear > r.EndYear) AllDecrees.RemoveAt(i);
+                    if (curYear != r.EndYear) continue;
+                }
+                else ApplyYearlyDecreeEffect(k, r.Type);
 
                 if (curYear >= r.EndYear)
                 {
@@ -393,7 +443,7 @@ namespace CK3TabletopMod
                             CK3InstitutionSystem.L("📜 诏令「{0}」五年期满功成，可再颁新策！", "Decree {0} completed its 5-year term!"),
                             DecreeLabel(r.Type)));
                     }
-                    AllDecrees.RemoveAt(i);
+                    if (r.Type != DecreeIntegration) AllDecrees.RemoveAt(i);
                     changed = true;
                 }
             }
@@ -405,7 +455,7 @@ namespace CK3TabletopMod
             }
         }
 
-        private static void ApplyYearlyDecreeEffect(Kingdom k, int decreeType, bool isPlayer)
+        private static void ApplyYearlyDecreeEffect(Kingdom k, int decreeType)
         {
             Actor ruler = k.hasKing() && k.king != null && k.king.isAlive() ? k.king : null;
 
@@ -488,38 +538,6 @@ namespace CK3TabletopMod
                                 }
                             }
                         }
-                    }
-                    break;
-                }
-                case DecreeIntegration:
-                {
-                    Culture realmCult = k.getCulture();
-                    if (realmCult == null || k.cities == null) break;
-                    for (int i = 0; i < k.cities.Count; i++)
-                    {
-                        City c = k.cities[i];
-                        if (c == null || !c.isAlive() || c.data == null) continue;
-                        if (c.getCulture() == realmCult) continue;
-
-                        int prog;
-                        c.data.get("ck3_integ_prog", out prog, 0);
-                        prog++;
-                        if (prog >= 2)
-                        {
-                            c.setCulture(realmCult);
-                            c.data.set("ck3_integ_prog", 0);
-                            if (isPlayer && TabletopControlUI.Instance != null)
-                            {
-                                TabletopControlUI.Instance.ShowToast(string.Format(
-                                    CK3InstitutionSystem.L("🕊 奖励通婚奏效：「{0}」已归化融入本国文化！", "Cultural integration succeeded in {0}!"),
-                                    c.name));
-                            }
-                        }
-                        else
-                        {
-                            c.data.set("ck3_integ_prog", prog);
-                        }
-                        break; // Assimilate 1 alien city step per year to keep O(cities) cheap & paced
                     }
                     break;
                 }

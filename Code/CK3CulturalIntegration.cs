@@ -69,7 +69,7 @@ namespace CK3TabletopMod
             town.data.set(Destination, value > 0 ? to.id : 0L);
         }
 
-        internal static bool Observe(City town, out Trend trend)
+        internal static bool Observe(City town, out Trend trend, int? marriageYears = null)
         {
             trend = default(Trend);
             if (town == null || town.data == null || !town.isAlive() || town.isRekt() ||
@@ -97,6 +97,7 @@ namespace CK3TabletopMod
                     SharedCircle = CK3DynastySystem.GetOrAssignCultureNamingStyle(local, realm) ==
                         CK3DynastySystem.GetOrAssignCultureNamingStyle(target, realm),
                     Capital = town.isCapitalCity(),
+                    MarriageYears = marriageYears ?? CK3DecreeSystem.IntegrationYearsLeft(realm),
                     Lenient = culture != null && Meta.HasCultureTradition(culture, "羁縻怀柔")
                 }
             };
@@ -112,7 +113,8 @@ namespace CK3TabletopMod
 
         internal static void Advance(Kingdom realm, WanguoCultureRecord record, int year)
         {
-            if (World.world.cities == null || realm.cities == null) return;
+            if (World.world.cities == null || realm.cities == null || realm.cities.Count == 0) return;
+            int marriageYears = CK3DecreeSystem.IntegrationYearsLeft(realm, year);
             for (int i = 0; i < realm.cities.Count; i++)
             {
                 City town = realm.cities[i];
@@ -124,9 +126,10 @@ namespace CK3TabletopMod
                     if (saved != 0) Store(town, null, null, 0);
                     continue;
                 }
-                if (!Observe(town, out Trend trend)) continue;
-                int next = Math.Min(100, trend.Progress + trend.Rate.Total);
-                if (trend.Rate.Total == 0 || next < 100)
+                if (!Observe(town, out Trend trend, marriageYears)) continue;
+                int speed = trend.Rate.Total;
+                int next = Math.Min(100, trend.Progress + speed);
+                if (speed == 0 || next < 100)
                 {
                     if (next != 0 || saved != 0) Store(town, trend.From, trend.To, next);
                     continue;

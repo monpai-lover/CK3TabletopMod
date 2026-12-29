@@ -8,6 +8,15 @@ namespace CK3TabletopMod
     internal static class CK3IntegrationRules
     {
         internal const int Integrate = 0, Autonomy = 1, Resettle = 2;
+        internal const int MarriageBonus = 4;
+
+        // Preview the next year. At settlement the year just ended, so the
+        // start date earns nothing and the final year still gets its bonus.
+        internal static int MarriageYears(int start, int end, int year, bool settling)
+        {
+            long from = (long)year - (settling ? 1 : 0);
+            return from < start || from >= end ? 0 : (int)Math.Min(int.MaxValue, end - from);
+        }
 
         internal static int Progress(int saved, long from, long to, long local, long destination)
         {
@@ -17,16 +26,24 @@ namespace CK3TabletopMod
             return Math.Max(0, Math.Min(100, saved));
         }
 
-        internal static readonly int MaxSpeed = Annual(Resettle, false, true, true, 100, true, true).Total;
+        internal static readonly int MaxSpeed = Annual(Resettle, false, true, true, 100, true, true, 1).Total;
 
         internal struct Rate
         {
-            internal int Basis, Script, Academy, Literacy, Affinity, Capital;
-            internal int Total { get { return Basis + Script + Academy + Literacy + Affinity + Capital; } }
+            internal int Basis, Script, Academy, Literacy, Affinity, Capital, MarriageYears;
+            internal int Marriage { get { return MarriageYears > 0 ? MarriageBonus : 0; } }
+            internal int Total { get { return Basis + Script + Academy + Literacy + Affinity + Capital + Marriage; } }
 
             internal int YearsLeft(int progress)
             {
-                return Total == 0 ? 0 : Math.Max(1, (100 - progress + Total - 1) / Total);
+                int speed = Total;
+                if (speed == 0) return 0;
+                int remaining = Math.Max(1, 100 - Math.Max(0, progress));
+                int years = (remaining + speed - 1) / speed;
+                if (Marriage == 0 || years <= MarriageYears) return years;
+                remaining -= MarriageYears * speed;
+                int normal = speed - Marriage;
+                return MarriageYears + (remaining + normal - 1) / normal;
             }
         }
 
@@ -35,11 +52,11 @@ namespace CK3TabletopMod
         internal struct Factors
         {
             internal bool Occupied, Phonetic, Schools, SharedCircle, Capital, Lenient;
-            internal int Literacy;
+            internal int Literacy, MarriageYears;
 
             internal Rate Under(int policy)
             {
-                return Annual(policy, Occupied, Phonetic, Schools, Literacy, SharedCircle, Capital);
+                return Annual(policy, Occupied, Phonetic, Schools, Literacy, SharedCircle, Capital, MarriageYears);
             }
 
             internal Projection Forecast(int policy, int progress, int residents, int members, int speakers, bool official)
@@ -72,7 +89,7 @@ namespace CK3TabletopMod
         }
 
         internal static Rate Annual(int policy, bool occupied, bool phonetic, bool schools,
-            int literacy, bool sharedCircle, bool capital)
+            int literacy, bool sharedCircle, bool capital, int marriageYears = 0)
         {
             if (occupied || (policy != Integrate && policy != Resettle)) return default(Rate);
             return new Rate
@@ -82,7 +99,8 @@ namespace CK3TabletopMod
                 Academy = schools ? 3 : 0,
                 Literacy = literacy >= 60 ? 2 : 0,
                 Affinity = sharedCircle ? 4 : 0,
-                Capital = capital ? 6 : 0
+                Capital = capital ? 6 : 0,
+                MarriageYears = Math.Max(0, marriageYears)
             };
         }
 

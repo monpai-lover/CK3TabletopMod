@@ -3450,7 +3450,7 @@ namespace CK3TabletopMod
                         break;
                     case 3:
                         CK3WarSystem.YearlyTick();
-                        CK3DecreeSystem.YearlyTick();
+                        CK3DecreeSystem.YearlyTick(year);
                         break;
                     case 4:
                         CK3CourtDramaSystem.YearlyTick();
@@ -3460,7 +3460,7 @@ namespace CK3TabletopMod
                         CK3KingdomArchive.SnapshotAllRealms();
                         CK3HistoryBookSystem.SampleCurrentYear(false);
                         CK3DynastySystem.YearlyTick();
-                        CK3WanguoMetaSystem.YearlyTick();
+                        CK3WanguoMetaSystem.YearlyTick(year);
                         CK3NationalFlagSystem.YearlySyncFlagHistory();
                         break;
                     case 6:
