@@ -6,6 +6,33 @@ namespace CK3TabletopMod
 {
     internal static class CavalryTests
     {
+        // Flat ground estimate following Actor.updateParallelChecks order.
+        // Gravity 9.8, unit force multiplier 1, mass 1, no obstacles.
+        private static void CheckArc(float speed, bool halfFrameRate, bool updateZ)
+        {
+            const float dt = .02f, gravity = 9.8f;
+            float elapsed = dt * speed * (halfFrameRate ? 2 : 1);
+            float direction, height;
+            Rules.Launch(updateZ, elapsed, dt, speed, out direction, out height);
+            float distance = 0, z = 0, peak = 0, vz = height;
+            bool landed = false;
+            for (int tick = 0; tick < 120 && !landed; tick++)
+            {
+                if (updateZ && z > 0) z = System.Math.Max(0, z - gravity * elapsed);
+                for (int i = 0; i < speed; i++)
+                {
+                    z += vz * dt * gravity;
+                    vz -= dt * gravity * .3f;
+                    distance += direction * height * dt;
+                    peak = System.Math.Max(peak, z);
+                    if (z <= 0) { landed = true; break; }
+                }
+            }
+            string mode = " speed=" + speed + " halfFrameRate=" + halfFrameRate + " updateZ=" + updateZ;
+            Check.True(landed && distance > 3.4f && distance < 4.3f, "Landing distance" + mode);
+            Check.True(peak > 1.8f && peak < 4, "Visible arc" + mode);
+        }
+
         internal static void Run()
         {
             Check.Equal(0, Rules.Allowance(3, true, true), "A tiny formation does not create mounts");
@@ -67,6 +94,59 @@ namespace CK3TabletopMod
             run.Travel(1, 0, 0, 8.45);
             Check.Equal(0f, run.Distance, "Zero-duration updates do not add momentum");
 
+            run = new Rules.Run();
+            run.Travel(1, 0, .2f, .2);
+            Check.Equal(0f, run.Preparation, "Lowering starts at one tile");
+            run.Travel(1, 0, .2f, .4);
+            Check.Equal(.5f, run.Preparation, "Halfway through lowering at two tiles");
+            run.Travel(1, 0, .2f, .6);
+            Check.Equal(1f, run.Preparation, "Lance is level after three tiles");
+            run.Travel(0, 0, .02f, .62);
+            Check.True(!run.Ready(.62), "One stationary simulation step cancels the charge");
+            run.Travel(3, 0, .2f, .82);
+            run.Travel(.02f, 0, .02f, .84);
+            Check.True(run.Ready(.84), "The last short step to a tile centre preserves an armed charge");
+            Check.Equal(3f, run.Distance, "Short steps cannot build momentum");
+            for (int i = 1; i <= 8; i++) run.Travel(.02f, 0, .02f, .84 + i * .02);
+            Check.True(!run.Ready(1), "Sustained slowdown drains momentum");
+            run.Travel(3, 0, .2f, 1.2);
+            run.Travel(-.02f, 0, .02f, 1.22);
+            Check.True(!run.Ready(1.22), "A slow reversal still cancels a charge");
+            Check.True(Rules.MovementScale(1, 1, 1) > Rules.MovementScale(0, 1, 1), "Run-up accelerates");
+            Check.True(Rules.MovementScale(1, 1, 0) < 1, "An impact briefly slows the attacker");
+            Check.True(Rules.MovementScale(0, .15, 1) < Rules.MovementScale(0, .35, 1), "Attack recovery is gradual");
+            foreach (float speed in new[] { .5f, 1, 2, 3, 5 })
+            {
+                CheckArc(speed, false, true);
+                CheckArc(speed, true, true);
+            }
+            CheckArc(1, false, false);
+
+            var stride = new Rules.Stride { Right = true };
+            stride.Advance(.5f, 0, .2f, false);
+            var smallerSteps = new Rules.Stride();
+            for (int i = 0; i < 4; i++) smallerSteps.Advance(.125f, 0, .04f, false);
+            Check.Equal(stride.Phase, smallerSteps.Phase, "Equal walking distances give equal foot placement");
+            float phase = stride.Phase;
+            stride.Advance(0, 0, .02f, false);
+            Check.True(!stride.Moving && stride.Phase == phase, "Stopping freezes stride phase");
+            stride.Advance(4, 0, .02f, false);
+            Check.True(!stride.Moving && stride.Phase == phase, "Teleporting cannot spin the gait animation");
+            stride.Advance(-.01f, .65f, .1f, false);
+            Check.True(stride.Right && stride.Fast, "Heading stays stable on a vertical path");
+            stride.Advance(-.02f, .5f, .1f, false);
+            Check.True(stride.Right && stride.Fast, "Gait hysteresis while slowing");
+            stride.Advance(-.01f, .4f, .1f, false);
+            Check.True(stride.Right && !stride.Fast, "Fall back to a walk");
+            stride.Advance(-.1f, 0, .04f, false);
+            Check.True(stride.Right, "A tiny backwards step does not reverse the sprite");
+            stride.Advance(-.1f, 0, .04f, false);
+            Check.True(!stride.Right, "Repeated steps deliberately reverse the sprite");
+            stride.Advance(.25f, 0, .04f, true);
+            Check.True(!stride.Right, "Hold the lance direction during an impact");
+            stride.Aim(.5f);
+            Check.True(stride.Right, "Aimed melee may turn a stationary rider");
+
             // Every atlas row must actually visit every column, then either
             // loop cleanly or hold its last pose, independent of render speed.
             for (int row = 0; row < Rules.Rows; row++)
@@ -83,10 +163,13 @@ namespace CK3TabletopMod
                 int last = Rules.Frame(clip, 24.0) - row * Rules.Columns;
                 Check.Equal(clip <= Clip.Charge ? 0 : 7, last, "Loop or clamp " + clip);
             }
-            int mount = (int)Clip.Mount * Rules.Columns;
-            Check.Equal(mount + 7, Rules.Frame(Clip.Mount, 0, true), "Dismount starts in the saddle");
-            Check.Equal(mount, Rules.Frame(Clip.Mount, Rules.MountTime, true), "Dismount ends on foot");
-            Check.Equal(95, Rules.Frame(Clip.Fall, 1), "The death pose is the last frame of the sheet");
+            Check.Equal(96, Rules.Frame(Clip.Dismount, 0), "Dismount has its own first pose");
+            Check.Equal(103, Rules.Frame(Clip.Dismount, Rules.MountTime), "Dismount ends on foot");
+            Check.Equal(95, Rules.Frame(Clip.Fall, 1), "The death pose is unchanged");
+            Check.Equal(104, Rules.Frame(Clip.Impact, 0), "Impact starts upon applying the hit");
+            Check.Equal(111, Rules.Frame(Clip.Impact, Rules.ImpactTime), "Impact recovery");
+            Check.Equal(116, Rules.Frame(Clip.LowerLance, .5), "The half-lowered lance");
+            Check.Equal(119, Rules.Frame(Clip.LowerLance, 1), "Final lowered lance pose");
             Check.Equal(0, Rules.Frame(Clip.Idle, -.1), "Clock correction stays within the atlas");
         }
     }

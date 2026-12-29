@@ -149,19 +149,24 @@ namespace CK3TabletopMod
             if (m.DeathAt >= 0)
                 index = Rules.Frame(Clip.Fall, now - m.DeathAt);
             else if (withRider && now - m.ChangedAt < Rules.MountTime)
-                index = Rules.Frame(Clip.Mount, now - m.ChangedAt, !m.Riding);
+                index = Rules.Frame(m.Riding ? Clip.Mount : Clip.Dismount, now - m.ChangedAt);
+            else if (withRider && now - m.ImpactAt < Rules.ImpactTime)
+                index = Rules.Frame(Clip.Impact, now - m.ImpactAt);
             else if (withRider && now - m.StrikeAt < Rules.StrikeTime)
                 index = Rules.Frame(Clip.Strike, now - m.StrikeAt);
             else if (now - m.HitAt < Rules.HurtTime)
                 index = Rules.Frame(withRider ? Clip.Recoil : Clip.Hurt, now - m.HitAt);
+            else if (!m.Motion.Moving)
+                index = Rules.Frame(withRider ? Clip.MountedIdle : Clip.Idle, now + (m.HorseId % 31) * .07);
+            else if (withRider && m.Pursuing && !m.Charging(now))
+                index = Rules.Frame(Clip.LowerLance, m.Run.Preparation);
             else
             {
                 Clip gait;
-                if (m.Speed < .15f) gait = withRider ? Clip.MountedIdle : Clip.Idle;
-                else if (withRider && m.Charging(now)) gait = Clip.Charge;
-                else if (m.Speed > 5f) gait = withRider ? Clip.Canter : Clip.Gallop;
+                if (withRider && m.Charging(now)) gait = Clip.Charge;
+                else if (m.Motion.Fast) gait = withRider ? Clip.Canter : Clip.Gallop;
                 else gait = withRider ? Clip.Ride : Clip.Walk;
-                index = Rules.Frame(gait, now + (m.HorseId % 31) * .07);
+                index = Rules.Frame(gait, m.Motion.Phase);
             }
             return Frames[index];
         }
@@ -249,7 +254,7 @@ namespace CK3TabletopMod
                     p.y -= a.move_jump_offset.y;
                     data.positions[i] = p;
                     // WorldBox's stock sprites face left. This sheet faces right.
-                    data.rotations[i] = new Vector3(0, a.flip ? 0 : 180, 0);
+                    data.rotations[i] = new Vector3(0, m.Motion.Right ? 0 : 180, 0);
                     if (!horse && data.shadows[i])
                     {
                         Vector3 s = data.shadow_scales[i];

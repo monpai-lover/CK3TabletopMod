@@ -70,29 +70,39 @@ namespace CK3TabletopMod
                 m.ChangedAt = -100;
             }
 
-            if (horse.getHealth() < m.HorseHealth) m.HitAt = now;
+            bool wounded = horse.getHealth() < m.HorseHealth;
             m.HorseHealth = horse.getHealth();
             if (m.Owner != null)
             {
-                if (m.Riding && m.Owner.getHealth() < m.OwnerHealth) m.HitAt = now;
+                wounded |= m.Riding && m.Owner.getHealth() < m.OwnerHealth;
                 m.OwnerHealth = m.Owner.getHealth();
             }
+            if (wounded) m.HitAt = now;
 
             Actor moving = m.Riding ? m.Owner : horse;
             Vector2 delta = moving.current_position - m.Position;
-            m.Speed = delta.magnitude / elapsed;
+            bool attacking = now - m.ImpactAt < Rules.ImpactTime || now - m.StrikeAt < Rules.StrikeTime;
+            if (recoil || moving.under_forces) delta = default(Vector2);
+            m.Motion.Advance(delta.x, delta.y, elapsed, attacking || now - m.ChangedAt < Rules.MountTime);
             if (m.Riding)
             {
-                if (recoil) m.Run.Interrupt();
-                else if (now - m.ChangedAt >= Rules.MountTime)
-                    m.Run.Travel(delta.x, delta.y, elapsed, now);
+                if (recoil || attacking || now - m.HitAt < Rules.HurtTime || now - m.ChangedAt < Rules.MountTime)
+                    m.Run.Interrupt();
+                else m.Run.Travel(delta.x, delta.y, elapsed, now);
+                m.Pursuing = m.Run.Distance >= Rules.LowerAt && PursuingInfantry(m);
                 Seat(m);
                 return;
             }
             m.Position = horse.current_position;
-            if (m.Owner == null || now < m.FollowAt) return;
-            m.FollowAt = now + .85 + (m.HorseId % 11) * .04;
+            if (m.Owner == null) return;
             Actor owner = m.Owner;
+            float separation = (owner.current_position - horse.current_position).sqrMagnitude;
+            // The native horse walks at 12 * .4 * .5 = 2.4 tiles/s on level
+            // ground, slower than a human foot soldier. Only sprint to catch up.
+            m.FollowScale = separation > 5 * 5 ? 2.5f : Math.Max(1, .5f * (float)Math.Sqrt(separation));
+            if (now < m.FollowAt) return;
+            m.FollowAt = now + .85 + (m.HorseId % 11) * .04;
+            m.FollowTarget = null;
             if (!Grounded(owner) || !Grounded(horse) || !horse.current_tile.isSameIsland(owner.current_tile)) return;
             if (AtlasReady && m.Issued && CanMeet(m, owner) && !owner.has_attack_target && owner.isWarrior())
             {
@@ -100,13 +110,13 @@ namespace CK3TabletopMod
                 return;
             }
 
-            float separation = (owner.current_position - horse.current_position).sqrMagnitude;
             if (separation > 2.5f * 2.5f && separation <= 40 * 40)
             {
                 // No direct interpolation across cliffs or water. Use the game's
                 // route planner, and do not restart an unchanged path every tick.
                 if (!horse.is_moving || horse.tile_target != owner.current_tile)
                     horse.goTo(owner.current_tile, false, false, false, 6);
+                m.FollowTarget = horse.tile_target;
             }
             else if (separation < .65f * .65f && !horse.is_moving)
             {
@@ -115,6 +125,26 @@ namespace CK3TabletopMod
             }
             else if (separation <= 1.8f * 1.8f && horse.is_moving)
                 horse.stopMovement();
+        }
+
+        private static bool EnemyInfantry(Actor rider, Actor target)
+        {
+            return Eligible(target) && Grounded(target) && target.asset.can_be_moved_by_powers &&
+                !IsMounted(target) && (target.isWarrior() || target.army != null) &&
+                target.kingdom != null && rider.kingdom != null && target.kingdom != rider.kingdom &&
+                rider.kingdom.isEnemy(target.kingdom);
+        }
+
+        private static bool PursuingInfantry(Mount m)
+        {
+            Actor rider = m.Owner;
+            if (rider._attack_asset == null || !rider.hasMeleeAttack()) return false;
+            // Possessed actors can aim and attack without an AI attack_target.
+            if (!rider.has_attack_target) return rider._has_status_possessed;
+            Actor target = rider.attack_target as Actor;
+            if (!EnemyInfantry(rider, target)) return false;
+            Vector2 aim = target.current_position - rider.current_position;
+            return m.Run.Forward(aim.x, aim.y);
         }
 
         private static void IssueHorses()
@@ -187,10 +217,22 @@ namespace CK3TabletopMod
             private static void Prefix(Actor __instance, ref float pElapsed)
             {
                 if (Owners.Count == 0) return;
+                if (IsHorse(__instance))
+                {
+                    Mount led;
+                    if (Horses.TryGetValue(__instance.id, out led) && led.Horse == __instance && !led.Riding &&
+                        led.HasOwner && led.FollowScale > 1 && led.FollowTarget != null &&
+                        __instance.tile_target == led.FollowTarget &&
+                        Grounded(__instance) && Grounded(led.Owner))
+                        pElapsed *= led.FollowScale;
+                    return;
+                }
                 Mount m = Assignment(__instance);
                 if (m == null || !m.Riding || Now - m.ChangedAt < Rules.MountTime ||
                     !Grounded(__instance) || !Grounded(m.Horse)) return;
-                pElapsed *= m.Charging(Now) ? 1.95f : 1.55f;
+                double now = Now;
+                pElapsed *= Rules.MovementScale(m.Pursuing ? m.Run.Preparation : 0,
+                    now - m.StrikeAt, now - m.ImpactAt);
             }
         }
 
@@ -201,6 +243,7 @@ namespace CK3TabletopMod
             {
                 internal Mount Mount;
                 internal int Health;
+                internal float X, Y;
             }
 
             // Capture the pre-hit state. Native melee applies its own small
@@ -215,31 +258,49 @@ namespace CK3TabletopMod
                 Mount m = Assignment(rider);
                 if (m == null || !m.Riding || rider._attack_asset == null || !rider.hasMeleeAttack() ||
                     !Grounded(rider) || !Grounded(m.Horse)) return;
-                m.StrikeAt = Now;
+                double now = Now;
+                if (now - m.ChangedAt < Rules.MountTime || now - m.ImpactAt < Rules.ImpactTime ||
+                    now - m.StrikeAt < Rules.StrikeTime || World.world.isPaused()) return;
                 Actor target = pTargetToCheck as Actor;
-                if (!m.Run.Ready(Now) || !Eligible(target) || !Grounded(target) ||
-                    !target.asset.can_be_moved_by_powers || IsMounted(target) ||
-                    !(target.isWarrior() || target.army != null) ||
-                    target.kingdom == null || rider.kingdom == null || target.kingdom == rider.kingdom ||
-                    !rider.kingdom.isEnemy(target.kingdom)) return;
+                Rules.Run run = m.Run;
+                // A strike, including a parried one, ends this run. Keep a local
+                // copy in case movement and attack fell in the same engine tick.
+                m.Run.Interrupt();
+                m.Pursuing = false;
+                m.StrikeAt = now;
+                if (target == null) return;
                 Vector2 direction = target.current_position - rider.current_position;
-                if (!m.Run.InLine(direction.x, direction.y, Now)) return;
+                m.Motion.Aim(direction.x);
+                if (!EnemyInfantry(rider, target) || !rider.isInAttackRange(target) ||
+                    rider.getHealth() < m.OwnerHealth || m.Horse.getHealth() < m.HorseHealth ||
+                    now - m.HitAt < Rules.HurtTime) return;
+                Vector2 last = rider.current_position - m.Position;
+                if (last.sqrMagnitude > 0 && now > m.SampleAt)
+                    run.Travel(last.x, last.y, (float)(now - m.SampleAt), now);
+                if (!run.InLine(direction.x, direction.y, now)) return;
                 __state.Mount = m;
                 __state.Health = target.getHealth();
+                __state.X = run.X;
+                __state.Y = run.Y;
             }
 
             private static void Postfix(Impact __state, BaseSimObject pTargetToCheck, AttackDataResult __result)
             {
                 Mount m = __state.Mount;
                 if (m == null || __result.state != ApplyAttackState.Hit || !m.Riding || !m.Alive ||
-                    !m.HasOwner || !m.Run.Ready(Now)) return;
+                    !m.HasOwner || Now < m.Run.ReadyAt) return;
                 Actor target = pTargetToCheck as Actor;
                 if (target == null || target.data == null || target.getHealth() >= __state.Health) return;
                 Vector2 p = target.current_position;
                 // WorldBox calculateForce pushes AWAY from the second point.
                 // The native simulation handles global force scaling, gravity,
                 // walls, landing callbacks and the target's post-impact behavior.
-                target.calculateForce(p.x, p.y, p.x - m.Run.X, p.y - m.Run.Y, 4f, 1.15f, true);
+                float direction, height;
+                Rules.Launch(target.asset.update_z, World.world.elapsed, World.world.fixed_delta_time,
+                    Config.time_scale_asset.multiplier, out direction, out height);
+                target.calculateForce(p.x, p.y, p.x - __state.X, p.y - __state.Y, direction, height, true);
+                m.ImpactAt = Now;
+                m.Motion.Aim(__state.X);
                 m.Run.Spend(Now);
                 m.Horse.data.set(ReadyKey, (long)Math.Ceiling(m.Run.ReadyAt * 1000));
             }

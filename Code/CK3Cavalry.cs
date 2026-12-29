@@ -31,13 +31,16 @@ namespace CK3TabletopMod
         {
             internal Actor Horse, Owner;
             internal long HorseId, OwnerId;
-            internal bool Riding, Issued;
+            internal bool Riding, Issued, Pursuing;
             internal int HorseHealth, OwnerHealth;
             internal Vector2 Position;
             internal Rules.Run Run;
-            internal double ChangedAt = -100, HitAt = -100, StrikeAt = -100, DeathAt = -1;
+            internal Rules.Stride Motion;
+            internal double ChangedAt = -100, HitAt = -100, StrikeAt = -100, ImpactAt = -100, DeathAt = -1;
             internal double FollowAt, AgeAt;
-            internal float Speed;
+            internal double SampleAt;
+            internal float FollowScale = 1;
+            internal WorldTile FollowTarget;
             internal double DamageAt = -100, HighlightAt = -100;
 
             internal bool Alive
@@ -51,8 +54,7 @@ namespace CK3TabletopMod
 
             internal bool Charging(double now)
             {
-                return Riding && Owner.has_attack_target && Owner._attack_asset != null &&
-                    Owner.hasMeleeAttack() && Run.Ready(now);
+                return Riding && Pursuing && Run.Ready(now);
             }
 
             internal bool DrawPair(double now)
@@ -156,6 +158,7 @@ namespace CK3TabletopMod
             if (m == null) return L("未配马", "No mount");
             string state = !m.Riding ? L("已下马", "On foot") :
                 m.Charging(Now) ? L("冲锋", "Charging") :
+                m.Pursuing ? L("伏枪", "Lowering lance") :
                 m.Run.ReadyAt > Now ? L("回气", "Recovering") : L("骑乘", "Mounted");
             return state + " · " + m.Horse.getName() + " " + m.Horse.getHealth() + "/" + m.Horse.getMaxHealth();
         }
@@ -195,7 +198,12 @@ namespace CK3TabletopMod
                         Bind(m, owner);
                         horse.data.get(MountedKey, out m.Riding, false);
                         m.Riding = m.Riding && AtlasReady && CanMeet(m, owner);
-                        if (m.Riding) Seat(m);
+                        if (m.Riding)
+                        {
+                            m.Motion.Right = owner.flip;
+                            if (m.Run.ReadyAt > Now) m.ImpactAt = m.Run.ReadyAt - Rules.Recovery;
+                            Seat(m);
+                        }
                         else horse.data.removeBool(MountedKey);
                         continue;
                     }
@@ -209,8 +217,9 @@ namespace CK3TabletopMod
             Mount m = new Mount
             {
                 Horse = horse, HorseId = horse.id, HorseHealth = horse.getHealth(),
-                Position = horse.current_position, AgeAt = Now + 1 + horse.id % 8
+                Position = horse.current_position, SampleAt = Now, AgeAt = Now + 1 + horse.id % 8
             };
+            m.Motion.Right = horse.flip;
             long ready;
             horse.data.get(ReadyKey, out ready, 0L);
             horse.data.get(AutoKey, out m.Issued, false);
@@ -245,7 +254,10 @@ namespace CK3TabletopMod
             }
             m.Owner = null;
             m.OwnerId = 0;
-            m.Riding = false;
+            m.Riding = m.Pursuing = false;
+            m.FollowScale = 1;
+            m.FollowTarget = null;
+            m.ChangedAt = -100;
             m.Run.Interrupt();
         }
 
@@ -282,12 +294,23 @@ namespace CK3TabletopMod
             return false;
         }
 
-        private static bool CanRide(Actor rider, out string message)
+        private static bool CanOrder(Actor rider, bool dismount, out string message)
         {
             if (!Ready(out message)) return false;
-            if (!Eligible(rider) || !Grounded(rider))
+            if (!dismount && !TabletopConfig.EnableInstitutions)
+            {
+                message = L("请先启用制度系统。", "Enable institutions first.");
+                return false;
+            }
+            if (!Living(rider) || World.world.units.get(rider.id) != rider ||
+                (!dismount && (!Eligible(rider) || !Grounded(rider))))
             {
                 message = L("请选择在陆地上行动自如的成年人物。", "Choose a mobile adult standing on land.");
+                return false;
+            }
+            if (CK3LordPlaySystem.IsActive && (rider.kingdom == null || rider.kingdom != CK3LordPlaySystem.GetPlayerKingdom()))
+            {
+                message = L("只能指挥本国骑手。", "You can only give orders to riders in your realm.");
                 return false;
             }
             return true;
@@ -331,12 +354,24 @@ namespace CK3TabletopMod
 
         public static bool TrySpawn(WorldTile tile, out string message)
         {
-            return Ready(out message) && Spawn(tile, false, out message) != null;
+            if (!Ready(out message)) return false;
+            if (!TabletopConfig.EnableInstitutions)
+            {
+                message = L("请先启用制度系统。", "Enable institutions first.");
+                return false;
+            }
+            if (CK3LordPlaySystem.IsActive && (tile == null || tile.zone == null || tile.zone.city == null ||
+                tile.zone.city.kingdom == null || tile.zone.city.kingdom != CK3LordPlaySystem.GetPlayerKingdom()))
+            {
+                message = L("只能在本国领土召唤战马。", "Choose land in your own realm to summon a warhorse.");
+                return false;
+            }
+            return Spawn(tile, false, out message) != null;
         }
 
         public static bool TrySummon(Actor rider, out string message)
         {
-            if (!CanRide(rider, out message)) return false;
+            if (!CanOrder(rider, false, out message)) return false;
             Mount m = Assignment(rider);
             if (m != null)
             {
@@ -351,6 +386,8 @@ namespace CK3TabletopMod
                 m.Horse.stopMovement();
                 m.Horse.setCurrentTilePosition(Beside(rider));
                 m.Position = m.Horse.current_position;
+                m.Motion = new Rules.Stride { Right = m.Horse.flip };
+                ManualOrder(m);
                 message = L("已召回坐骑。", "Your horse has returned.");
                 return true;
             }
@@ -371,7 +408,7 @@ namespace CK3TabletopMod
         public static bool TryToggle(Actor rider, out string message)
         {
             if (IsMounted(rider)) return TryDismount(rider, out message);
-            if (!CanRide(rider, out message)) return false;
+            if (!CanOrder(rider, false, out message)) return false;
             Mount m = Assignment(rider);
             if ((m == null || !CanMeet(m, rider)) && !TrySummon(rider, out message)) return false;
             return TryMount(rider, out message);
@@ -379,7 +416,7 @@ namespace CK3TabletopMod
 
         public static bool TryMount(Actor rider, out string message)
         {
-            if (!CanRide(rider, out message)) return false;
+            if (!CanOrder(rider, false, out message)) return false;
             Mount m = Assignment(rider) ?? Nearby(rider);
             if (m == null || !CanMeet(m, rider))
             {
@@ -400,7 +437,7 @@ namespace CK3TabletopMod
 
         public static bool TryDismount(Actor rider, out string message)
         {
-            if (!Ready(out message)) return false;
+            if (!CanOrder(rider, true, out message)) return false;
             Mount m = Assignment(rider);
             if (m == null || !m.Riding)
             {
@@ -425,9 +462,12 @@ namespace CK3TabletopMod
         {
             m.Riding = ride;
             m.Horse.data.set(MountedKey, ride);
-            m.ChangedAt = Now;
-            m.StrikeAt = m.HitAt = -100;
-            m.Speed = 0;
+            m.ChangedAt = m.SampleAt = Now;
+            m.StrikeAt = m.HitAt = m.ImpactAt = -100;
+            m.Motion = new Rules.Stride { Right = ride ? m.Owner.flip : m.Motion.Right };
+            m.Pursuing = false;
+            m.FollowScale = 1;
+            m.FollowTarget = null;
             m.Run.Interrupt();
             if (ride)
             {
@@ -446,8 +486,9 @@ namespace CK3TabletopMod
             Actor horse = m.Horse, rider = m.Owner;
             horse.setCurrentTile(rider.current_tile);
             horse.current_position = rider.current_position;
-            horse.setFlip(rider.flip);
+            horse.setFlip(m.Motion.Right);
             m.Position = rider.current_position;
+            m.SampleAt = Now;
         }
     }
 }
