@@ -13,7 +13,17 @@ namespace CK3TabletopMod
     public static partial class CK3MetaWideWindowPatches
     {
         private static long integrationSubject = -1, integrationTown = -1;
+        private static long integrationRealm;
         private static bool leaving;
+
+        private static void FocusIntegration(Culture subject, Kingdom realm)
+        {
+            if (realm == null && integrationRealm == 0) return;
+            integrationSubject = realm == null ? -1 : subject.id;
+            integrationRealm = realm == null ? 0 : realm.id;
+            integrationTown = -1;
+            leaving = false;
+        }
 
         private static void ComparePolicies(Transform parent, Trend city, int total, int arrived, int speaking)
         {
@@ -48,6 +58,14 @@ namespace CK3TabletopMod
 
         private static void RenderCityIntegration(RectTransform root, ScrollWindow sw, Culture subject, UnityAction refresh)
         {
+            if (integrationSubject != subject.id) integrationRealm = 0;
+            var focus = integrationRealm > 0 ? World.world.kingdoms?.get(integrationRealm) : null;
+            if (integrationRealm > 0 && (!CK3CourtAuthority.Live(focus) || focus.getCulture() != subject))
+            {
+                FocusIntegration(subject, null);
+                Folio.Body(root, "原王国或文化已变，已解除本国筛选。", Folio.Script);
+                focus = null;
+            }
             var into = new List<Trend>();
             var away = new List<Trend>();
             var towns = World.world.cities?.list;
@@ -55,6 +73,7 @@ namespace CK3TabletopMod
             {
                 City town = towns[i];
                 if (town == null || town.data == null || town.kingdom == null || town.kingdom.data == null ||
+                    (focus != null && town.kingdom != focus) ||
                     (town.getCulture() != subject && town.kingdom.getCulture() != subject)) continue;
                 if (CK3CulturalIntegration.Observe(town, out Trend trend))
                     (trend.To == subject ? into : away).Add(trend);
@@ -74,14 +93,37 @@ namespace CK3TabletopMod
             var intro = Folio.Panel(root, Folio.Script, "城邑融汇  ·  " + label,
                 "城邑与所属王国的文化不同时，国策决定融汇速度。传习技艺可单独进行。");
             var tabs = Native.CreateHRow(intro, 4f);
-            Folio.Choice(tabs, "融入本文化   " + into.Count, Folio.Culture,
-                review.Check(() => true, () => { leaving = false; integrationTown = -1; refresh(); }), !leaving);
-            Folio.Choice(tabs, "转向其他文化   " + away.Count, Folio.Script,
-                review.Check(() => true, () => { leaving = true; integrationTown = -1; refresh(); }), leaving);
+            if (focus != null)
+            {
+                Folio.Body(tabs, Folio.Short(focus.name, 14) + "   ·   异文化城邑 " + into.Count, Folio.Culture, 8);
+                Folio.Choice(tabs, "查看各国", Folio.Script, review.Check(() => true, () =>
+                {
+                    FocusIntegration(subject, null);
+                    refresh();
+                }));
+            }
+            else
+            {
+                Folio.Choice(tabs, "融入本文化   " + into.Count, Folio.Culture,
+                    review.Check(() => true, () => { leaving = false; integrationTown = -1; refresh(); }), !leaving);
+                Folio.Choice(tabs, "转向其他文化   " + away.Count, Folio.Script,
+                    review.Check(() => true, () => { leaving = true; integrationTown = -1; refresh(); }), leaving);
+            }
 
             var cases = leaving ? away : into;
             if (cases.Count == 0)
             {
+                if (focus != null)
+                {
+                    int policy = Meta.GetEthnicPolicy(focus);
+                    Folio.Body(intro, "本国目前没有其他文化的城邑，现行国策为" +
+                        Meta.GetEthnicPolicyLabelZh(policy) + "。新并入的城邑将按此处理。");
+                    for (int i = 0; i <= CK3IntegrationRules.Resettle; i++)
+                        Folio.Body(intro, Meta.GetEthnicPolicyLabelZh(i) + "  ·  " + Meta.GetEthnicPolicyEffectZh(i));
+                    PolicyOptions(intro, focus, policy, review, () => focus.getCulture() == subject &&
+                        Meta.GetEthnicPolicy(focus) == policy && CountAffected(focus) == 0, refresh);
+                    return;
+                }
                 Folio.Body(intro, leaving ? "目前没有本文化城邑处在其他文化的王国治下。" :
                     "采用本文化的王国境内，目前没有其他文化的城邑。");
                 Folio.Body(intro, "邻城、都城、丝路和移民仍可传播技艺。");
@@ -157,28 +199,41 @@ namespace CK3TabletopMod
             var laws = Folio.Panel(root, Folio.Court, Folio.Short(realm.name) + "  ·  " + Meta.GetEthnicPolicyLabelZh(selected.Policy),
                 Meta.GetEthnicPolicyEffectZh(selected.Policy));
             ComparePolicies(laws, selected, total, arrived, speaking);
-            if (!Meta.CanSetEthnicPolicy(realm))
-            {
-                Folio.Body(laws, "仅本国领主可更改此处国策。", CK3WanguoTheme.ColMuted);
-                return;
-            }
+            PolicyOptions(laws, realm, selected.Policy, review, Same, refresh);
+        }
+
+        private static int CountAffected(Kingdom realm)
+        {
             int affected = 0;
             // On the outgoing tab the selected kingdom can also govern other
             // local cultures that are absent from both lists above.
             for (int i = 0; realm.cities != null && i < realm.cities.Count; i++)
                 if (CK3CulturalIntegration.Observe(realm.cities[i], out Trend item) && item.Realm == realm) affected++;
+            return affected;
+        }
+
+        private static void PolicyOptions(Transform laws, Kingdom realm, int currentPolicy, Review review,
+            System.Func<bool> same, UnityAction refresh)
+        {
+            if (!Meta.CanSetEthnicPolicy(realm))
+            {
+                Folio.Body(laws, "仅本国领主可更改此处国策。", CK3WanguoTheme.ColMuted);
+                return;
+            }
+            int affected = CountAffected(realm);
             Folio.Body(laws, "选定即施行于全国。当前有 " + affected + " 座异文化城邑。", Folio.Court, 7);
             var choices = Native.CreateHRow(laws, 3f);
             for (int j = 0; j <= 2; j++)
             {
                 int policy = j;
                 Folio.Choice(choices, Meta.GetEthnicPolicyLabelZh(policy), Folio.Court,
-                    review.Check(() => Same() && Meta.CanSetEthnicPolicy(realm), () =>
+                    review.Check(() => Meta.CanSetEthnicPolicy(realm) && same() &&
+                        CountAffected(realm) == affected, () =>
                     {
                         Meta.SetEthnicPolicy(realm, policy, out string message);
                         Folio.Toast(message);
                         refresh();
-                    }), selected.Policy == policy, selected.Policy != policy);
+                    }), currentPolicy == policy, currentPolicy != policy);
             }
         }
     }

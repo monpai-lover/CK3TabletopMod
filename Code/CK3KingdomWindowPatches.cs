@@ -337,8 +337,7 @@ namespace CK3TabletopMod
             // Make sure CK3DeJureNativeWindow's static font/sprites are ready (first KingdomWindow open before De Jure!)
             EnsureHelperFontInitialized(win);
 
-            for (int i = root.childCount - 1; i >= 0; i--)
-                UnityEngine.Object.Destroy(root.GetChild(i).gameObject);
+            CK3DeJureNativeWindow.ClearChildrenImmediate(root);
 
             // =================================================================
             // Section 1: CK3 Primary Title, Gov, Mandate & Over-Domain Strip
@@ -398,18 +397,10 @@ namespace CK3TabletopMod
                 ? (CK3WanguoMetaSystem.GetOrCreateLanguage(kLang)?.ScriptName ?? "古文")
                 : "古文";
             int ethPol = CK3WanguoMetaSystem.GetEthnicPolicy(k);
-            CK3DeJureNativeWindow.CreateClickableRow(hdr, 1, "iconCulture",
-                string.Format("{0} · {1}", ethLbl, scrLbl),
-                string.Format("民族策:{0} [切]", CK3WanguoMetaSystem.GetEthnicPolicyLabelZh(ethPol)),
-                CK3DeJureNativeWindow.ColCream, new Color(0.56f, 0.84f, 0.88f, 1f),
-                () =>
-                {
-                    string pm;
-                    CK3WanguoMetaSystem.SetEthnicPolicy(k, (ethPol + 1) % 3, out pm);
-                    if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(pm))
-                        TabletopControlUI.Instance.ShowToast(pm);
-                    RefreshInjectedPanels(win, k, info, forceRebuild: true);
-                });
+            CK3DeJureNativeWindow.CreateStatRow(hdr, 1, ethLbl + " · " + scrLbl,
+                "国策 · " + CK3WanguoMetaSystem.GetEthnicPolicyLabelZh(ethPol), CK3FolioUI.Language, "iconCulture");
+            CK3MetaWideWindowPatches.RealmPolicy(hdr, sw, k, ethPol,
+                () => RefreshInjectedPanels(win, k, info, forceRebuild: true));
             CK3MetaWideWindowPatches.RealmLinks(hdr, k);
             string buffSum = CK3WanguoMetaSystem.GetRealmCulturalBuffSummaryZh(k);
             if (!string.IsNullOrEmpty(buffSum))

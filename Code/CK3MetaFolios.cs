@@ -33,6 +33,7 @@ namespace CK3TabletopMod
             folioRevision++;
             fundingCourt = fundingSubject = 0;
             integrationSubject = integrationTown = -1;
+            integrationRealm = 0;
             SelectPage(-1, Page.Overview);
         }
 
@@ -110,10 +111,55 @@ namespace CK3TabletopMod
             ScrollWindow.showWindow("language");
         }
 
-        internal static void OpenCulture(Culture culture)
+        // Link a policy comparison to this particular kingdom. Multiple realms
+        // may share one culture, so selecting a culture alone can show the wrong
+        // king's policy and potentially let a god-mode click change that realm.
+        internal static void RealmPolicy(Transform header, ScrollWindow window, Kingdom realm, int policy, UnityAction redraw)
+        {
+            if (!CK3CourtAuthority.Live(realm)) return;
+            Transform row = CK3DeJureNativeWindow.CreateHRow(header, 2f);
+            var map = World.world.map_stats;
+            long id = realm.id;
+            bool lord = CK3LordPlaySystem.IsActive;
+            Actor signer = CK3CourtAuthority.Ruler(realm);
+            int year = Date.getCurrentYear();
+            bool consumed = false;
+            bool Here()
+            {
+                return !consumed && row != null && row.gameObject.activeInHierarchy && window != null &&
+                    window == ScrollWindow.getCurrentWindow() && window.isActiveAndEnabled &&
+                    !SmoothLoader.isLoading() && !CK3MapReplaySystem.IsReplaying && TabletopConfig.Enabled &&
+                    TabletopConfig.EnableInstitutions && CK3InstitutionSystem.Ready &&
+                    World.world != null && ReferenceEquals(World.world.map_stats, map) &&
+                    SelectedMetas.selected_kingdom == realm && CK3CourtAuthority.Live(realm) && realm.id == id;
+            }
+            Culture culture = realm.getCulture();
+            CK3FolioUI.Choice(row, "本国城邑 · 三策对照", CK3FolioUI.Culture, () =>
+            {
+                if (Here()) OpenCulture(realm.getCulture(), realm);
+            }, enabled: culture != null && culture.isAlive() && !culture.isRekt());
+            int next = (policy + 1) % 3;
+            bool authorized = CK3WanguoMetaSystem.CanSetEthnicPolicy(realm);
+            string label = authorized ? "改行" + CK3WanguoMetaSystem.GetEthnicPolicyLabelZh(next) : "仅本国可改策";
+            CK3FolioUI.Choice(row, label, CK3FolioUI.Court, () =>
+            {
+                if (!Here()) return;
+                consumed = true;
+                string message = "情况已变，请重新核对。";
+                if (Date.getCurrentYear() == year && lord == CK3LordPlaySystem.IsActive &&
+                    signer == CK3CourtAuthority.Ruler(realm) && policy == CK3WanguoMetaSystem.GetEthnicPolicy(realm))
+                    CK3WanguoMetaSystem.SetEthnicPolicy(realm, next, out message);
+                CK3FolioUI.Toast(message);
+                redraw();
+            }, enabled: authorized);
+        }
+
+        internal static void OpenCulture(Culture culture, Kingdom focus = null)
         {
             if (culture == null || !culture.isAlive() || culture.isRekt()) return;
-            SelectPage(culture.id, Page.Exchange);
+            if (focus != null && (!CK3CourtAuthority.Live(focus) || focus.getCulture() != culture)) return;
+            FocusIntegration(culture, focus);
+            SelectPage(culture.id, focus == null ? Page.Exchange : Page.Integration);
             SelectedMetas.selected_culture = culture;
             if (ScrollWindow.isCurrentWindow("culture"))
             {
