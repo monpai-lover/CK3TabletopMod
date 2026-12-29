@@ -56,7 +56,16 @@ namespace CK3TabletopMod
                     bool active = before.Active(t, i), remains = after.Active(t, i);
                     if (parent == b[i].Parent && active == remains) continue;
                     DeJureTitle lost = active && !remains ? a[i].Copy() : null;
-                    if (lost != null) step.EstimatedBytes += 256L + 8L * lost.History.Count;
+                    if (lost != null)
+                    {
+                        step.EstimatedBytes += 256L + 8L * lost.History.Count;
+                        if (lost.HasReadings)
+                        {
+                            step.EstimatedBytes += 96L;
+                            foreach (string name in lost.Readings)
+                                if (!string.IsNullOrEmpty(name)) step.EstimatedBytes += 32L + 2L * name.Length;
+                        }
+                    }
                     step.titles.Add(new TitleChange
                     {
                         Tier = t, Index = i, Parent = parent, ExpectedParent = b[i].Parent,

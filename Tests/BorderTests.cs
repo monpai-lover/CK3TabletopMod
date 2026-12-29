@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using static CK3TabletopMod.CK3ToponymRules;
 
 namespace CK3TabletopMod
 {
@@ -325,6 +326,117 @@ namespace CK3TabletopMod
                 majority.Titles[0][1].ZoneCount == 3 && majority.Titles[0][1].HolderId == 7, "two unequal majorities transfer once each");
         }
 
+        private static void ReadingContinuity()
+        {
+            var old = Survey(1,1,1,1,2,2,3,3);
+            var left = old.Titles[0][0];
+            left.Name = "白泉";
+            left.Named = true;
+            left.ToponymStyle = 0;
+            left.HolderId = 409;
+            SetReading(left, 1, "White Spring");
+            SetReading(left, 2, "Λευκή Πηγή");
+            var right = old.Titles[0][1];
+            right.Name = "渡口";
+            right.Named = true;
+            right.ToponymStyle = Locked;
+            SetReading(right, 2, "Πέρασμα");
+            SetReading(old.Titles[0][2], 3, "الثغر");
+
+            var split = Survey(2,2,1,1,3,3,0,0);
+            var matches = CK3DeJureContinuity.Match(old, split);
+            var view = new CK3DeJureForecast(old, split, matches.NewIndex);
+            var winner = split.Titles[0][0];
+            Check.True(view.BeforeLocks == 3 && view.AfterLocks == 2 && matches.NewIndex(0, 0) < 0 &&
+                !winner.Named && winner.ToponymStyle == Unsettled && winner.HolderId == 0 && winner.SameReadings(left),
+                "an equal split preserves one set of exceptions without moving its old root or holder");
+            Check.True(!split.Titles[0][1].HasReadings && split.Titles[0][2].SameManualName(right),
+                "a base lock and its local readings count once and follow one successor");
+            CK3DeJureContinuity.Match(old, split);
+            Check.True(!split.Titles[0][1].HasReadings, "rechecking a split cannot multiply a name");
+            AssignNames(split.Titles[0], 0, 423, t => Land.Plain);
+            Check.True(winner.Named && winner.ToponymStyle == Unsettled && SettlementName(winner, 1) == "White Spring",
+                "a new title can draw its own root beneath a surviving override");
+
+            var merged = Survey(1,1,1,1,1,1,0,0);
+            matches = CK3DeJureContinuity.Match(old, merged);
+            var forecast = new CK3DeJureForecast(old, merged, matches.NewIndex);
+            var inherited = merged.Titles[0][0];
+            Check.True(inherited.Name == left.Name && inherited.ToponymStyle == 0 &&
+                inherited.HolderId == 409 && inherited.SameReadings(left) && forecast.AfterLocks == 1,
+                "the largest shared area wins a contested title without mixing other readings");
+            Check.True(forecast.SameManualNames(view) && !forecast.SameManualNames(null),
+                "manual source snapshots compare independently of the proposed borders");
+            var revised = merged.Copy();
+            SetReading(revised.Titles[0][0], 1, "Well");
+            Check.True(!CK3DeJureForecast.SameDesign(merged, revised) && Custom(inherited, 1) == "White Spring",
+                "changing a reading invalidates the proposal without mutating the original map");
+            SetReading(old.Titles[0][2], 3, "الساحل");
+            var newer = Survey(1,1,1,1,1,1,0,0);
+            var fresh = CK3DeJureContinuity.Match(old, newer);
+            Check.True(CK3DeJureForecast.SameDesign(merged, newer) &&
+                !forecast.SameManualNames(new CK3DeJureForecast(old, newer, fresh.NewIndex)),
+                "edits on a disappearing title still invalidate the preview");
+            SetReading(inherited, 1, "New Well");
+            Check.Equal("White Spring", Custom(left, 1), "an inherited array is detached from its source");
+
+            // Same spelling does not imply the same place. The smaller overlap
+            // of title 2 remains available if title 1 already took its first choice.
+            var same = Survey(1,1,1,2,2,2,2);
+            var next = Survey(1,1,1,1,1,2,2);
+            SetReading(same.Titles[2][0], 1, "Bali");
+            SetReading(same.Titles[2][1], 1, "Bali");
+            CK3DeJureContinuity.Match(same, next);
+            CK3DeJureContinuity.Match(same, next);
+            SetReading(next.Titles[2][0], 1, "Bali (Bale)");
+            Check.True(Custom(next.Titles[2][1], 1) == "Bali" && Custom(same.Titles[2][0], 1) == "Bali",
+                "homonymous duchies keep independent names and copies after overlap matching");
+            var swap = Survey(2,2,2,1,1,1,1);
+            for (int t = 0; t < CK3DeJureRegister.Tiers; t++)
+                SetReading(same.Titles[t][0], 6, "मण्डल " + t);
+            CK3DeJureContinuity.Match(same, swap);
+            var saved = Reload(swap);
+            for (int t = 0; t < CK3DeJureRegister.Tiers; t++)
+                Check.True(Custom(saved.Titles[t][1], 6) == "मण्डल " + t && Custom(saved.Titles[t][0], 6) == "",
+                    "reading follows geography across a renumbering on layer " + t);
+        }
+
+        private static void ReadingEditHistory()
+        {
+            var map = Map(4, 1, 1,1,2,2);
+            var plain = Plan(map, BorderTool.Erase, 0, 1);
+            long bytes = CK3BorderStep.Capture(map, plain.After).EstimatedBytes;
+            SetReading(map.Titles[0][0], 1, "Harbour");
+            SetReading(map.Titles[0][0], 4, "湊");
+            var edit = Plan(map, BorderTool.Erase, 0, 1);
+            Check.True(!plain.SameChange(edit), "a newly customized area requires a new deletion preview");
+            SetReading(map.Titles[0][1], 1, "Mill");
+            var live = Plan(map, BorderTool.Erase, 0, 1);
+            Check.True(edit.SameChange(live), "unrelated titles keep their latest reading at confirmation");
+            var undo = CK3BorderStep.Capture(map, live.After);
+            Check.True(undo.EstimatedBytes > bytes + 96, "lost custom readings count against the undo budget");
+            SetReading(map.Titles[0][0], 1, "Outside");
+            SetReading(live.After.Titles[0][1], 1, "King's Mill");
+            var restored = undo.Restore(live.After);
+            Check.True(Custom(restored.Titles[0][0], 1) == "Harbour" && Custom(restored.Titles[0][0], 4) == "湊" &&
+                Custom(restored.Titles[0][1], 1) == "King's Mill", "undo restores lost names and respects later edits");
+            var redo = CK3BorderStep.Capture(live.After, restored);
+            SetReading(restored.Titles[0][0], 1, "West Port");
+            var erased = redo.Restore(restored);
+            var recovered = CK3BorderStep.Capture(restored, erased).Restore(erased);
+            Check.True(!erased.Active(0, 0) && Custom(recovered.Titles[0][0], 1) == "West Port" &&
+                Custom(undo.Restore(live.After).Titles[0][0], 1) == "Harbour",
+                "a later undo restores the newest name without mutating the first snapshot");
+            var charter = Plan(erased, BorderTool.Found, -1, 0);
+            var town = charter.After.Titles[0][charter.Selected];
+            Check.True(!town.HasReadings, "a fresh legal grant never reuses an erased title's exceptions");
+            SetReading(town, 7, "Vân Đồn");
+            var withdrawn = CK3BorderStep.Capture(erased, charter.After).Restore(charter.After);
+            var reissued = CK3BorderStep.Capture(charter.After, withdrawn).Restore(withdrawn);
+            Check.Equal("Vân Đồn", Custom(Reload(reissued).Titles[0][charter.Selected], 7),
+                "redo of a foundation preserves its independently edited reading");
+        }
+
         internal static void Run()
         {
             Projection();
@@ -332,6 +444,8 @@ namespace CK3TabletopMod
             UncharteredSettlements();
             SurveyContinuity();
             SurveySplitsAndMergers();
+            ReadingContinuity();
+            ReadingEditHistory();
             var virgin = Reload(Map(2, 1, 0, 0));
             Check.Equal(0, virgin.Titles[2].Count, "untouched ocean stays distinct from retired land");
             Check.Equal(6, Plan(virgin, BorderTool.Found, -1, 1).Created, "new island in a virgin ocean");

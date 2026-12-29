@@ -1374,19 +1374,40 @@ namespace CK3TabletopMod
         public static bool RenameDeJureTitle(int tier, int idx, string newName)
         {
             DeJureTitle t = GetDeJureTitle(tier, idx);
-            if (t == null || t.ZoneCount <= 0 || string.IsNullOrWhiteSpace(newName)) return false;
+            if (!EditableNow() || t == null || t.ZoneCount <= 0 || string.IsNullOrWhiteSpace(newName) ||
+                newName.IndexOf('<') >= 0 || newName.IndexOf('>') >= 0) return false;
             string clean = SanitizeName(newName);
             if (string.IsNullOrEmpty(clean)) return false;
             t.Name = StripTitleSuffix(clean);
             if (string.IsNullOrEmpty(t.Name)) t.Name = clean;
             t.Named = true;
             t.ToponymStyle = CK3ToponymRules.Locked;
-            t.LocalStem = t.Name;
+            RefreshTitleName(tier, idx, t);
+            return true;
+        }
+
+        // A named reading applies to one cultural style. It never rewrites
+        // the founding name, even if this is currently the local style.
+        internal static bool SetTitleReading(int tier, int idx, int style, string value)
+        {
+            if (!EditableNow() || value == null) return false;
+            DeJureTitle title = GetDeJureTitle(tier, idx);
+            if (title == null || title.ZoneCount <= 0 || !title.Named ||
+                !CK3ToponymRules.SetReading(title, style, value)) return false;
+            RefreshTitleName(tier, idx, title);
+            return true;
+        }
+
+        private static void RefreshTitleName(int tier, int idx, DeJureTitle t)
+        {
+            string previous = t.Display;
+            CK3ToponymRules.UpdateLocal(t, t.LocalStyle, tier > TierCounty, true);
             t.Display = DisplayFor(t, tier);
             if (tier == TierCounty) SyncSettlementNames(idx);
 
-            // If this title is currently the holder's Primary Title, sync Kingdom.data.name immediately too!
-            if (t.HolderId != 0L && World.world != null && World.world.kingdoms != null)
+            // A change to a foreign reading can affect individual towns without
+            // changing the primary title. Do not log a fictitious realm rename.
+            if (t.Display != previous && t.HolderId != 0L && World.world != null && World.world.kingdoms != null)
             {
                 Kingdom hk = World.world.kingdoms.get(t.HolderId);
                 if (hk != null && hk.isAlive() && IsPrimaryTitle(hk, tier, idx))
@@ -1397,11 +1418,10 @@ namespace CK3TabletopMod
                     t.HolderName = t.Display;
                 }
             }
-            CK3DeJureNativeWindow.RefreshToponymCard();
+            CK3DeJureNativeWindow.RefreshToponymCard(true);
             StateVersion++;
             FlushToMapStats();
             if (CK3MapNameRenderer.Instance != null) CK3MapNameRenderer.Instance.MarkDirty();
-            return true;
         }
 
         public static Vector3 GetTitleWorldCenter(int tier, int idx)

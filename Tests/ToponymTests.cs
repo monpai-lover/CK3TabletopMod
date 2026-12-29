@@ -17,6 +17,9 @@ namespace CK3TabletopMod
             BookmarkReadings();
             HistoricalLocations();
             HistoricalSaveBounds();
+            CustomReadings();
+            SaveReadings();
+            HistoricalOverrides();
             Check.Equal(Unsettled, Anchor(Unsettled, 80), "Unknown culture cannot claim a name");
             Check.Equal(5, Anchor(91, 5), "Invalid old style falls back to a known tradition");
             Check.Equal("白泉", Local("白泉", Unsettled, Unsettled, false), "Bare land has a base name");
@@ -107,6 +110,133 @@ namespace CK3TabletopMod
                 map.Titles[t].Add(new DeJureTitle { Parent = t == 5 ? -1 : 0 });
             Check.True(map.Rebuild(), "historical sites have a valid hierarchy");
             return map;
+        }
+
+        private static void CustomReadings()
+        {
+            var title = new DeJureTitle { Name = "白泉", Named = true, ZoneCount = 5 };
+            Check.True(!title.HasReadings && !title.HasManualName && title.ReadingCount == 0 &&
+                Custom(null, 0) == "" && Custom(title, -1) == "" && Custom(title, StyleCount) == "",
+                "unassigned readings have no storage");
+            Check.True(!SetReading(null, 1, "Lake") && !SetReading(title, -1, "Lake") &&
+                !SetReading(title, StyleCount, "Lake") && SetReading(title, 1, "") && !title.HasReadings,
+                "invalid styles are rejected, clearing an absent name is safe");
+            Check.True(SetReading(title, 1, "  White Spring  ") && title.HasReadings &&
+                title.HasManualName && title.ReadingCount == 1 && title.ToponymStyle == Unsettled,
+                "a foreign reading on bare ground does not choose its founder");
+            foreach (string name in new[] { null, "   ", "\tAB", "A|B", "A<B", "A>B", "A\nB", "A\rB",
+                "A\0B", "A\u2028B", "\u2029", "\ud800", "X\udfff", new string('京', 33) })
+                Check.True(!SetReading(title, 1, name) && Custom(title, 1) == "White Spring",
+                    "bad edits cannot replace or delete a saved reading");
+            Check.Equal("白泉", SettlementName(title, Unsettled), "an unknown founder uses the base");
+            Check.Equal("White Spring", SettlementName(title, 1), "an override applies even to the first town");
+            Check.True(title.ToponymStyle == 1 && title.Name == "白泉" &&
+                SettlementName(title, 4) == "Shiraizumi", "other cultures still use automatic rules");
+            UpdateLocal(title, 1, false);
+            title.Display = "County of White Spring";
+            Check.True(SetReading(title, 1, "New Well") && SettlementName(title, 1) == "New Well" &&
+                UpdateLocal(title, 1, false) && title.LocalStem == "New Well" && title.Display == "County of White Spring",
+                "editing a cached reading is immediate while the host can still compare the prior display");
+            Check.True(SetReading(title, 4, "泉の町") && !UpdateLocal(title, 1, false) &&
+                SettlementName(title, 4) == "泉の町", "a second town can use a different custom reading");
+            UpdateLocal(title, Unsettled, false);
+            Check.True(title.LocalStem == "白泉" && title.ReadingCount == 2 &&
+                SettlementName(title, 4) == "泉の町", "abandonment and rebuilding preserve both spellings");
+            title.ToponymStyle = Locked;
+            title.Name = "新泉";
+            UpdateLocal(title, 1, false, true);
+            Check.True(title.LocalStem == "New Well" && Reading(title, 4, true) == "泉の町" &&
+                Reading(title, 3, false) == "新泉", "locking a base preserves only the specified exceptions");
+            Check.True(SetReading(title, 1, "") && SettlementName(title, 1) == "新泉" &&
+                title.ReadingCount == 1 && Custom(title, 4) == "泉の町", "clear one exception independently");
+            Check.True(SetReading(title, 4, "") && !title.HasReadings && title.HasManualName,
+                "clearing all exceptions leaves a locked base intact");
+            title.ToponymStyle = 0;
+            Check.True(SetReading(title, 2, "Λευκή Πηγή") && SetReading(title, 2, "") &&
+                !title.HasManualName && Reading(title, 2, true) == Local("新泉", 0, 2, true),
+                "the last regional override returns to its unlocked regional rule");
+        }
+
+        private static void SaveReadings()
+        {
+            var map = CountiesAt(1, 2);
+            var a = map.Titles[0][0];
+            a.Name = "长安";
+            a.Named = true;
+            a.ToponymStyle = 0;
+            var originals = new[] { new string('城', 32), "Saint-Étienne", "Ἀθήνα", "القدس", "泉の里", "Хөх хот", "काशी", "Tây Đô" };
+            for (int i = 0; i < StyleCount; i++)
+                Check.True(SetReading(a, i, originals[i]) && Reading(a, i, false) == originals[i],
+                    "can set and display each tradition, including the original");
+            var b = map.Titles[0][1];
+            Check.True(SetReading(b, 0, "南\ud840\udc00"), "preserve paired surrogates");
+            var text = new StringBuilder();
+            map.WriteTitles(text);
+            string saved = text.ToString();
+            string[] lines = saved.Split('\n');
+            Check.True(lines[0].StartsWith("C|长安|0|1|0|0|0|0|") && lines[0].Split('|').Length == 16 &&
+                lines[1].EndsWith("|||||||") && lines[2].Split('|').Length == 8,
+                "extensions keep the eight-column prefix, empty trailing styles and untouched titles");
+            var reloaded = ReadNames(map, saved.Replace("\n", "\r\n"));
+            Check.True(reloaded.Titles[0][0].ReadingCount == StyleCount && reloaded.Titles[0][0].Name == "长安" &&
+                reloaded.Titles[0][1].ReadingCount == 1 && Custom(reloaded.Titles[0][1], 0) == "南\ud840\udc00",
+                "all styles survive a save with mixed record lengths");
+            for (int i = 0; i < StyleCount; i++)
+                Check.Equal(originals[i], Custom(reloaded.Titles[0][0], i), "saved culture slot " + i);
+            var copy = map.Copy();
+            SetReading(copy.Titles[0][0], 1, "南门");
+            Check.Equal(originals[1], Custom(a, 1), "a detached copy cannot edit live readings");
+            var invalid = ReadNames(map, saved.Replace(originals[1], "<color>").Replace(originals[6], new string('井', 33)));
+            var damaged = invalid.Titles[0][0];
+            Check.True(damaged.ReadingCount == 6 && Reading(damaged, 1, false) == Local("长安", 0, 1, false) &&
+                Custom(damaged, 7) == originals[7], "bad fields fall back independently");
+            var shifted = ReadNames(map, saved.Replace(originals[2], "A|B"));
+            Check.True(!shifted.Titles[0][0].HasReadings && shifted.Titles[0][0].Name == "长安" &&
+                shifted.Titles[0][1].ReadingCount == 1, "misaligned extensions cannot shift culture slots or corrupt other titles");
+        }
+
+        private static CK3DeJureRegister ReadNames(CK3DeJureRegister map, string saved)
+        {
+            var read = new CK3DeJureRegister(map.Width, map.Height, map.County);
+            Check.True(read.ReadTitles(saved, false, new List<string[]>(), new List<string[]>()) && read.Rebuild(),
+                "name extensions preserve a valid legal hierarchy");
+            return read;
+        }
+
+        private static void HistoricalOverrides()
+        {
+            var map = CountiesAt(1,1,1,1,1,1,1,1);
+            var county = map.Titles[0][0];
+            var sites = new CK3ToponymSites(8, 1);
+            sites.Add(2, "长安", Unsettled);
+            sites.Add(6, "洛阳", 0);
+            SetReading(county, 1, "Twin Seats");
+            sites.Apply(map);
+            Check.True(county.Name == "长安" && county.HasReadings &&
+                sites.SettlementAt(2, 1, county, out bool learned) == "Twin Seats" && learned && county.ToponymStyle == 1,
+                "even a masked historical seat records its first culture");
+            Check.True(sites.SettlementAt(6, 1, county, out _) == "Twin Seats" &&
+                sites.SettlementAt(6, 3, county, out _) == Local("洛阳", 0, 3, false),
+                "a custom form overrides a secondary seat in its specified culture only");
+            SetReading(county, 1, "");
+            Check.True(sites.SettlementAt(2, 1, county, out _) == "长安" &&
+                sites.SettlementAt(6, 1, county, out _) == Local("洛阳", 0, 1, false),
+                "clearing a shared override reveals each site's own root");
+            SetReading(county, 1, "West Reach");
+            var split = CountiesAt(1,1,2,1,1,1,1,1);
+            CK3DeJureContinuity.Match(map, split);
+            sites.Apply(split);
+            var west = split.Titles[0][0];
+            var seat = split.Titles[0][1];
+            Check.True(west.Name == "洛阳" && Reading(west, 1, false) == "West Reach" &&
+                seat.Name == "长安" && !seat.HasReadings && Reading(seat, 1, false) == "长安",
+                "the legal reading follows overlap once, while the old root stays at its own site");
+            west.Name = "东都";
+            west.ToponymStyle = Locked;
+            sites.Apply(split);
+            Check.True(west.Name == "东都" && sites.SettlementAt(6, 1, west, out _) == "West Reach" &&
+                sites.SettlementAt(6, 2, west, out _) == null && SettlementName(west, 2) == "东都",
+                "a local exception overrides the base lock, which takes priority over a historical site");
         }
 
         private static void HistoricalLocations()

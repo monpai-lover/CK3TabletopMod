@@ -45,16 +45,37 @@ namespace CK3TabletopMod
         private static CK3ToponymSites RecoverHistoricalSites(List<City> cities)
         {
             CK3ToponymSites sites = null;
+            Dictionary<DeJureTitle, City> candidates = null;
             if (cities == null) return null;
             foreach (City city in cities)
             {
                 if (city == null || !city.isAlive() || city.data == null || city.data.custom_name) continue;
                 TileZone zone = SettlementZone(city);
                 var county = GetDeJureCounty(CountyIndexOfZone(zone));
-                if (county == null || county.ToponymStyle == Locked || !HistoricalReading(county.Name, city.name)) continue;
+                if (county == null || county.ToponymStyle == Locked) continue;
+                if (!HistoricalReading(county.Name, city.name))
+                {
+                    // A missing site key may leave only the county's custom
+                    // spelling on a surviving town. Never guess between two
+                    // such towns or turn an arbitrary user label into a root.
+                    if (!county.HasReadings || string.IsNullOrEmpty(city.name) ||
+                        !HistoricalReading(county.Name, county.Name) ||
+                        Custom(county, ToponymStyleOf(city)) != city.name) continue;
+                    if (candidates == null) candidates = new Dictionary<DeJureTitle, City>();
+                    candidates[county] = candidates.ContainsKey(county) ? null : city;
+                    continue;
+                }
                 if (sites == null) sites = new CK3ToponymSites(_zw, _zh);
                 sites.Add(ZoneIndex(zone), county.Name, county.ToponymStyle);
             }
+            if (candidates != null)
+                foreach (var candidate in candidates)
+                {
+                    if (candidate.Value == null) continue;
+                    if (sites == null) sites = new CK3ToponymSites(_zw, _zh);
+                    // An attested default spelling added above wins.
+                    sites.Add(ZoneIndex(SettlementZone(candidate.Value)), candidate.Key.Name, candidate.Key.ToponymStyle);
+                }
             if (sites != null) SaveHistoricalSites(sites);
             return sites;
         }
@@ -295,7 +316,7 @@ namespace CK3TabletopMod
             county.Name = name;
             county.Named = true;
             county.ToponymStyle = county.LocalStyle = style;
-            county.LocalStem = county.Name;
+            county.LocalStem = Reading(county, style, false);
             county.Display = DisplayFor(county, TierCounty);
         }
 
@@ -312,6 +333,17 @@ namespace CK3TabletopMod
             DeJureTitle title = GetDeJureTitle(tier, index);
             if (title == null || title.ZoneCount <= 0 || !title.Named) return string.Empty;
             bool zh = UseHanzi;
+            if (title.HasReadings)
+            {
+                bool locked = title.ToponymStyle == Locked;
+                if (title.LocalStyle < 0)
+                    return zh ? "荒地 · 落户优先用手定称呼，其余" + (locked ? "沿用本名。" : "照常定名。")
+                              : "Unsettled. Custom names take priority, then " + (locked ? "your base." : "local rules.");
+                string local = Reading(title, title.LocalStyle, tier > TierCounty);
+                bool custom = Custom(title, title.LocalStyle).Length > 0;
+                return zh ? "当地称 " + local + (custom ? "（手定）" : locked ? "（本名）" : "（默认）")
+                          : "Local name " + local + (custom ? " (custom)" : locked ? " (base)" : " (default)");
+            }
             if (title.ToponymStyle == Locked)
                 return zh ? "手定名已锁定，易俗和重建都沿用此名。" : "All cultures keep your chosen name when rebuilding.";
             if (title.ToponymStyle == Unsettled)

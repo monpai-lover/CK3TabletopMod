@@ -67,7 +67,8 @@ namespace CK3TabletopMod
             // against the actual new survey and commit only its current state.
             LandSurvey fresh = SurveyMap(out message, shown.LowerOnly);
             if (fresh == null) return false;
-            if (shown.Year != fresh.Year || !CK3DeJureForecast.SameDesign(shown.Proposed, fresh.Proposed))
+            if (shown.Year != fresh.Year || !shown.Forecast.SameManualNames(fresh.Forecast)
+                || !CK3DeJureForecast.SameDesign(shown.Proposed, fresh.Proposed))
             {
                 replacement = fresh;
                 message = L("年份、地形或头衔有变。请核对新图。", "The survey changed. Review the updated map.");

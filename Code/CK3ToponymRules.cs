@@ -4,7 +4,7 @@ using System.Globalization;
 
 namespace CK3TabletopMod
 {
-    /// <summary>Only the base name and the first naming tradition belong in the save.</summary>
+    /// <summary>Stable roots, player spellings and generated cultural readings.</summary>
     internal static class CK3ToponymRules
     {
         internal const int Unsettled = -1;
@@ -362,13 +362,59 @@ namespace CK3TabletopMod
             }
         }
 
+        internal static string Custom(DeJureTitle title, int style)
+        {
+            if (title == null || !title.HasReadings || style < 0 || style >= StyleCount) return string.Empty;
+            return title.Readings[style] ?? string.Empty;
+        }
+
+        internal static string Reading(DeJureTitle title, int style, bool regional)
+        {
+            if (title == null) return string.Empty;
+            string custom = Custom(title, style);
+            return custom.Length > 0 ? custom : Local(title.Name, title.ToponymStyle, style, regional);
+        }
+
+        internal static bool SetReading(DeJureTitle title, int style, string value)
+        {
+            if (title == null || style < 0 || style >= StyleCount || value == null || value.Length > 32) return false;
+            if (value.Length != 0)
+            {
+                for (int i = 0; i < value.Length; i++)
+                {
+                    char c = value[i];
+                    if (char.IsControl(c) || c == '|' || c == '<' || c == '>' || c == '\u2028' || c == '\u2029') return false;
+                    if (!char.IsSurrogate(c)) continue;
+                    if (!char.IsSurrogatePair(value, i)) return false;
+                    i++;
+                }
+                value = value.Trim();
+                if (value.Length == 0) return false;
+            }
+            if (Custom(title, style) == value) return true;
+            if (value.Length == 0)
+            {
+                title.Readings[style] = null;
+                if (title.ReadingCount == 0) title.Readings = null;
+            }
+            else
+            {
+                if (!title.HasReadings) title.Readings = new string[StyleCount];
+                title.Readings[style] = value;
+            }
+            // RefreshTitleName compares Display against the new form before
+            // deciding whether a primary realm actually changed its name.
+            if (title.LocalStyle == style) title.LocalStem = string.Empty;
+            return true;
+        }
+
         internal static bool UpdateLocal(DeJureTitle title, int style, bool regional, bool force = false)
         {
             if (title.ZoneCount <= 0 || !title.Named) return false;
             if (!force && style == title.LocalStyle && !string.IsNullOrEmpty(title.LocalStem)) return false;
             title.ToponymStyle = Anchor(title.ToponymStyle, style);
             title.LocalStyle = style;
-            title.LocalStem = Local(title.Name, title.ToponymStyle, style, regional);
+            title.LocalStem = Reading(title, style, regional);
             return true;
         }
 
@@ -378,7 +424,7 @@ namespace CK3TabletopMod
         {
             county.ToponymStyle = Anchor(county.ToponymStyle, style);
             return style == county.LocalStyle && !string.IsNullOrEmpty(county.LocalStem)
-                ? county.LocalStem : Local(county.Name, county.ToponymStyle, style, false);
+                ? county.LocalStem : Reading(county, style, false);
         }
 
         internal static int Anchor(int original, int local)

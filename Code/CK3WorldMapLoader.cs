@@ -1141,6 +1141,9 @@ namespace CK3TabletopMod
                 if (key == "d_PHI_visayas") nZh = "米沙鄢";
                 else if (key == "d_vijaya") nZh = "毗阇耶";
             }
+            // The other Bali is an island in Yavakadvipa. Qualify only
+            // the inland duchy with the name of its historical kingdom.
+            if (nEn == "Bali" && o["key"]?.Value<string>() == "d_bali") nEn = "Bali (Bale)";
             if (zh) return !string.IsNullOrEmpty(nZh) ? nZh : nEn;
             return !string.IsNullOrEmpty(nEn) ? nEn : nZh;
         }

@@ -51,7 +51,12 @@ namespace CK3TabletopMod
                 var b = current.After.Titles[tier];
                 if (a.Count != b.Count) return false;
                 for (int i = 0; i < a.Count; i++)
+                {
                     if (a[i].Parent != b[i].Parent || a[i].ZoneCount != b[i].ZoneCount) return false;
+                    // Surviving titles keep live edits. Deleting a newly renamed
+                    // title requires a fresh preview, even on identical borders.
+                    if (Retired > 0 && a[i].ZoneCount == 0 && !a[i].SameManualName(b[i])) return false;
+                }
             }
             return true;
         }

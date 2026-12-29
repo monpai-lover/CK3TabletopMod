@@ -109,8 +109,11 @@ namespace CK3TabletopMod
         internal string SettlementAt(int cell, int style, DeJureTitle county, out bool learned)
         {
             learned = false;
-            if (county != null && county.ToponymStyle == Locked) return null;
+            string custom = Custom(county, style);
+            if (county != null && county.ToponymStyle == Locked) return custom.Length > 0 ? custom : null;
             int index;
+            // Let SettlementName anchor the first culture outside a recorded
+            // site, including a county with a single preassigned reading.
             if (!byCell.TryGetValue(cell, out index)) return null;
             Site site = sites[index];
             bool sameName = county != null && county.Name == site.Name;
@@ -123,7 +126,7 @@ namespace CK3TabletopMod
                 sites[index] = site;
                 learned = true;
             }
-            return Local(site.Name, original, style, false);
+            return custom.Length > 0 ? custom : Local(site.Name, original, style, false);
         }
 
         // Apply after territory matching and before drawing missing names.

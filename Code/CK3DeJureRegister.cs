@@ -24,6 +24,20 @@ namespace CK3TabletopMod
     {
         public string Name = string.Empty;      // raw base name (never touches NanoObject.name!)
         public int ToponymStyle = -1;           // -1 unset, -2 locked by the player, otherwise the original style.
+        // Only allocate the eight overrides when at least one is in use.
+        internal string[] Readings;
+        internal bool HasReadings => Readings != null;
+        internal bool HasManualName => ToponymStyle == -2 || HasReadings;
+        internal int ReadingCount
+        {
+            get
+            {
+                if (Readings == null) return 0;
+                int count = 0;
+                foreach (string name in Readings) if (!string.IsNullOrEmpty(name)) count++;
+                return count;
+            }
+        }
         public int LocalStyle = -1;             // Live rendering only. Local forms never replace Name.
         public string LocalStem = string.Empty;
         public bool Named;                      // named even before settlement
@@ -50,8 +64,29 @@ namespace CK3TabletopMod
         internal DeJureTitle Copy()
         {
             DeJureTitle title = (DeJureTitle)MemberwiseClone();
+            if (HasReadings) title.Readings = (string[])Readings.Clone();
             title.History = new List<TitleHistoryEntry>(History);
             return title;
+        }
+
+        internal bool SameReadings(DeJureTitle other)
+        {
+            return SameReadings(Readings, other.Readings);
+        }
+
+        internal bool SameManualName(DeJureTitle other)
+        {
+            bool locked = ToponymStyle == -2;
+            return locked == (other.ToponymStyle == -2) && (!locked || Name == other.Name) && SameReadings(other);
+        }
+
+        internal static bool SameReadings(string[] first, string[] second)
+        {
+            if (ReferenceEquals(first, second)) return true;
+            if (first == null || second == null || first.Length != second.Length) return false;
+            for (int i = 0; i < first.Length; i++)
+                if (first[i] != second[i]) return false;
+            return true;
         }
     }
 
@@ -108,38 +143,53 @@ namespace CK3TabletopMod
             return tier >= 0 && tier < Tiers && id >= 0 && id < Titles[tier].Count && Titles[tier][id].ZoneCount > 0;
         }
 
-        // Full regeneration may split, merge or renumber titles. Only carry a manual
-        // name to a new region that actually overlaps its old land. Largest overlaps
-        // win, with stable old/new IDs breaking ties when several names compete.
+        // Move the player's base lock and local readings together to one successor.
+        // The largest shared area wins, with stable old/new IDs breaking ties.
+        // An unlocked root follows the separate identity and historical site rules.
         internal void InheritManualNames(CK3DeJureRegister old)
         {
             if (old == null || Width != old.Width || Height != old.Height) return;
             for (int tier = 0; tier < Tiers; tier++)
             {
-                if (!old.Titles[tier].Exists(t => t.ToponymStyle == -2 && t.ZoneCount > 0)) continue;
-                var counts = new Dictionary<long, int>();
+                var previous = old.Titles[tier];
+                if (!previous.Exists(t => t.HasManualName && t.ZoneCount > 0)) continue;
+                // Both indices fit in 16 bits. A 64-bit pair would hash every
+                // unchanged i -> i into the same bucket on large island maps.
+                var counts = new Dictionary<uint, int>();
                 for (int z = 0; z < County.Length; z++)
                 {
                     int prev = old.At(tier, z);
-                    if (prev < 0 || old.Titles[tier][prev].ToponymStyle != -2) continue;
+                    if (prev < 0 || !previous[prev].HasManualName) continue;
                     int next = At(tier, z);
                     if (next < 0) continue;
-                    long pair = ((long)prev << 32) | (uint)next;
+                    uint pair = ((uint)prev << 16) | (uint)next;
                     int count;
                     counts.TryGetValue(pair, out count);
                     counts[pair] = count + 1;
                 }
-                var pairs = new List<KeyValuePair<long, int>>(counts);
+                var pairs = new List<KeyValuePair<uint, int>>(counts);
                 pairs.Sort((a, b) => a.Value != b.Value ? b.Value.CompareTo(a.Value) : a.Key.CompareTo(b.Key));
                 var used = new HashSet<int>();
-                foreach (KeyValuePair<long, int> pair in pairs)
+                var claimed = new HashSet<int>();
+                foreach (KeyValuePair<uint, int> pair in pairs)
                 {
-                    int prev = (int)(pair.Key >> 32);
-                    DeJureTitle target = Titles[tier][(int)(pair.Key & 0xffffffffL)];
-                    if (target.ToponymStyle == -2 || !used.Add(prev)) continue;
-                    target.Name = old.Titles[tier][prev].Name;
-                    target.ToponymStyle = -2;
-                    target.Named = true;
+                    int prev = (int)(pair.Key >> 16), next = (int)(pair.Key & ushort.MaxValue);
+                    if (used.Contains(prev) || claimed.Contains(next)) continue;
+                    DeJureTitle origin = previous[prev], target = Titles[tier][next];
+                    // Rechecking a proposal or copying unchanged upper tiers:
+                    // never duplicate an already inherited name after a split.
+                    if (target.HasManualName && !target.SameManualName(origin)) continue;
+                    used.Add(prev);
+                    claimed.Add(next);
+                    if (target.HasManualName) continue;
+                    if (origin.ToponymStyle == -2)
+                    {
+                        target.Name = origin.Name;
+                        target.ToponymStyle = -2;
+                        target.Named = true;
+                    }
+                    if (origin.HasReadings) target.Readings = (string[])origin.Readings.Clone();
+                    target.LocalStem = target.Display = string.Empty;
                 }
             }
         }
@@ -246,10 +296,15 @@ namespace CK3TabletopMod
             for (int tier = 0; tier < Tiers; tier++)
             {
                 foreach (DeJureTitle t in Titles[tier])
+                {
                     output.Append(Codes[tier]).Append('|').Append(Sanitize(t.Name)).Append('|')
                         .Append(t.Parent).Append('|').Append(t.Named ? 1 : 0).Append('|')
                         .Append(t.HolderId).Append('|').Append(t.HoldYears).Append('|')
-                        .Append(t.IsEmergentReady ? 1 : 0).Append('|').Append(t.ToponymStyle).Append('\n');
+                        .Append(t.IsEmergentReady ? 1 : 0).Append('|').Append(t.ToponymStyle);
+                    if (t.HasReadings)
+                        foreach (string reading in t.Readings) output.Append('|').Append(reading);
+                    output.Append('\n');
+                }
             }
         }
 
@@ -260,7 +315,7 @@ namespace CK3TabletopMod
             foreach (string line in input.Split('\n'))
             {
                 if (line.Length == 0) continue;
-                string[] cols = line.Split('|');
+                string[] cols = (line[line.Length - 1] == '\r' ? line.Substring(0, line.Length - 1) : line).Split('|');
                 if (cols[0] == "TH") { if (cols.Length >= 8) history.Add(cols); continue; }
                 if (cols[0] == "TX") { if (cols.Length >= 6) flags.Add(cols); continue; }
                 int tier = cols[0].Length == 1 ? Codes.IndexOf(cols[0][0]) : -1;
@@ -272,6 +327,11 @@ namespace CK3TabletopMod
                 if (cols.Length >= 7) title.IsEmergentReady = cols[6] == "1";
                 if (!legacy && (!int.TryParse(cols[7], out title.ToponymStyle) ||
                     title.ToponymStyle < -2 || title.ToponymStyle >= 8)) return false;
+                // The first eight fields are unchanged. A damaged extension never
+                // shifts names into another culture or invalidates the legal map.
+                if (!legacy && cols.Length == 8 + CK3ToponymRules.StyleCount)
+                    for (int i = 0; i < CK3ToponymRules.StyleCount; i++)
+                        if (cols[8 + i].Length != 0) CK3ToponymRules.SetReading(title, i, cols[8 + i]);
                 Titles[tier].Add(title);
             }
             return Titles[2].Count > 0;

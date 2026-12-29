@@ -220,15 +220,15 @@ namespace CK3TabletopMod
                 survey.RemovedLand + L(" 格", ""));
 
             var notes = UI.Panel(content, UI.Court,
-                (local ? L("只重算伯侯   ·   手定地名 ", "Two lower tiers   ·   Locked names ") :
-                         L("六级一并重算   ·   手定地名 ", "All six tiers   ·   Locked names ")) +
+                (local ? L("只重算伯侯   ·   手定地名的领地 ", "Two lower tiers   ·   Named by you ") :
+                         L("六级一并重算   ·   手定地名的领地 ", "All six tiers   ·   Named by you ")) +
                 survey.BeforeLocks + " → " + survey.AfterLocks);
             if (survey.Changed)
             {
-                UI.Body(notes, L("新旧同级领地重叠均过半，延续原名和头衔沿革。手定名按重叠面积优先迁移。",
-                    "History continues where both territories overlap by more than half. Locked names take priority."));
+                UI.Body(notes, L("新旧同级领地重叠均过半，延续原名和头衔沿革。手定本名和各文化称呼按重叠面积优先迁移。",
+                    "History continues where both territories overlap by more than half. Custom names take priority."));
                 if (survey.AfterLocks < survey.BeforeLocks)
-                    UI.Body(notes, L("注意，有手定名无法保留。", "Some locked names cannot be kept."), Lost);
+                    UI.Body(notes, L("注意，有手定名无法保留。", "Some custom names cannot be kept."), Lost);
                 UI.Body(notes, local
                     ? L("将替换伯侯手绘边界并清空撤销记录。城邑实际归属不变。",
                         "Replaces lower borders and clears undo history. City ownership stays put.")

@@ -118,17 +118,17 @@ namespace CK3TabletopMod
             Close();
         }
 
-        internal static void RefreshToponymCard()
+        internal static void RefreshToponymCard(bool force = false)
         {
             if (_nameCard == null || !IsOpen) return;
             DeJureTitle title = CK3InstitutionSystem.GetDeJureTitle(_activeTier, _activeIdx);
-            if (title == null || title.ZoneCount == 0)
+            if (title == null || title.ZoneCount == 0 || title != _nameCard.Title)
             {
                 _nameCard = null;
                 Close();
                 return;
             }
-            _nameCard.Refresh(title);
+            _nameCard.Refresh(title, force);
         }
 
         internal static void ShowWindowReliable(ScrollWindow win, string windowId)
@@ -152,6 +152,7 @@ namespace CK3TabletopMod
         {
             if (_window != null && _contentRoot != null) return true;
             _window = CreateNativeWindowShell(WindowId, "iconKingdomList", out _contentRoot);
+            if (_window != null) CK3MetaWideWindowPatches.WidenMetaScrollWindow(_window);
             return _window != null && _contentRoot != null;
         }
 
@@ -971,13 +972,18 @@ namespace CK3TabletopMod
         {
             internal Action RefreshCities;
             private readonly int tier, index;
-            private readonly Text heading, tradition, powerCaption, saveCaption, focusCaption;
-            private readonly RectTransform readings;
+            private readonly MapStats map = World.world.map_stats;
+            internal readonly DeJureTitle Title;
+            private readonly Text heading, tradition, prompt, baseCaption, restoreCaption;
+            private readonly Text powerCaption, saveCaption, focusCaption;
             private readonly Text[] forms = new Text[CK3ToponymRules.StyleCount];
+            // Zero is the base. Preserve each unfinished input while comparing
+            // the eight local forms or when the annual census changes the seat.
+            private readonly string[] drafts = new string[CK3ToponymRules.StyleCount + 1];
             private readonly InputField edit;
-            private readonly Button save;
-            private string baseName, display;
-            private int original, local, area;
+            private readonly Button save, restore, basis;
+            private string baseName, display, initial;
+            private int original, local, area, selected = -1;
             private long holder;
             private bool chinese;
 
@@ -985,61 +991,141 @@ namespace CK3TabletopMod
             {
                 this.tier = tier;
                 this.index = index;
+                Title = title;
                 RectTransform card = CreateNativeBox(_contentRoot, 4, 3);
                 heading = CK3FolioUI.Body(card, "", ColGold, 9);
                 heading.fontStyle = FontStyle.Bold;
                 tradition = CK3FolioUI.Body(card, "", ColCream, 7);
-                readings = CreateVCol(card, 2f, false);
                 for (int i = 0; i < forms.Length; i += 2)
                 {
-                    RectTransform row = CreateHRow(readings, 4f);
+                    RectTransform row = CreateHRow(card, 3f);
                     for (int j = i; j < i + 2; j++)
                     {
-                        Text cell = forms[j] = CK3FolioUI.Body(row, "", ColCream, 7);
-                        LayoutElement size = cell.gameObject.AddComponent<LayoutElement>();
-                        size.minWidth = size.preferredWidth = 0f;
-                        size.flexibleWidth = 1f;
+                        int style = j;
+                        Button b = CK3FolioUI.Choice(row, "", CK3FolioUI.Language, () => Choose(style));
+                        forms[j] = b.GetComponentInChildren<Text>(true);
                     }
                 }
+                prompt = CK3FolioUI.Body(card, "", CK3FolioUI.Language, 7);
                 RectTransform rename = CreateHRow(card, 3f);
-                edit = CreateInputField(rename, title.Name, 17f);
-                save = CreateButton(rename, "", 45f, 17f, Commit);
+                edit = CreateInputField(rename, title.Name, 18f);
+                save = CreateButton(rename, "", 47f, 18f, Commit);
                 saveCaption = save.GetComponentInChildren<Text>(true);
+                RectTransform tools = CreateHRow(card, 3f);
+                basis = CK3FolioUI.Choice(tools, "", ColCream, () => Choose(-1));
+                baseCaption = basis.GetComponentInChildren<Text>(true);
+                restore = CK3FolioUI.Choice(tools, "", CK3FolioUI.Script, Restore);
+                restoreCaption = restore.GetComponentInChildren<Text>(true);
                 edit.onValueChanged.AddListener(Validate);
                 RectTransform controls = CreateHRow(card, 3f);
                 Button power = CreateIconTextButton(controls, "iconZones", "", 0, 18f,
-                    () => CK3GodPowers.Open(tier, index), true);
+                    () => { if (Current()) CK3GodPowers.Open(tier, index); }, true);
                 powerCaption = power.GetComponentInChildren<Text>(true);
                 Button focus = CreateIconTextButton(controls, "iconInspect", "", 46f, 18f, () =>
                 {
-                    if (World.world != null && World.world.move_camera != null)
+                    if (Current() && World.world.move_camera != null)
                         World.world.move_camera.focusOn(CK3InstitutionSystem.GetTitleWorldCenter(tier, index));
                 });
                 focusCaption = focus.GetComponentInChildren<Text>(true);
-                Refresh(title);
+                Refresh(title, true);
+            }
+
+            private bool Current()
+            {
+                return _nameCard == this && IsOpen && World.world != null && map != null &&
+                    ReferenceEquals(map, World.world.map_stats) && Title.ZoneCount > 0 &&
+                    CK3InstitutionSystem.GetDeJureTitle(tier, index) == Title;
+            }
+
+            private void Choose(int style)
+            {
+                if (!Current() || style == selected) return;
+                drafts[selected + 1] = edit.text == initial ? null : edit.text;
+                selected = style;
+                ShowEditor();
             }
 
             private void Validate(string draft)
             {
-                save.interactable = !string.IsNullOrWhiteSpace(draft) && draft.Trim() != baseName;
+                string value = draft == null ? "" : draft.Trim();
+                bool dirty = draft != initial;
+                bool custom = selected >= 0 && CK3ToponymRules.Custom(Title, selected).Length != 0;
+                save.interactable = value.Length != 0 && value != initial && value.IndexOf('<') < 0 &&
+                    value.IndexOf('>') < 0 && value.IndexOf('|') < 0 && (selected < 0 || value.Length <= 32);
+                restore.interactable = dirty || custom;
+                restoreCaption.text = dirty || selected == -1 ? (chinese ? "撤销输入" : "Discard draft") :
+                    (chinese ? "还原此称呼" : "Use default");
+            }
+
+            private void ShowEditor()
+            {
+                for (int i = 0; i < forms.Length; i++)
+                {
+                    string form = CK3ToponymRules.Reading(Title, i, tier > CK3InstitutionSystem.TierCounty);
+                    bool custom = CK3ToponymRules.Custom(Title, i).Length > 0;
+                    forms[i].text = (i == selected ? "▶ " : "") + CK3InstitutionSystem.ToponymStyleLabel(i) +
+                        (custom ? " ◆ " : "  ") + CK3FolioUI.Short(form, 21);
+                    forms[i].color = i == selected ? ColGold : i == local ? CK3FolioUI.Culture : ColCream;
+                    forms[i].fontStyle = i == selected || i == local ? FontStyle.Bold : FontStyle.Normal;
+                }
+                bool baseEdit = selected < 0;
+                basis.interactable = !baseEdit;
+                baseCaption.text = baseEdit ? (chinese ? "正在编辑本名" : "Editing base") :
+                    (chinese ? "返回本名" : "Edit base");
+                prompt.text = baseEdit ?
+                    (chinese ? "点选文化可改单一称呼。锁定本名时保留 ◆ 手定称呼。" :
+                        "Pick a culture to edit. A locked base keeps ◆ custom names.") :
+                    CK3InstitutionSystem.ToponymStyleLabel(selected) +
+                        (chinese ? "  ·  仅修改此文化的叫法，重建沿用。" :
+                            "  ·  Only this culture, including rebuilt towns.");
+                saveCaption.text = baseEdit ? (chinese ? "改名锁定" : "Set base") :
+                    (chinese ? "保存称呼" : "Set name");
+                initial = baseEdit ? baseName :
+                    CK3ToponymRules.Reading(Title, selected, tier > CK3InstitutionSystem.TierCounty);
+                edit.characterLimit = Math.Max(baseEdit ? 28 : 32, initial.Length);
+                edit.text = drafts[selected + 1] ?? initial;
+                Validate(edit.text);
+            }
+
+            private void Restore()
+            {
+                if (!Current()) return;
+                if (edit.text != initial)
+                {
+                    drafts[selected + 1] = null;
+                    ShowEditor();
+                    return;
+                }
+                if (selected < 0 || CK3ToponymRules.Custom(Title, selected).Length == 0) return;
+                if (CK3InstitutionSystem.SetTitleReading(tier, index, selected, string.Empty))
+                    CK3FolioUI.Toast(CK3InstitutionSystem.L("已还原此文化的称呼。", "Local name restored."));
             }
 
             private void Commit()
             {
-                if (_nameCard != this || !CK3InstitutionSystem.RenameDeJureTitle(tier, index, edit.text)) return;
-                DeJureTitle title = CK3InstitutionSystem.GetDeJureTitle(tier, index);
-                Refresh(title);
-                edit.text = title.Name;
-                Validate(edit.text);
-                CK3FolioUI.Toast(CK3InstitutionSystem.L("各文化将沿用手定名 " + title.Name,
-                    "All cultures will keep the name " + title.Name));
+                if (!Current() || !save.interactable) return;
+                bool applied = selected < 0 ? CK3InstitutionSystem.RenameDeJureTitle(tier, index, edit.text) :
+                    CK3InstitutionSystem.SetTitleReading(tier, index, selected, edit.text.Trim());
+                if (!applied)
+                {
+                    CK3FolioUI.Toast(CK3InstitutionSystem.L("地名未更改，请核对输入和当前地图。",
+                        "No changes. Check the name and active map."));
+                    return;
+                }
+                drafts[selected + 1] = null;
+                ShowEditor();
+                string note = selected < 0 ? CK3InstitutionSystem.L("已锁定本名 ", "Base name set to ") :
+                    CK3InstitutionSystem.ToponymStyleLabel(selected) + "  ·  ";
+                CK3FolioUI.Toast(note + initial);
             }
 
-            internal void Refresh(DeJureTitle title)
+            internal void Refresh(DeJureTitle title, bool force = false)
             {
-                if (area == title.ZoneCount && holder == title.HolderId && original == title.ToponymStyle && local == title.LocalStyle &&
-                    baseName == title.Name && display == title.Display && chinese == CK3InstitutionSystem.UseHanzi) return;
-                bool pristine = !edit.isFocused && edit.text == baseName;
+                if (!force && area == title.ZoneCount && holder == title.HolderId &&
+                    original == title.ToponymStyle && local == title.LocalStyle && baseName == title.Name &&
+                    display == title.Display && chinese == CK3InstitutionSystem.UseHanzi) return;
+                if (initial != null)
+                    drafts[selected + 1] = edit.text == initial ? null : edit.text;
                 area = title.ZoneCount;
                 holder = title.HolderId;
                 baseName = title.Name;
@@ -1054,18 +1140,7 @@ namespace CK3TabletopMod
                 }
                 heading.text = (chinese ? "本名   " : "Base name   ") + baseName;
                 tradition.text = CK3InstitutionSystem.DescribeToponyms(tier, index);
-                bool fixedName = original == CK3ToponymRules.Locked;
-                readings.gameObject.SetActive(!fixedName);
-                for (int i = 0; !fixedName && i < forms.Length; i++)
-                {
-                    forms[i].text = CK3InstitutionSystem.ToponymStyleLabel(i) + "  " +
-                        CK3ToponymRules.Local(baseName, original, i, tier > CK3InstitutionSystem.TierCounty);
-                    forms[i].color = i == local ? CK3FolioUI.Culture : i == original ? ColGold : ColCream;
-                    forms[i].fontStyle = i == local ? FontStyle.Bold : FontStyle.Normal;
-                }
-                if (pristine) edit.text = baseName;
-                Validate(edit.text);
-                saveCaption.text = chinese ? "改名锁定" : "Set name";
+                ShowEditor();
                 focusCaption.text = chinese ? "定位" : "Focus";
                 powerCaption.text = chinese ? "修界神力  ·  " + area + " 格" : "Edit borders  ·  " + area + " zones";
                 if (RefreshCities != null) RefreshCities();
@@ -1587,7 +1662,8 @@ namespace CK3TabletopMod
             field.textComponent = txt;
             field.lineType = InputField.LineType.SingleLine;
             field.characterLimit = Math.Max(28, initialText == null ? 0 : initialText.Length);
-            field.onValidateInput = (value, index, ch) => ch == '|' || char.IsControl(ch) ? '\0' : ch;
+            field.onValidateInput = (value, index, ch) =>
+                ch == '|' || ch == '<' || ch == '>' || char.IsControl(ch) ? '\0' : ch;
             field.text = initialText ?? string.Empty;
             field.caretColor = ColGold;
             field.selectionColor = new Color(0.85f, 0.68f, 0.25f, 0.40f);

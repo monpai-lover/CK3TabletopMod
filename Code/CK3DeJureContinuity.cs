@@ -26,8 +26,8 @@ namespace CK3TabletopMod
                 previous.County == null || next.County == null || previous.County.Length != next.County.Length)
                 return matches;
 
-            // A player's name may survive even an exact split. Award each lock
-            // once by largest overlap, before assigning automatic names.
+            // A player's name may survive even an exact split. Award each set
+            // of manual readings once, before assigning automatic roots.
             next.InheritManualNames(previous);
             var overlaps = new Dictionary<int, int>();
             for (int tier = 0; tier < CK3DeJureRegister.Tiers; tier++)

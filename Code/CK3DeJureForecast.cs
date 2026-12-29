@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace CK3TabletopMod
 {
@@ -35,6 +36,27 @@ namespace CK3TabletopMod
         internal readonly Layer[] Layers = new Layer[CK3DeJureRegister.Tiers];
         internal readonly int AddedLand, RemovedLand, BeforeLocks, AfterLocks;
         internal readonly bool Changed;
+        // A disappearing title has no proposed copy to compare on confirmation.
+        // Preserve just the manual fields, including edits made to a single style.
+        private struct ManualName
+        {
+            internal int Key;
+            internal string LockedBase;
+            internal string[] Readings;
+        }
+        private readonly List<ManualName> manualNames;
+
+        internal bool SameManualNames(CK3DeJureForecast other)
+        {
+            if (other == null || BeforeLocks != other.BeforeLocks) return false;
+            for (int i = 0; i < BeforeLocks; i++)
+            {
+                ManualName a = manualNames[i], b = other.manualNames[i];
+                if (a.Key != b.Key || a.LockedBase != b.LockedBase ||
+                    !DeJureTitle.SameReadings(a.Readings, b.Readings)) return false;
+            }
+            return true;
+        }
 
         internal CK3DeJureForecast(CK3DeJureRegister old, CK3DeJureRegister next, Func<int, int, int> successor)
         {
@@ -53,13 +75,22 @@ namespace CK3TabletopMod
                     if (!old.Active(tier, i)) continue;
                     layer.Previous++;
                     if (successor(tier, i) >= 0) layer.Retained++;
-                    if (old.Titles[tier][i].ToponymStyle == -2) BeforeLocks++;
+                    DeJureTitle title = old.Titles[tier][i];
+                    if (!title.HasManualName) continue;
+                    if (manualNames == null) manualNames = new List<ManualName>();
+                    manualNames.Add(new ManualName
+                    {
+                        Key = (tier << 16) | i,
+                        LockedBase = title.ToponymStyle == -2 ? title.Name : null,
+                        Readings = title.HasReadings ? (string[])title.Readings.Clone() : null
+                    });
+                    BeforeLocks++;
                 }
                 foreach (var title in next.Titles[tier])
                 {
                     if (title.ZoneCount <= 0) continue;
                     layer.Proposed++;
-                    if (title.ToponymStyle == -2) AfterLocks++;
+                    if (title.HasManualName) AfterLocks++;
                 }
                 for (int z = 0; z < length; ++z)
                 {
@@ -182,7 +213,7 @@ namespace CK3TabletopMod
                 for (int i = 0; i < a.Count; i++)
                     if (a[i].Parent != b[i].Parent || a[i].ToponymStyle != b[i].ToponymStyle || a[i].Name != b[i].Name ||
                         a[i].HolderId != b[i].HolderId || a[i].Destroyed != b[i].Destroyed ||
-                        a[i].ExplicitHolder != b[i].ExplicitHolder) return false;
+                        a[i].ExplicitHolder != b[i].ExplicitHolder || !a[i].SameReadings(b[i])) return false;
             }
             return true;
         }
