@@ -33,8 +33,38 @@ namespace CK3TabletopMod
             Check.True(peak > 1.8f && peak < 4, "Visible arc" + mode);
         }
 
+        private static void CheckLiveries()
+        {
+            Check.Equal(1, Rules.Livery(1, 0, 0), "Scarlet");
+            Check.Equal(1, Rules.Livery(1, 0, .12f), "Hue wraps at red");
+            Check.Equal(2, Rules.Livery(.9f, .45f, .05f), "Orange");
+            Check.Equal(3, Rules.Livery(1, 1, .2f), "Gold");
+            Check.Equal(4, Rules.Livery(.5f, 1, 0), "Leaf");
+            Check.Equal(5, Rules.Livery(0, .6f, .2f), "Emerald");
+            Check.Equal(0, Rules.Livery(.1f, .65f, .53f), "The original sheet covers teal");
+            Check.Equal(6, Rules.Livery(.05f, .78f, .9f), "Cyan");
+            Check.Equal(7, Rules.Livery(.04f, .12f, .25f), "Dark azure");
+            Check.Equal(8, Rules.Livery(0, 0, 1), "Indigo");
+            Check.Equal(9, Rules.Livery(.5f, 0, 1), "Violet");
+            Check.Equal(10, Rules.Livery(.9f, .1f, .5f), "Rose");
+            Check.Equal(11, Rules.Livery(1, .95f, .86f), "Ivory");
+            Check.Equal(12, Rules.Livery(.05f, .05f, .06f), "Sable");
+            Check.Equal(12, Rules.Livery(0, 0, 0), "Black is not undefined");
+            Check.Equal(0, Rules.Livery(float.NaN, 0, 0), "Unknown tint falls back safely");
+            int poses = 0;
+            for (int i = 0; i < Rules.Rows * Rules.Columns; i++)
+            {
+                var clip = (Clip)(i / Rules.Columns);
+                bool ridden = clip >= Clip.MountedIdle && clip != Clip.Hurt && clip != Clip.Fall;
+                Check.Equal(ridden ? poses++ : -1, Rules.LiveryPose(i), "Cloth selection at frame " + i);
+            }
+            Check.Equal(Rules.PosesPerLivery, poses, "Mounted blocks contain no loose horse poses");
+            Check.Equal(12, Rules.LiveryCount, "Every selectable tint has a sheet block");
+        }
+
         internal static void Run()
         {
+            CheckLiveries();
             Check.Equal(0, Rules.Allowance(3, true, true), "A tiny formation does not create mounts");
             Check.Equal(1, Rules.Allowance(4, false, false), "First ordinary squad");
             Check.Equal(2, Rules.Allowance(20, false, false), "One ordinary mount per ten");

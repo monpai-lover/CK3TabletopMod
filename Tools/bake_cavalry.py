@@ -8,7 +8,7 @@ import argparse
 from math import cos, sin, pi
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageColor, ImageDraw
 
 W, H, N = 48, 32, 8
 NAMES = ("horse_idle", "horse_walk", "horse_gallop", "mounted_idle",
@@ -23,6 +23,24 @@ IRON, MAIL, SILVER, WHITE = "#344053", "#66788c", "#aac3c5", "#fff5d9"
 OAK, BRONZE, GOLD, LIGHT = "#8c5137", "#bd7537", "#f3b643", "#ffe894"
 DEEP, TEAL, CYAN, SKY = "#163449", "#136060", "#279888", "#77d9af"
 BLOOD, SCARLET = "#922c31", "#e04f32"
+# Keep hue order and the 4x3 arrangement in sync with CK3CavalryRules.Livery.
+# Cloak shadow, cloth, fold highlight, pennon/plume shadow and crest.
+# Deliberately leave skin, armor, hooves, dust and impact sparks untouched.
+LIVERIES = (
+    ("scarlet",  "591f31", "ac2934", "ee594b", "8a1f32", "ff7351"),
+    ("orange",   "642834", "ce5323", "ff9d3e", "9c3521", "ffb639"),
+    ("gold",     "6e3b22", "e7aa26", "fff078", "a66816", "fff18e"),
+    ("leaf",     "304227", "719526", "c7e85e", "537522", "e2f787"),
+    ("emerald",  "153935", "147545", "41c571", "125f3f", "64e691"),
+    ("cyan",     "10374f", "087e9a", "49d8e1", "0c668a", "7ff8eb"),
+    ("azure",    "192e5b", "2455b1", "559cf5", "203c92", "6cbefe"),
+    ("indigo",   "292559", "44399f", "8b81fc", "373994", "a3adff"),
+    ("violet",   "452055", "803aac", "c978f0", "6e319c", "e097ff"),
+    ("rose",     "551e42", "b53272", "fa72ab", "992659", "ff9bb6"),
+    ("ivory",    "746175", "e3d5b1", "fffdeb", "9f846d", "fffddd"),
+    ("sable",    "161523", "312837", "645270", "201926", "706183"),
+)
+MOUNTED_ROWS = (3, 4, 5, 6, 7, 8, 9, 12, 13, 14)
 GROUND = 28
 # (horizontal offset from shoulder/hip, height above track, folded knee)
 # Each pair has distinct leads. The limbs gather under the belly *after* the
@@ -340,6 +358,37 @@ class Frame:
         return self.art
 
 
+def liveries(atlas):
+    # Only mounted clips need a recolor. Each pose keeps its original gutter
+    # and pivot so a change of employer cannot interrupt an animation.
+    w, h = W*N, H*len(MOUNTED_ROWS)
+    block = Image.new("RGBA", (w,h))
+    for i, row in enumerate(MOUNTED_ROWS):
+        block.paste(atlas.crop((0,row*H,w,(row+1)*H)), (0,i*H))
+    original = block.get_flattened_data() if hasattr(block, "get_flattened_data") else list(block.getdata())
+    sources = [ImageColor.getcolor(c,"RGBA") for c in (DEEP, TEAL, CYAN, BLOOD, SCARLET)]
+    if not all(c in original for c in sources):
+        raise ValueError("Mounted art no longer uses the expected cloth colors")
+    texture = Image.new("RGBA", (4*w,3*h))
+    for slot, (name, *dyes) in enumerate(LIVERIES):
+        colors = dict(zip(sources, [ImageColor.getcolor("#"+s,"RGBA") for s in dyes]))
+        tinted = Image.new("RGBA", block.size)
+        tinted.putdata([colors.get(pixel, pixel) for pixel in original])
+        if tinted.getchannel("A").tobytes() != block.getchannel("A").tobytes():
+            raise ValueError(f"Livery changed silhouette for {name}")
+        texture.paste(tinted, ((slot%4)*w, (slot//4)*h))
+    return texture
+
+
+def publish(path, image, check):
+    if check:
+        with Image.open(path) as current:
+            if current.size != image.size or current.convert("RGBA").tobytes() != image.tobytes():
+                raise ValueError(f"Run Tools/bake_cavalry.py to update {path.name}")
+    else:
+        image.save(path)
+
+
 def bake(preview, check=False):
     unique = set()
     atlas = Image.new("RGBA", (W*N, H*len(NAMES)))
@@ -364,12 +413,10 @@ def bake(preview, check=False):
         if preview:
             frames[0].save(preview/(name+".gif"),save_all=True,append_images=frames[1:],duration=DURATIONS[action],loop=0)
     output = Path(__file__).resolve().parents[1]/"Data"/"CK3Cavalry.png"
-    if check:
-        with Image.open(output) as current:
-            if current.size != atlas.size or current.convert("RGBA").tobytes() != atlas.tobytes():
-                raise ValueError("Run Tools/bake_cavalry.py to update the game atlas")
-    else:
-        atlas.save(output)
+    publish(output, atlas, check)
+    cloth = liveries(atlas)
+    publish(output.with_name("CK3Liveries.png"), cloth, check)
+    print(f"{len(LIVERIES)} liveries x {len(MOUNTED_ROWS)*N} mounted poses, {cloth.width} x {cloth.height}")
     print(f"{len(unique)} original frames in {len(NAMES)} clips, {atlas.width} x {atlas.height}")
     if preview:
         proof = Image.new("RGB", atlas.size, "#b6c584")

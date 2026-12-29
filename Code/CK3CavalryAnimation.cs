@@ -11,7 +11,8 @@ namespace CK3TabletopMod
     {
         private static readonly Sprite[] Frames = new Sprite[Rules.Rows * Rules.Columns];
         private static readonly Sprite[] Portrait = new Sprite[Rules.Columns];
-        private static Texture2D sheet;
+        private static readonly Sprite[] LiveryFrames = new Sprite[Rules.LiveryCount * Rules.PosesPerLivery];
+        private static Texture2D sheet, liverySheet;
         private static bool loadFailed;
         private static bool AtlasReady { get { return sheet != null; } }
 
@@ -86,24 +87,9 @@ namespace CK3TabletopMod
             {
                 string file = Path.Combine(Main.ModFolderPath, "Data", "CK3Cavalry.png");
                 sheet = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-                if (!sheet.LoadImage(File.ReadAllBytes(file), false) ||
-                    sheet.width != Rules.FrameWidth * Rules.Columns || sheet.height != Rules.FrameHeight * Rules.Rows)
-                    throw new InvalidDataException("Invalid CK3Cavalry.png");
-                sheet.name = "CK3 Warhorse";
-                sheet.filterMode = FilterMode.Point;
-                sheet.wrapMode = TextureWrapMode.Clamp;
-                for (int i = 0; i < Frames.Length; i++)
-                {
-                    int x = (i % Rules.Columns) * Rules.FrameWidth;
-                    int y = (Rules.Rows - 1 - i / Rules.Columns) * Rules.FrameHeight;
-                    Rect rect = new Rect(x, y, Rules.FrameWidth, Rules.FrameHeight);
-                    // A normal WorldBox adult renders at scale 0.1. The horse spans
-                    // roughly 2.4 tiles, with a small margin below the hooves.
-                    Frames[i] = Sprite.Create(sheet, rect, new Vector2(.5f, 3f / Rules.FrameHeight),
-                        1.4f, 0u, SpriteMeshType.FullRect);
-                    Frames[i].name = "CK3_Warhorse_" + i;
-                    if (i < Portrait.Length) Portrait[i] = Frames[i];
-                }
+                Slice(sheet, Frames, file, Rules.Rows, 1, 1);
+                Array.Copy(Frames, Portrait, Portrait.Length);
+                LoadLiveries();
                 return true;
             }
             catch (Exception e)
@@ -112,6 +98,49 @@ namespace CK3TabletopMod
                 ReleaseAtlas();
                 Debug.LogWarning("[CK3TabletopMod] Warhorse atlas unavailable. " + e.Message);
                 return false;
+            }
+        }
+
+        private static void LoadLiveries()
+        {
+            try
+            {
+                string file = Path.Combine(Main.ModFolderPath, "Data", "CK3Liveries.png");
+                liverySheet = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                Slice(liverySheet, LiveryFrames, file, Rules.MountedClips, Rules.LiveryColumns, Rules.LiveryRows);
+            }
+            catch (Exception e)
+            {
+                // A partial upgrade must leave the original mounted animations usable.
+                ReleaseSheet(ref liverySheet, LiveryFrames);
+                Debug.LogWarning("[CK3TabletopMod] Using default warhorse colors. " + e.Message);
+            }
+        }
+
+        // Each block contains whole eight-frame strips. Slice once on the main
+        // thread, keeping only the portrait texture readable. All kingdoms share
+        // these sprites across worlds, including when an army changes allegiance.
+        private static void Slice(Texture2D texture, Sprite[] frames, string file, int rows, int across, int down)
+        {
+            int blockWidth = Rules.FrameWidth * Rules.Columns;
+            int blockHeight = Rules.FrameHeight * rows;
+            if (!texture.LoadImage(File.ReadAllBytes(file), frames == LiveryFrames) ||
+                texture.width != blockWidth * across || texture.height != blockHeight * down)
+                throw new InvalidDataException("Invalid " + Path.GetFileName(file));
+            texture.name = Path.GetFileNameWithoutExtension(file);
+            texture.filterMode = FilterMode.Point;
+            texture.wrapMode = TextureWrapMode.Clamp;
+            for (int i = 0; i < frames.Length; i++)
+            {
+                int block = i / (rows * Rules.Columns);
+                int x = block % across * blockWidth + i % Rules.Columns * Rules.FrameWidth;
+                int y = texture.height - block / across * blockHeight - (i / Rules.Columns % rows + 1) * Rules.FrameHeight;
+                Rect rect = new Rect(x, y, Rules.FrameWidth, Rules.FrameHeight);
+                // At native scale 0.1 the horse spans roughly 2.4 tiles, with
+                // a small margin below its hooves. All poses use this pivot.
+                frames[i] = Sprite.Create(texture, rect, new Vector2(.5f, 3f / Rules.FrameHeight),
+                    1.4f, 0u, SpriteMeshType.FullRect);
+                frames[i].name = texture.name + "_" + i;
             }
         }
 
@@ -133,14 +162,20 @@ namespace CK3TabletopMod
 
         private static void ReleaseAtlas()
         {
-            for (int i = 0; i < Frames.Length; i++)
-            {
-                if (Frames[i] != null) UnityEngine.Object.Destroy(Frames[i]);
-                Frames[i] = null;
-            }
             Array.Clear(Portrait, 0, Portrait.Length);
-            if (sheet != null) UnityEngine.Object.Destroy(sheet);
-            sheet = null;
+            ReleaseSheet(ref sheet, Frames);
+            ReleaseSheet(ref liverySheet, LiveryFrames);
+        }
+
+        private static void ReleaseSheet(ref Texture2D texture, Sprite[] frames)
+        {
+            for (int i = 0; i < frames.Length; i++)
+            {
+                if (frames[i] != null) UnityEngine.Object.Destroy(frames[i]);
+                frames[i] = null;
+            }
+            if (texture != null) UnityEngine.Object.Destroy(texture);
+            texture = null;
         }
 
         private static Sprite SpriteFor(Mount m, bool withRider, double now)
@@ -167,6 +202,18 @@ namespace CK3TabletopMod
                 else if (m.Motion.Fast) gait = withRider ? Clip.Canter : Clip.Gallop;
                 else gait = withRider ? Clip.Ride : Clip.Walk;
                 index = Rules.Frame(gait, m.Motion.Phase);
+            }
+            if (withRider && liverySheet != null)
+            {
+                Kingdom realm = m.Owner.kingdom;
+                ColorAsset colors = realm != null && realm.isAlive() ? realm.getColor() : null;
+                if (colors != null)
+                {
+                    Color c = colors.getColorMain();
+                    int dye = Rules.Livery(c.r, c.g, c.b);
+                    int pose = Rules.LiveryPose(index);
+                    if (dye > 0 && pose >= 0) return LiveryFrames[(dye - 1) * Rules.PosesPerLivery + pose];
+                }
             }
             return Frames[index];
         }

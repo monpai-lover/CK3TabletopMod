@@ -44,6 +44,45 @@ namespace CK3TabletopMod
             return (int)clip * Columns + column;
         }
 
+        // CK3Liveries.png holds twelve blocks of mounted poses. Zero selects
+        // the original teal sheet, also used by unaligned riders.
+        internal const int LiveryColumns = 4, LiveryRows = 3, MountedClips = 10;
+        internal const int LiveryCount = LiveryRows * LiveryColumns;
+        internal const int PosesPerLivery = MountedClips * Columns;
+
+        internal static int Livery(float r, float g, float b)
+        {
+            if (!(r >= 0 && r <= 1 && g >= 0 && g <= 1 && b >= 0 && b <= 1)) return 0;
+            float high = Math.Max(r, Math.Max(g, b));
+            float range = high - Math.Min(r, Math.Min(g, b));
+            // Near-neutrals use ivory or sable. Saturated colours keep their
+            // hue even for dark realms, so navy is distinguishable from black.
+            if (high < .07f || range < .18f * high)
+                return .299f * r + .587f * g + .114f * b >= .58f ? 11 : 12;
+            float hue = (high == r ? (g - b) / range :
+                high == g ? 2 + (b - r) / range : 4 + (r - g) / range) * 60;
+            if (hue < 0) hue += 360;
+            if (hue < 15 || hue >= 345) return 1;
+            if (hue < 42) return 2;
+            if (hue < 70) return 3;
+            if (hue < 104) return 4;
+            if (hue < 151) return 5;
+            if (hue < 180) return 0;
+            if (hue < 202) return 6;
+            if (hue < 229) return 7;
+            if (hue < 257) return 8;
+            return hue < 303 ? 9 : 10;
+        }
+
+        internal static int LiveryPose(int frame)
+        {
+            int first = (int)Clip.MountedIdle * Columns;
+            if (frame >= first && frame < (int)Clip.Hurt * Columns) return frame - first;
+            if (frame >= (int)Clip.Dismount * Columns && frame < Rows * Columns)
+                return frame - first - 2 * Columns;
+            return -1;
+        }
+
         internal static int Allowance(int soldiers, bool steppe, bool armored)
         {
             if (soldiers < 4) return 0;
