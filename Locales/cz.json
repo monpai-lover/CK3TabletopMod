@@ -1,4 +1,10 @@
 {
+  "ck3_warhorse": "战马",
+  "ck3_spawn_horse": "召唤战马",
+  "ck3_spawn_horse Description": "点击陆地放置一匹战马，从人物面板上马或下马。",
+  "ck3_edit_borders": "修订法理",
+  "ck3_edit_borders Description": "点击地图选取法理，在编辑盘中选择扩界、划出、新建或撤销。",
+  "ck3_court": "宫廷",
   "CK3TabletopGeneral": "CK3 3D 古风桌面",
   "CK3TT_ENABLED": "启用 3D 古风桌面",
   "CK3TT_ENABLED Description": "开启或关闭 3D 古风桌面与真透视战略相机（快捷键：F7）",

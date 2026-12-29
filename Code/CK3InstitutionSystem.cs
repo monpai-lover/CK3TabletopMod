@@ -136,7 +136,8 @@ namespace CK3TabletopMod
         public const int KeyTypeCultureSphere = 19;
         public const int KeyTypeScript = 18;
 
-        private const int ContentVersion = 5;
+        private const int ContentVersion = 6;
+        private const string KeyCounties = "ck3_dejure_counties";
         private const string KeyVer = "ck3_inst_ver";
         private const string KeyDim = "ck3_dejure_dim";
         private const string KeyZones = "ck3_dejure_zones";
@@ -161,14 +162,14 @@ namespace CK3TabletopMod
         {
             "联合王国", "苏维埃共和国", "社会主义共和国", "人民共和国", "大公国", "伯爵领", "公爵领", "侯爵领", "男爵领",
             "共和国", "合众国", "共同体", "联盟", "联邦", "汗国", "幕府", "天朝", "帝国", "王国", "公国", "伯国", "侯国",
-            "伯爵", "公爵", "侯爵", "男爵", "部落", "王朝", "领地", "行省", "总督府"
+            "伯爵", "公爵", "侯爵", "男爵", "部落", "王朝", "领地", "行省", "总督府", "霸权"
         };
-        private static readonly string[] CjkSingleSuffixes = { "国", "朝", "州", "郡", "邑" };
+        private static readonly string[] CjkSingleSuffixes = { "国", "朝" };
         private static readonly string[] LatinPrefixes =
         {
             "United Kingdom of ", "Grand Duchy of ", "Principality of ", "Republic of ", "Commonwealth of ",
             "Federation of ", "Khanate of ", "Sultanate of ", "Tsardom of ", "Hegemony of ",
-            "Empire of ", "Kingdom of ", "Duchy of ", "County of ", "Barony of ", "Chiefdom of "
+            "Empire of ", "Kingdom of ", "Duchy of ", "Marquessate of ", "County of ", "Barony of ", "Chiefdom of "
         };
         private static readonly string[] LatinTails =
         {
@@ -233,7 +234,7 @@ namespace CK3TabletopMod
         private static int[] _hegemonyChildren = new int[0];
         private static readonly HashSet<long> CreditScratch = new HashSet<long>();
         private static readonly HashSet<int> CountyHasCityScratch = new HashSet<int>();
-        private static readonly Dictionary<int, City> PrimaryByCountyScratch = new Dictionary<int, City>(128);
+        private static readonly Dictionary<DeJureTitle, City> ToponymSeats = new Dictionary<DeJureTitle, City>(128);
 
         // SlowTick pause-skip, naming-gate & staggered yearly state machine
         private static bool _slowTickDirty = true;
@@ -244,7 +245,7 @@ namespace CK3TabletopMod
         private static int _lastNamingCityCount = -1;
         private static int _lastNamingCultureCount = -1;
         private static int _lastNamingYear = -1;
-        private const int LastYearlyStage = 10;
+        private const int LastYearlyStage = 11;
         private static int _pendingYearlyStage;
         private static int _pendingYearlyDelta;
 
@@ -288,6 +289,7 @@ namespace CK3TabletopMod
         {
             _ready = false;
             _hasWorldInit = false;
+            ClearBorderHistory();
             _zoneCounty = null;
             _zoneMarquessate = null;
             _zoneDuchy = null;
@@ -306,7 +308,7 @@ namespace CK3TabletopMod
             DuchyKingdomZones.Clear();
             CreditScratch.Clear();
             CountyHasCityScratch.Clear();
-            PrimaryByCountyScratch.Clear();
+            ToponymSeats.Clear();
             _lastYear = -1;
             _slowTickDirty = true;
             _hasCompletedInitialSlowTick = false;
@@ -337,6 +339,8 @@ namespace CK3TabletopMod
             CK3ScriptWorkshop.OnWorldCleared();
             CK3LanguageSchool.OnWorldCleared();
             CK3CultureExchange.OnWorldCleared();
+            CK3FaithSystem.OnWorldCleared();
+            CK3Cavalry.OnWorldCleared();
             CK3NationalFlagSystem.OnWorldCleared();
             CK3PixelPortraitHelper.ClearCache();
             StateVersion++;
@@ -385,10 +389,11 @@ namespace CK3TabletopMod
             CK3ScriptWorkshop.EnsureLoaded();
             CK3LanguageSchool.EnsureLoaded();
             CK3CultureExchange.EnsureLoaded();
+            CK3FaithSystem.EnsureLoaded();
+            CK3Cavalry.OnWorldReady();
             CK3WanguoMetaSystem.OnWorldReadySync();
             CK3NationalFlagSystem.EnsureLoaded();
-            SmoothAsciiDeJureNamesOnLoad();
-            RefreshDisplayNames();
+            RefreshToponyms(recoverOldSeats: true);
             StateVersion++;
             if (_ready)
             {
@@ -403,13 +408,6 @@ namespace CK3TabletopMod
 
         private static void GenerateFresh(ZoneCalculator zc)
         {
-            Duchies.Clear();
-            Kingdoms.Clear();
-            Empires.Clear();
-            Hegemonies.Clear();
-            _zoneDuchy = null;
-            CK3SuccessionPatches.ClearPreviewCache();
-
             // Existing realms act as seeds: capitals first (sorted by realm population desc), then largest non-capital regional hubs
             List<int> citySeeds = new List<int>(128);
             if (World.world.cities != null && World.world.cities.list != null)
@@ -444,17 +442,37 @@ namespace CK3TabletopMod
             bool ok = CK3DeJureGenerator.Generate(zc, citySeeds, MapBox.current_world_seed_id, out zd, out d, out k2, out e, out h2);
             if (!ok) return;
 
-            _zoneDuchy = zd;
-            Duchies.AddRange(d);
-            Kingdoms.AddRange(k2);
-            Empires.AddRange(e);
-            Hegemonies.AddRange(h2);
-            Counties.Clear();
-            Marquessates.Clear();
             List<DeJureTitle> marqs, counties;
-            CK3DeJureGenerator.BuildMarquessatesAndCountiesFromDuchies(zc, _zw, _zh, _zoneDuchy, Duchies, out marqs, out _zoneMarquessate, out counties, out _zoneCounty);
-            Marquessates.AddRange(marqs);
-            Counties.AddRange(counties);
+            ushort[] countyMap, marchMap;
+            CK3DeJureGenerator.BuildMarquessatesAndCountiesFromDuchies(zc, _zw, _zh, zd, d,
+                out marqs, out marchMap, out counties, out countyMap);
+            var next = new CK3DeJureRegister(_zw, _zh, countyMap, counties, marqs, d, k2, e, h2);
+            if (!next.Rebuild(zd)) return;
+            if (_ready && _zoneCounty != null && _zoneCounty.Length == countyMap.Length)
+                next.InheritManualNames(CurrentRegister());
+            PublishRegister(next);
+        }
+
+        private static CK3DeJureRegister CurrentRegister()
+        {
+            return new CK3DeJureRegister(_zw, _zh, _zoneCounty, Counties, Marquessates, Duchies, Kingdoms, Empires, Hegemonies)
+            {
+                March = _zoneMarquessate, Duchy = _zoneDuchy
+            };
+        }
+
+        private static void PublishRegister(CK3DeJureRegister register)
+        {
+            for (int tier = TierCounty; tier <= TierHegemony; tier++)
+            {
+                List<DeJureTitle> titles = GetListForTier(tier);
+                titles.Clear();
+                titles.AddRange(register.Titles[tier]);
+            }
+            _zoneCounty = register.County;
+            _zoneMarquessate = register.March;
+            _zoneDuchy = register.Duchy;
+            CK3SuccessionPatches.ClearPreviewCache();
         }
 
         // =====================================================================
@@ -463,8 +481,7 @@ namespace CK3TabletopMod
 
         private static string SanitizeName(string s)
         {
-            if (string.IsNullOrEmpty(s)) return string.Empty;
-            return s.Replace('|', ' ').Replace('\n', ' ').Replace('\r', ' ').Trim();
+            return CK3DeJureRegister.Sanitize(s);
         }
 
         public static void FlushToMapStats()
@@ -494,75 +511,34 @@ namespace CK3TabletopMod
                 CK3ScriptWorkshop.FlushToMapStats();
                 CK3LanguageSchool.FlushToMapStats();
                 CK3CultureExchange.FlushToMapStats();
+                CK3FaithSystem.FlushToMapStats();
 
-                // RLE zone map -> base64 (4 bytes per run)
-                List<byte> bytes = new List<byte>(8192);
-                int total = _zoneDuchy.Length;
-                int i = 0;
-                while (i < total)
-                {
-                    ushort v = _zoneDuchy[i];
-                    int run = 1;
-                    while (i + run < total && _zoneDuchy[i + run] == v && run < 65535) run++;
-                    bytes.Add((byte)(v & 0xFF));
-                    bytes.Add((byte)(v >> 8));
-                    bytes.Add((byte)(run & 0xFF));
-                    bytes.Add((byte)(run >> 8));
-                    i += run;
-                }
-
-                StringBuilder sb = new StringBuilder(4096);
-                for (int d = 0; d < Duchies.Count; d++)
-                {
-                    DeJureTitle t = Duchies[d];
-                    sb.Append("D|").Append(SanitizeName(t.Name)).Append('|').Append(t.Parent).Append('|').Append(t.Named ? 1 : 0)
-                      .Append('|').Append(t.HolderId).Append('|').Append(t.HoldYears).Append('\n');
-                }
-                for (int k = 0; k < Kingdoms.Count; k++)
-                {
-                    DeJureTitle t = Kingdoms[k];
-                    sb.Append("K|").Append(SanitizeName(t.Name)).Append('|').Append(t.Parent).Append('|').Append(t.Named ? 1 : 0).Append('\n');
-                }
-                for (int e = 0; e < Empires.Count; e++)
-                {
-                    DeJureTitle t = Empires[e];
-                    sb.Append("E|").Append(SanitizeName(t.Name)).Append('|').Append(t.Parent).Append('|').Append(t.Named ? 1 : 0).Append('\n');
-                }
-                for (int h = 0; h < Hegemonies.Count; h++)
-                {
-                    DeJureTitle t = Hegemonies[h];
-                    sb.Append("H|").Append(SanitizeName(t.Name)).Append("|-1|").Append(t.Named ? 1 : 0).Append('\n');
-                }
-                for (int m = 0; m < Marquessates.Count; m++)
-                {
-                    DeJureTitle t = Marquessates[m];
-                    sb.Append("M|").Append(SanitizeName(t.Name)).Append('|').Append(t.Parent).Append('|').Append(t.Named ? 1 : 0)
-                      .Append('|').Append(t.HolderId).Append('|').Append(t.HoldYears).Append('|').Append(t.IsEmergentReady ? 1 : 0).Append('\n');
-                }
-                // Persist explicit Created/Usurped/Destroyed flags & title holder histories across all 6 tiers
-                AppendTitleStateLines(sb, TierCounty, Counties);
-                AppendTitleStateLines(sb, TierMarquessate, Marquessates);
-                AppendTitleStateLines(sb, TierDuchy, Duchies);
-                AppendTitleStateLines(sb, TierKingdom, Kingdoms);
-                AppendTitleStateLines(sb, TierEmpire, Empires);
-                AppendTitleStateLines(sb, TierHegemony, Hegemonies);
-                AppendHistoryLines(sb, TierDuchy, Duchies);
-                AppendHistoryLines(sb, TierKingdom, Kingdoms);
-                AppendHistoryLines(sb, TierEmpire, Empires);
-                AppendHistoryLines(sb, TierHegemony, Hegemonies);
-                AppendHistoryLines(sb, TierMarquessate, Marquessates);
-                AppendHistoryLines(sb, TierCounty, Counties);
-
-                cd.set(KeyVer, ContentVersion);
-                cd.set(KeyDim, _zw + "x" + _zh);
-                cd.set(KeyZones, Convert.ToBase64String(bytes.ToArray()));
-                cd.set(KeyTitles, sb.ToString());
-                cd.set(KeyYear, _lastYear);
+                WriteDeJure(cd);
             }
             catch (Exception ex)
             {
                 Debug.LogWarning("[CK3TabletopMod] Failed to flush institutions into map_stats: " + ex.Message);
             }
+        }
+
+        private static void WriteDeJure(SaveCustomData cd)
+        {
+            string counties = CK3DeJureRegister.Pack(_zoneCounty);
+            string duchies = CK3DeJureRegister.Pack(_zoneDuchy);
+            var sb = new StringBuilder(4096);
+            CK3DeJureRegister data = CurrentRegister();
+            data.WriteTitles(sb);
+            for (int tier = 0; tier < CK3DeJureRegister.Tiers; tier++)
+            {
+                AppendTitleStateLines(sb, tier, data.Titles[tier]);
+                AppendHistoryLines(sb, tier, data.Titles[tier]);
+            }
+            cd.set(KeyDim, _zw + "x" + _zh);
+            cd.set(KeyZones, duchies);
+            cd.set(KeyCounties, counties);
+            cd.set(KeyTitles, sb.ToString());
+            cd.set(KeyYear, _lastYear);
+            cd.set(KeyVer, ContentVersion);
         }
 
         public static void RegenerateDeJureNow()
@@ -572,6 +548,7 @@ namespace CK3TabletopMod
             if (zc.map == null || zc.zones_total_x <= 0) return;
             _zw = zc.zones_total_x;
             _zh = zc.zones_total_y;
+            ClearBorderHistory();
             GenerateFresh(zc);
             _ready = _zoneDuchy != null && Duchies.Count > 0;
             _lastYear = -1;
@@ -580,7 +557,8 @@ namespace CK3TabletopMod
             _lastNamingYear = -1;
             if (_ready)
             {
-                RefreshDisplayNames();
+                RefreshToponyms();
+                SlowTick();
                 FlushToMapStats();
             }
             StateVersion++;
@@ -595,7 +573,6 @@ namespace CK3TabletopMod
 
                 int ver;
                 cd.get(KeyVer, out ver, 0);
-                // Upgrade v2/v3/v4 saves to v5 (with Hegemony Tier 5 & realm-aware v4 clustering) automatically!
                 if (ver < 5 || ver > ContentVersion) return false;
 
                 string dim;
@@ -608,129 +585,28 @@ namespace CK3TabletopMod
                 cd.get(KeyTitles, out titles, null);
                 if (string.IsNullOrEmpty(zonesB64) || string.IsNullOrEmpty(titles)) return false;
 
-                byte[] raw = Convert.FromBase64String(zonesB64);
-                ushort[] zd = new ushort[_zw * _zh];
-                int pos = 0;
-                for (int i = 0; i + 3 < raw.Length; i += 4)
-                {
-                    ushort v = (ushort)(raw[i] | (raw[i + 1] << 8));
-                    int run = raw[i + 2] | (raw[i + 3] << 8);
-                    for (int r = 0; r < run && pos < zd.Length; r++) zd[pos++] = v;
-                }
-                if (pos != zd.Length) return false;
+                int size = checked(_zw * _zh);
+                ushort[] duchyMap = CK3DeJureRegister.Unpack(zonesB64, size);
+                if (duchyMap == null) return false;
+                var pendingHist = new List<string[]>(64);
+                var pendingState = new List<string[]>(32);
+                var incoming = new CK3DeJureRegister(_zw, _zh);
+                if (!incoming.ReadTitles(titles, ver == 5, pendingHist, pendingState)) return false;
 
-                List<DeJureTitle> savedM = new List<DeJureTitle>();
-                List<DeJureTitle> d = new List<DeJureTitle>();
-                List<DeJureTitle> k = new List<DeJureTitle>();
-                List<DeJureTitle> e = new List<DeJureTitle>();
-                List<DeJureTitle> h = new List<DeJureTitle>();
-                List<string[]> pendingHist = new List<string[]>(64);
-                List<string[]> pendingState = new List<string[]>(32);
-                string[] lines = titles.Split('\n');
-                for (int i = 0; i < lines.Length; i++)
+                bool hasMarqData = incoming.Titles[TierMarquessate].Count > 0;
+                if (ver == 5)
                 {
-                    string line = lines[i];
-                    if (line.Length < 3) continue;
-                    string[] p = line.Split('|');
-                    if (p.Length < 4) continue;
-                    if (p[0] == "TH") { if (p.Length >= 8) pendingHist.Add(p); continue; }
-                    if (p[0] == "TX") { if (p.Length >= 6) pendingState.Add(p); continue; }
-
-                    DeJureTitle t = new DeJureTitle();
-                    t.Name = p[1];
-                    t.Parent = int.Parse(p[2]);
-                    t.Named = p[3] == "1";
-                    if (p[0] == "M")
-                    {
-                        if (p.Length >= 6)
-                        {
-                            t.HolderId = long.Parse(p[4]);
-                            t.HoldYears = int.Parse(p[5]);
-                        }
-                        if (p.Length >= 7) t.IsEmergentReady = p[6] == "1";
-                        savedM.Add(t);
-                    }
-                    else if (p[0] == "D")
-                    {
-                        if (p.Length >= 6)
-                        {
-                            t.HolderId = long.Parse(p[4]);
-                            t.HoldYears = int.Parse(p[5]);
-                        }
-                        d.Add(t);
-                    }
-                    else if (p[0] == "K") k.Add(t);
-                    else if (p[0] == "E") e.Add(t);
-                    else if (p[0] == "H") h.Add(t);
+                    if (!MigrateV5(incoming, duchyMap)) return false;
                 }
-                if (d.Count == 0) return false;
-
-                // Validate cross references & recompute zone aggregates
-                for (int i = 0; i < zd.Length; i++)
+                else
                 {
-                    if (zd[i] > d.Count) return false;
+                    string counties;
+                    cd.get(KeyCounties, out counties, null);
+                    incoming.County = CK3DeJureRegister.Unpack(counties, size);
                 }
-                for (int i = 0; i < d.Count; i++) if (d[i].Parent >= k.Count) return false;
-                for (int i = 0; i < k.Count; i++) if (k[i].Parent >= e.Count) return false;
-                if (h.Count == 0 && e.Count > 0) h = CK3DeJureGenerator.BuildHegemoniesFromEmpires(e);
-                for (int i = 0; i < e.Count; i++) if (e[i].Parent >= h.Count) e[i].Parent = h.Count > 0 ? 0 : -1;
-
-                double[] sx = new double[d.Count];
-                double[] sy = new double[d.Count];
-                for (int i = 0; i < zd.Length; i++)
-                {
-                    int di = zd[i] - 1;
-                    if (di < 0) continue;
-                    d[di].ZoneCount++;
-                    sx[di] += i % _zw;
-                    sy[di] += i / _zw;
-                }
-                for (int i = 0; i < d.Count; i++)
-                {
-                    int zc = Math.Max(1, d[i].ZoneCount);
-                    d[i].Cx = (float)(sx[i] / zc);
-                    d[i].Cy = (float)(sy[i] / zc);
-                }
-                for (int i = 0; i < d.Count; i++)
-                {
-                    if (d[i].Parent >= 0) k[d[i].Parent].ZoneCount += d[i].ZoneCount;
-                }
-                for (int i = 0; i < k.Count; i++)
-                {
-                    if (k[i].Parent >= 0) e[k[i].Parent].ZoneCount += k[i].ZoneCount;
-                }
-                for (int i = 0; i < e.Count; i++)
-                {
-                    if (e[i].Parent >= 0 && e[i].Parent < h.Count) h[e[i].Parent].ZoneCount += e[i].ZoneCount;
-                }
-
-                int yr;
-                cd.get(KeyYear, out yr, -1);
-                _lastYear = yr;
-
-                _zoneDuchy = zd;
-                Duchies.Clear(); Duchies.AddRange(d);
-                Kingdoms.Clear(); Kingdoms.AddRange(k);
-                Empires.Clear(); Empires.AddRange(e);
-                Hegemonies.Clear(); Hegemonies.AddRange(h);
-                Counties.Clear();
-                Marquessates.Clear();
-                List<DeJureTitle> builtMarqs, builtCounties;
-                CK3DeJureGenerator.BuildMarquessatesAndCountiesFromDuchies(World.world != null ? World.world.zone_calculator : null, _zw, _zh, _zoneDuchy, Duchies, out builtMarqs, out _zoneMarquessate, out builtCounties, out _zoneCounty);
-                Marquessates.AddRange(builtMarqs);
-                Counties.AddRange(builtCounties);
-                bool hasMarqData = savedM.Count > 0;
-                if (savedM.Count == Marquessates.Count)
-                {
-                    for (int mi = 0; mi < Marquessates.Count; mi++)
-                    {
-                        Marquessates[mi].Name = savedM[mi].Name;
-                        Marquessates[mi].Named = savedM[mi].Named;
-                        Marquessates[mi].HolderId = savedM[mi].HolderId;
-                        Marquessates[mi].HoldYears = savedM[mi].HoldYears;
-                        Marquessates[mi].IsEmergentReady = savedM[mi].IsEmergentReady;
-                    }
-                }
+                if (!incoming.Rebuild(duchyMap)) return false;
+                PublishRegister(incoming);
+                cd.get(KeyYear, out _lastYear, -1);
                 RestoreTitleStateLines(pendingState, hasMarqData);
                 RestoreHistoryLines(pendingHist, hasMarqData);
                 return true;
@@ -740,6 +616,40 @@ namespace CK3TabletopMod
                 Debug.LogWarning("[CK3TabletopMod] Failed to load saved institutions (regenerating): " + ex.Message);
                 return false;
             }
+        }
+
+        // v5 persisted duchies but reconstructed both lower tiers from the then-live
+        // settlements. Use its original partitioner exactly once for old title IDs.
+        private static bool MigrateV5(CK3DeJureRegister data, ushort[] map)
+        {
+            List<DeJureTitle> duchies = data.Titles[TierDuchy];
+            List<DeJureTitle> empires = data.Titles[TierEmpire];
+            if (data.Titles[TierHegemony].Count == 0 && empires.Count > 0)
+                data.Titles[TierHegemony] = CK3DeJureGenerator.BuildHegemoniesFromEmpires(empires);
+            for (int z = 0; z < map.Length; z++)
+            {
+                int d = map[z] - 1;
+                if (d < 0) continue;
+                if (d >= duchies.Count) return false;
+                DeJureTitle title = duchies[d];
+                title.ZoneCount++;
+                title.Cx += z % _zw;
+                title.Cy += z / _zw;
+            }
+            foreach (DeJureTitle title in duchies)
+            {
+                title.Cx /= Math.Max(1, title.ZoneCount);
+                title.Cy /= Math.Max(1, title.ZoneCount);
+            }
+            List<DeJureTitle> old = data.Titles[TierMarquessate];
+            CK3DeJureGenerator.BuildMarquessatesAndCountiesFromDuchies(World.world.zone_calculator,
+                _zw, _zh, map, duchies, out data.Titles[TierMarquessate], out data.March,
+                out data.Titles[TierCounty], out data.County);
+            List<DeJureTitle> rebuilt = data.Titles[TierMarquessate];
+            if (old.Count == rebuilt.Count)
+                for (int i = 0; i < old.Count; i++)
+                    if (old[i].Parent == rebuilt[i].Parent) rebuilt[i] = old[i];
+            return true;
         }
 
         // =====================================================================
@@ -777,7 +687,7 @@ namespace CK3TabletopMod
                         }
                     }
                     if (changed) continue;
-                    // Strip single-char political tails (国/朝/州/郡/邑) when stem remains valid
+                    // Keep geographical endings like 州 in 杭州 and 邑 in 安邑.
                     for (int i = 0; i < CjkSingleSuffixes.Length; i++)
                     {
                         string suf = CjkSingleSuffixes[i];
@@ -968,6 +878,7 @@ namespace CK3TabletopMod
             List<DeJureTitle> duchies, List<DeJureTitle> kingdoms, List<DeJureTitle> empires)
         {
             if (zoneDuchy == null || duchies == null || duchies.Count == 0) return;
+            ClearBorderHistory();
             _zw = zonesX;
             _zh = zonesY;
             _zoneDuchy = zoneDuchy;
@@ -981,6 +892,7 @@ namespace CK3TabletopMod
             CK3DeJureGenerator.BuildMarquessatesAndCountiesFromDuchies(World.world != null ? World.world.zone_calculator : null, _zw, _zh, _zoneDuchy, Duchies, out histMarqs, out _zoneMarquessate, out histCounties, out _zoneCounty);
             Marquessates.AddRange(histMarqs);
             Counties.AddRange(histCounties);
+            RefreshTerritoryCounts();
             Infos.Clear();
             _lastYear = Date.getCurrentYear();
             _slowTickDirty = true;
@@ -991,7 +903,7 @@ namespace CK3TabletopMod
             _pendingYearlyDelta = 0;
             _hasWorldInit = true;
             _ready = true;
-            RefreshDisplayNames();
+            RefreshToponyms();
             FlushToMapStats();
             StateVersion++;
         }
@@ -1178,8 +1090,8 @@ namespace CK3TabletopMod
 
         private static string DisplayFor(DeJureTitle t, int tier)
         {
-            if (t == null || !t.Named || string.IsNullOrEmpty(t.Name)) return string.Empty;
-            return ComposeTitle(t.Name, tier);
+            if (t == null || t.ZoneCount <= 0 || !t.Named || string.IsNullOrEmpty(t.Name)) return string.Empty;
+            return ComposeTitle(string.IsNullOrEmpty(t.LocalStem) ? t.Name : t.LocalStem, tier);
         }
 
         public static string WildernessLabel()
@@ -1411,7 +1323,7 @@ namespace CK3TabletopMod
             if (children == null) return res;
             for (int i = 0; i < children.Count; i++)
             {
-                if (children[i].Parent == idx) res.Add(i);
+                if (children[i].ZoneCount > 0 && children[i].Parent == idx) res.Add(i);
             }
             return res;
         }
@@ -1447,22 +1359,16 @@ namespace CK3TabletopMod
         public static bool RenameDeJureTitle(int tier, int idx, string newName)
         {
             DeJureTitle t = GetDeJureTitle(tier, idx);
-            if (t == null || string.IsNullOrWhiteSpace(newName)) return false;
+            if (t == null || t.ZoneCount <= 0 || string.IsNullOrWhiteSpace(newName)) return false;
             string clean = SanitizeName(newName);
             if (string.IsNullOrEmpty(clean)) return false;
             t.Name = StripTitleSuffix(clean);
             if (string.IsNullOrEmpty(t.Name)) t.Name = clean;
             t.Named = true;
+            t.ToponymStyle = CK3ToponymRules.Locked;
+            t.LocalStem = t.Name;
             t.Display = DisplayFor(t, tier);
-            // If this title is a County, immediately sync its primary City's name to match the County!
-            if (tier == TierCounty)
-            {
-                City capC = GetDeJureCapitalCity(TierCounty, idx);
-                if (capC != null && capC.isAlive() && !string.IsNullOrEmpty(t.Name) && !string.Equals(capC.name, t.Name, StringComparison.Ordinal))
-                {
-                    capC.setName(t.Name, pTrack: false);
-                }
-            }
+            if (tier == TierCounty) SyncSettlementNames(idx);
 
             // If this title is currently the holder's Primary Title, sync Kingdom.data.name immediately too!
             if (t.HolderId != 0L && World.world != null && World.world.kingdoms != null)
@@ -1714,42 +1620,6 @@ namespace CK3TabletopMod
             return held;
         }
 
-        /// <summary>
-        /// Keeps each De Jure County's primary living WorldBox City name strictly synced with the County stem!
-        /// e.g. County "柏林郡" (Name="柏林") -> City name "柏林" (never mismatched random city names).
-        /// </summary>
-        private static void SyncAllCityNamesWithCounties()
-        {
-            if (!_ready || World.world == null || World.world.cities == null || World.world.cities.list == null || Counties.Count == 0)
-                return;
-            List<City> cities = World.world.cities.list;
-            PrimaryByCountyScratch.Clear();
-            for (int i = 0; i < cities.Count; i++)
-            {
-                City c = cities[i];
-                if (c == null || !c.isAlive() || c.zones == null || c.zones.Count == 0) continue;
-                WorldTile ct = c.getTile();
-                TileZone z = (ct != null && ct.zone != null) ? ct.zone : c.zones[0];
-                int cIdx = CountyIndexOfZone(z);
-                if (cIdx < 0 || cIdx >= Counties.Count) continue;
-                City prev;
-                if (!PrimaryByCountyScratch.TryGetValue(cIdx, out prev) || c.getPopulationPeople() > prev.getPopulationPeople())
-                {
-                    PrimaryByCountyScratch[cIdx] = c;
-                }
-            }
-            foreach (KeyValuePair<int, City> kv in PrimaryByCountyScratch)
-            {
-                DeJureTitle county = Counties[kv.Key];
-                City c = kv.Value;
-                if (county == null || !county.Named || string.IsNullOrEmpty(county.Name) || c == null || !c.isAlive()) continue;
-                if (!string.Equals(c.name, county.Name, StringComparison.Ordinal))
-                {
-                    c.setName(county.Name, pTrack: false);
-                }
-            }
-        }
-
         public static City GetDeJureCapitalCity(int tier, int idx)
         {
             List<City> cities = GetCitiesInDeJureTitle(tier, idx);
@@ -1842,7 +1712,7 @@ namespace CK3TabletopMod
             statusMsg = string.Empty;
 
             DeJureTitle t = GetDeJureTitle(tier, idx);
-            if (t == null || k == null || !k.isAlive()) { statusMsg = L("无有效国家", "No valid realm"); return; }
+            if (t == null || t.ZoneCount == 0 || k == null || !k.isAlive()) { statusMsg = L("无有效国家", "No valid realm"); return; }
 
             int heldU, totalU;
             myPct = GetKingdomControlInTitle(k.id, tier, idx, out heldU, out totalU);
@@ -2248,7 +2118,7 @@ namespace CK3TabletopMod
 
         private static long ResolveEffectiveHolder(DeJureTitle t, long autoHolderId, int myUnitsOfCurrentHolder, bool stickyHigherTitle = false)
         {
-            if (t.Destroyed) return 0L;
+            if (t.ZoneCount == 0 || t.Destroyed) return 0L;
             if ((t.ExplicitHolder || stickyHigherTitle) && t.HolderId != 0L)
             {
                 Kingdom hk = World.world != null && World.world.kingdoms != null ? World.world.kingdoms.get(t.HolderId) : null;
@@ -2310,7 +2180,7 @@ namespace CK3TabletopMod
 
         private static void UpdateTitleHolderAndHistory(DeJureTitle title, long newHolderId, int controlPct, long topCtrlId, int year, string preferredRuler = null)
         {
-            if (title == null) return;
+            if (title == null || title.ZoneCount == 0) return;
             title.ControlPercent = Mathf.Clamp(controlPct, 0, 100);
             title.TopControllerId = topCtrlId;
             if (topCtrlId != 0L && World.world != null && World.world.kingdoms != null)
@@ -3105,7 +2975,7 @@ namespace CK3TabletopMod
                     if (savedPTier >= TierCounty && savedPIdx >= 0)
                     {
                         DeJureTitle pt = GetDeJureTitle(savedPTier, savedPIdx);
-                        if (pt != null && pt.HolderId == k.id && !pt.Destroyed)
+                        if (pt != null && pt.ZoneCount > 0 && pt.HolderId == k.id && !pt.Destroyed)
                         {
                             info.PrimaryTitleDisplay = pt.Named ? pt.Display : ComposeTitle(k.name, savedPTier);
                             // Keep Kingdom.data.name synced with explicit Primary Title (even on previously saved games!)
@@ -3222,6 +3092,7 @@ namespace CK3TabletopMod
             for (int ci = 0; ci < Counties.Count; ci++)
             {
                 DeJureTitle ct = Counties[ci];
+                if (ct.ZoneCount == 0) continue;
                 int pct = ct.ZoneCount > 0 ? Mathf.RoundToInt(100f * _bestCountyCount[ci] / ct.ZoneCount) : 0;
                 long holder = (_bestCountyKid[ci] != 0L && _bestCountyCount[ci] >= Math.Max(1, (int)Math.Ceiling(ct.ZoneCount * 0.4))) ? _bestCountyKid[ci] : 0L;
                 UpdateTitleHolderAndHistory(ct, holder, pct, _bestCountyKid[ci], curYear);
@@ -3288,17 +3159,17 @@ namespace CK3TabletopMod
             for (int d = 0; d < Duchies.Count; d++)
             {
                 int p = Duchies[d].Parent;
-                if (p >= 0 && p < _kingdomChildren.Length) _kingdomChildren[p]++;
+                if (Duchies[d].ZoneCount > 0 && p >= 0 && p < _kingdomChildren.Length) _kingdomChildren[p]++;
             }
             for (int k = 0; k < Kingdoms.Count; k++)
             {
                 int p = Kingdoms[k].Parent;
-                if (p >= 0 && p < _empireChildren.Length) _empireChildren[p]++;
+                if (Kingdoms[k].ZoneCount > 0 && p >= 0 && p < _empireChildren.Length) _empireChildren[p]++;
             }
             for (int e = 0; e < Empires.Count; e++)
             {
                 int p = Empires[e].Parent;
-                if (p >= 0 && p < _hegemonyChildren.Length) _hegemonyChildren[p]++;
+                if (Empires[e].ZoneCount > 0 && p >= 0 && p < _hegemonyChildren.Length) _hegemonyChildren[p]++;
             }
 
             HeldDuchyPerKingdom.Clear();
@@ -3420,15 +3291,14 @@ namespace CK3TabletopMod
                 if (Infos.TryGetValue(holder, out ki2)) ki2.HeldHegemonies++;
             }
 
-            // 4. Emergent naming & City <-> County Name Sync (runs whenever city/culture count or year changes!)
+            // 4. Refresh local forms and settlement names. Base names are assigned at map setup.
             int curCultureCount = (World.world.cultures != null && World.world.cultures.list != null) ? World.world.cultures.list.Count : 0;
             if (curCityCount != _lastNamingCityCount || curCultureCount != _lastNamingCultureCount || curYear != _lastNamingYear)
             {
                 _lastNamingCityCount = curCityCount;
                 _lastNamingCultureCount = curCultureCount;
                 _lastNamingYear = curYear;
-                changed |= EmergentNaming();
-                SyncAllCityNamesWithCounties();
+                changed |= SyncToponyms(false);
             }
 
             // 5. Yearly de jure drift & staggered yearly subsystem ticks
@@ -3495,6 +3365,8 @@ namespace CK3TabletopMod
                         for (int i = 0; i < Hegemonies.Count; i++) if (Hegemonies[i].HolderId != 0L) Hegemonies[i].HoldYears += dy;
                         if (AdvanceDrift(dy))
                         {
+                            ClearBorderHistory();
+                            RefreshTerritoryCounts();
                             RefreshDisplayNames();
                             StateVersion++;
                         }
@@ -3532,6 +3404,9 @@ namespace CK3TabletopMod
                         break;
                     case 9:
                         CK3CultureExchange.YearlyTick(_lastYear);
+                        break;
+                    case 10:
+                        CK3FaithSystem.YearlyTick(_lastYear);
                         break;
                     case LastYearlyStage:
                         CK3MetaWideWindowPatches.RefreshOpenFolio();
@@ -3590,429 +3465,6 @@ namespace CK3TabletopMod
             if (_hegemonyChildren.Length != Hegemonies.Count) _hegemonyChildren = new int[Hegemonies.Count];
         }
 
-        private static string DisambiguateWithDirection(string stem, float cx, float cy, HashSet<string> used)
-        {
-            if (string.IsNullOrEmpty(stem)) return string.Empty;
-            if (!used.Contains(stem)) return stem;
-
-            bool cjk = ContainsCjk(stem);
-            float dx = cx - (_zw * 0.5f);
-            float dy = cy - (_zh * 0.5f);
-            string[] dirs = cjk
-                ? (Mathf.Abs(dx) >= Mathf.Abs(dy)
-                    ? (dx >= 0f ? new[] { "东", "北", "南", "西", "外" } : new[] { "西", "北", "南", "东", "外" })
-                    : (dy >= 0f ? new[] { "北", "东", "西", "南", "外" } : new[] { "南", "东", "西", "北", "外" }))
-                : (Mathf.Abs(dx) >= Mathf.Abs(dy)
-                    ? (dx >= 0f ? new[] { "East ", "North ", "South ", "West ", "Outer " } : new[] { "West ", "North ", "South ", "East ", "Outer " })
-                    : (dy >= 0f ? new[] { "North ", "East ", "West ", "South ", "Outer " } : new[] { "South ", "East ", "West ", "North ", "Outer " }));
-
-            for (int i = 0; i < dirs.Length; i++)
-            {
-                string cand = dirs[i] + stem;
-                if (!used.Contains(cand)) return cand;
-            }
-            return stem;
-        }
-
-        private static bool EmergentNaming()
-        {
-            bool changed = false;
-            List<City> cities = World.world.cities != null ? World.world.cities.list : null;
-            if (cities == null || cities.Count == 0) return false;
-
-            // Quick exit if all six tiers are already fully named
-            bool anyUnnamed = false;
-            for (int i = 0; i < Counties.Count; i++) if (!Counties[i].Named) { anyUnnamed = true; break; }
-            if (!anyUnnamed) for (int i = 0; i < Marquessates.Count; i++) if (!Marquessates[i].Named) { anyUnnamed = true; break; }
-            if (!anyUnnamed) for (int i = 0; i < Duchies.Count; i++) if (!Duchies[i].Named) { anyUnnamed = true; break; }
-            if (!anyUnnamed) for (int i = 0; i < Kingdoms.Count; i++) if (!Kingdoms[i].Named) { anyUnnamed = true; break; }
-            if (!anyUnnamed) for (int i = 0; i < Empires.Count; i++) if (!Empires[i].Named) { anyUnnamed = true; break; }
-            if (!anyUnnamed) for (int i = 0; i < Hegemonies.Count; i++) if (!Hegemonies[i].Named) { anyUnnamed = true; break; }
-            if (!anyUnnamed) return false;
-
-            HashSet<string> usedCounty = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            HashSet<string> usedMarq = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            HashSet<string> usedDuchy = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            HashSet<string> usedKingdom = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            HashSet<string> usedEmpire = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            for (int i = 0; i < Counties.Count; i++) if (Counties[i].Named) usedCounty.Add(Counties[i].Name);
-            for (int i = 0; i < Marquessates.Count; i++) if (Marquessates[i].Named) usedMarq.Add(Marquessates[i].Name);
-            for (int i = 0; i < Duchies.Count; i++) if (Duchies[i].Named) usedDuchy.Add(Duchies[i].Name);
-            for (int i = 0; i < Kingdoms.Count; i++) if (Kingdoms[i].Named) usedKingdom.Add(Kingdoms[i].Name);
-            for (int i = 0; i < Empires.Count; i++) if (Empires[i].Named) usedEmpire.Add(Empires[i].Name);
-
-            // Bucket living civilized cities by de jure county / marquessate / duchy / kingdom / empire, sorted by population desc
-            Dictionary<int, List<City>> countyCities = new Dictionary<int, List<City>>(128);
-            Dictionary<int, List<City>> marqCities = new Dictionary<int, List<City>>(96);
-            Dictionary<int, List<City>> duchyCities = new Dictionary<int, List<City>>(64);
-            Dictionary<int, List<City>> kingdomCities = new Dictionary<int, List<City>>(32);
-            Dictionary<int, List<City>> empireCities = new Dictionary<int, List<City>>(16);
-            Dictionary<int, City> kingdomBestCapital = new Dictionary<int, City>(32);
-            Dictionary<int, City> empireBestCapital = new Dictionary<int, City>(16);
-
-            for (int i = 0; i < cities.Count; i++)
-            {
-                City c = cities[i];
-                if (c == null || !c.isAlive()) continue;
-                Kingdom k = c.kingdom;
-                if (k == null || !k.isAlive() || !k.isCiv() || k.wild) continue;
-
-                WorldTile ct = c.getTile();
-                int ci = ct != null ? CountyIndexOfZone(ct.zone) : -1;
-                if (ci >= 0 && ci < Counties.Count && !Counties[ci].Named)
-                {
-                    List<City> clist;
-                    if (!countyCities.TryGetValue(ci, out clist)) { clist = new List<City>(2); countyCities[ci] = clist; }
-                    clist.Add(c);
-                }
-
-                int mi = ct != null ? MarquessateIndexOfZone(ct.zone) : -1;
-                if (mi >= 0 && mi < Marquessates.Count && !Marquessates[mi].Named)
-                {
-                    List<City> mlist;
-                    if (!marqCities.TryGetValue(mi, out mlist)) { mlist = new List<City>(3); marqCities[mi] = mlist; }
-                    mlist.Add(c);
-                }
-
-                int di, ki, ei;
-                GetCityDeJure(c, out di, out ki, out ei);
-                if (di < 0) continue;
-
-                if (!Duchies[di].Named)
-                {
-                    List<City> list;
-                    if (!duchyCities.TryGetValue(di, out list)) { list = new List<City>(4); duchyCities[di] = list; }
-                    list.Add(c);
-                }
-
-                if (ki >= 0 && !Kingdoms[ki].Named)
-                {
-                    List<City> list;
-                    if (!kingdomCities.TryGetValue(ki, out list)) { list = new List<City>(8); kingdomCities[ki] = list; }
-                    list.Add(c);
-
-                    if (c.isCapitalCity())
-                    {
-                        City prev;
-                        if (!kingdomBestCapital.TryGetValue(ki, out prev) || k.countCities() > prev.kingdom.countCities() ||
-                            (k.countCities() == prev.kingdom.countCities() && c.getPopulationPeople() > prev.getPopulationPeople()))
-                        {
-                            kingdomBestCapital[ki] = c;
-                        }
-                    }
-                }
-
-                if (ei >= 0 && !Empires[ei].Named)
-                {
-                    List<City> list;
-                    if (!empireCities.TryGetValue(ei, out list)) { list = new List<City>(16); empireCities[ei] = list; }
-                    list.Add(c);
-
-                    if (c.isCapitalCity() && k.countCities() >= 3)
-                    {
-                        City prev;
-                        if (!empireBestCapital.TryGetValue(ei, out prev) || k.countCities() > prev.kingdom.countCities() ||
-                            (k.countCities() == prev.kingdom.countCities() && c.getPopulationPeople() > prev.getPopulationPeople()))
-                        {
-                            empireBestCapital[ei] = c;
-                        }
-                    }
-                }
-            }
-
-            Comparison<City> byPopDesc = (a, b) => b.getPopulationPeople().CompareTo(a.getPopulationPeople());
-
-            // 0. Counties (Tier 1 伯爵领/郡): keep valid Chinese city name, else Wanguo cultural wordlist!
-            foreach (KeyValuePair<int, List<City>> kv in countyCities)
-            {
-                DeJureTitle ctTitle = Counties[kv.Key];
-                if (ctTitle.Named) continue;
-                kv.Value.Sort(byPopDesc);
-                string chosen = PickCulturalTitleStem(kv.Value, TierCounty, kv.Key + 101L, usedCounty, ctTitle.Cx, ctTitle.Cy);
-                if (!string.IsNullOrEmpty(chosen))
-                {
-                    ctTitle.Name = chosen;
-                    ctTitle.Named = true;
-                    usedCounty.Add(chosen);
-                    changed = true;
-                }
-            }
-
-            // 0B. Marquessates (Tier 1 侯爵领/大城): cultural march/city wordlist!
-            foreach (KeyValuePair<int, List<City>> kv in marqCities)
-            {
-                DeJureTitle mTitle = Marquessates[kv.Key];
-                if (mTitle.Named) continue;
-                kv.Value.Sort(byPopDesc);
-                string chosen = PickCulturalTitleStem(kv.Value, TierMarquessate, kv.Key + 211L, usedMarq, mTitle.Cx, mTitle.Cy);
-                if (!string.IsNullOrEmpty(chosen))
-                {
-                    mTitle.Name = chosen;
-                    mTitle.Named = true;
-                    usedMarq.Add(chosen);
-                    changed = true;
-                }
-            }
-
-            // 1. Duchies: valid Chinese city stem or Wanguo cultural regional duchy wordlist!
-            foreach (KeyValuePair<int, List<City>> kv in duchyCities)
-            {
-                DeJureTitle duchy = Duchies[kv.Key];
-                if (duchy.Named) continue;
-                kv.Value.Sort(byPopDesc);
-                string chosen = PickCulturalTitleStem(kv.Value, TierDuchy, kv.Key + 307L, usedDuchy, duchy.Cx, duchy.Cy);
-                if (!string.IsNullOrEmpty(chosen))
-                {
-                    duchy.Name = chosen;
-                    duchy.Named = true;
-                    usedDuchy.Add(chosen);
-                    changed = true;
-                }
-            }
-
-            // Fill any still-unnamed Marquessates whose parent Duchy is already named
-            string[] dirZh = { "东", "西", "南", "北" };
-            string[] dirEn = { "East ", "West ", "South ", "North " };
-            for (int i = 0; i < Marquessates.Count; i++)
-            {
-                DeJureTitle mTitle = Marquessates[i];
-                if (mTitle.Named || mTitle.Parent < 0 || mTitle.Parent >= Duchies.Count) continue;
-                DeJureTitle pDuchy = Duchies[mTitle.Parent];
-                if (!pDuchy.Named || string.IsNullOrEmpty(pDuchy.Name)) continue;
-                float dx = mTitle.Cx - pDuchy.Cx, dy = mTitle.Cy - pDuchy.Cy;
-                int dirIdx = Mathf.Abs(dx) >= Mathf.Abs(dy) ? (dx >= 0 ? 0 : 1) : (dy >= 0 ? 3 : 2);
-                string cand = (ContainsCjk(pDuchy.Name) ? dirZh[dirIdx] : dirEn[dirIdx]) + pDuchy.Name;
-                if (usedMarq.Contains(cand)) cand = pDuchy.Name + (ContainsCjk(pDuchy.Name) ? ("·" + (i % 9 + 1)) : (" " + (i % 9 + 1)));
-                mTitle.Name = cand;
-                mTitle.Named = true;
-                usedMarq.Add(cand);
-                changed = true;
-            }
-
-            // Fill any still-unnamed sub-counties whose parent Marquessate (or grandparent Duchy) is already named
-            for (int i = 0; i < Counties.Count; i++)
-            {
-                DeJureTitle ctTitle = Counties[i];
-                if (ctTitle.Named || ctTitle.Parent < 0 || ctTitle.Parent >= Marquessates.Count) continue;
-                DeJureTitle pMarq = Marquessates[ctTitle.Parent];
-                DeJureTitle pBase = (pMarq != null && pMarq.Named && !string.IsNullOrEmpty(pMarq.Name))
-                    ? pMarq
-                    : ((pMarq != null && pMarq.Parent >= 0 && pMarq.Parent < Duchies.Count) ? Duchies[pMarq.Parent] : null);
-                if (pBase == null || !pBase.Named || string.IsNullOrEmpty(pBase.Name)) continue;
-                float dx = ctTitle.Cx - pBase.Cx, dy = ctTitle.Cy - pBase.Cy;
-                int dirIdx = Mathf.Abs(dx) >= Mathf.Abs(dy) ? (dx >= 0 ? 0 : 1) : (dy >= 0 ? 3 : 2);
-                string cand = (ContainsCjk(pBase.Name) ? dirZh[dirIdx] : dirEn[dirIdx]) + pBase.Name;
-                if (usedCounty.Contains(cand)) cand = pBase.Name + (ContainsCjk(pBase.Name) ? ("·" + (i % 9 + 1)) : (" " + (i % 9 + 1)));
-                ctTitle.Name = cand;
-                ctTitle.Named = true;
-                usedCounty.Add(cand);
-                changed = true;
-            }
-
-            // 2. De Jure Kingdoms: capital realm Chinese name first (once!), else Wanguo cultural kingdom stem!
-            foreach (KeyValuePair<int, City> kv in kingdomBestCapital)
-            {
-                DeJureTitle dk = Kingdoms[kv.Key];
-                if (dk.Named) continue;
-                Kingdom k = kv.Value.kingdom;
-                if (k == null || string.IsNullOrEmpty(k.name)) continue;
-                string stem = StripTitleSuffix(k.name);
-                if (!string.IsNullOrEmpty(stem) && ContainsCjk(stem) && !usedKingdom.Contains(stem))
-                {
-                    dk.Name = stem;
-                    dk.Named = true;
-                    usedKingdom.Add(stem);
-                    changed = true;
-                }
-            }
-            foreach (KeyValuePair<int, List<City>> kv in kingdomCities)
-            {
-                DeJureTitle dk = Kingdoms[kv.Key];
-                if (dk.Named) continue;
-                kv.Value.Sort(byPopDesc);
-                string chosen = PickCulturalTitleStem(kv.Value, TierKingdom, kv.Key + 701L, usedKingdom, dk.Cx, dk.Cy);
-                if (!string.IsNullOrEmpty(chosen))
-                {
-                    dk.Name = chosen;
-                    dk.Named = true;
-                    usedKingdom.Add(chosen);
-                    changed = true;
-                }
-            }
-
-            // 3. De Jure Empires (settled with >= 3 cities): capital Chinese name or Wanguo cultural empire stem!
-            foreach (KeyValuePair<int, City> kv in empireBestCapital)
-            {
-                DeJureTitle de = Empires[kv.Key];
-                if (de.Named) continue;
-                List<City> ec;
-                if (!empireCities.TryGetValue(kv.Key, out ec) || ec.Count < 3) continue;
-                Kingdom k = kv.Value.kingdom;
-                if (k == null || string.IsNullOrEmpty(k.name)) continue;
-                string stem = StripTitleSuffix(k.name);
-                if (!string.IsNullOrEmpty(stem) && ContainsCjk(stem) && !usedEmpire.Contains(stem))
-                {
-                    de.Name = stem;
-                    de.Named = true;
-                    usedEmpire.Add(stem);
-                    changed = true;
-                }
-            }
-            foreach (KeyValuePair<int, List<City>> kv in empireCities)
-            {
-                DeJureTitle de = Empires[kv.Key];
-                if (de.Named || kv.Value.Count < 3) continue;
-                kv.Value.Sort(byPopDesc);
-                string chosen = PickCulturalTitleStem(kv.Value, TierEmpire, kv.Key + 1103L, usedEmpire, de.Cx, de.Cy);
-                if (!string.IsNullOrEmpty(chosen))
-                {
-                    de.Name = chosen;
-                    de.Named = true;
-                    usedEmpire.Add(chosen);
-                    changed = true;
-                }
-            }
-
-            // 4. De Jure Hegemonies: named via cultural hegemony wordlist or strongest settled Empire inside each Hegemony!
-            HashSet<string> usedHeg = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            for (int h = 0; h < Hegemonies.Count; h++) if (Hegemonies[h].Named) usedHeg.Add(Hegemonies[h].Name);
-            for (int h = 0; h < Hegemonies.Count; h++)
-            {
-                DeJureTitle dh = Hegemonies[h];
-                if (dh.Named) continue;
-                int bestE = -1, bestZ = 0;
-                for (int e = 0; e < Empires.Count; e++)
-                {
-                    if (Empires[e].Parent == h && Empires[e].Named && Empires[e].ZoneCount > bestZ)
-                    {
-                        bestZ = Empires[e].ZoneCount;
-                        bestE = e;
-                    }
-                }
-                if (bestE >= 0)
-                {
-                    string stem = ContainsCjk(Empires[bestE].Name)
-                        ? DisambiguateWithDirection(Empires[bestE].Name, dh.Cx, dh.Cy, usedHeg)
-                        : CK3DynastySystem.GenerateCulturalDeJureStem(ResolveStyleForTitle(TierHegemony, h), TierHegemony, h + 1901L, usedHeg);
-                    if (!string.IsNullOrEmpty(stem))
-                    {
-                        dh.Name = stem;
-                        dh.Named = true;
-                        usedHeg.Add(stem);
-                        changed = true;
-                    }
-                }
-            }
-
-            return changed;
-        }
-
-        private static int ResolveStyleForCityList(List<City> sortedCities)
-        {
-            if (sortedCities != null)
-            {
-                for (int i = 0; i < sortedCities.Count; i++)
-                {
-                    City c = sortedCities[i];
-                    if (c == null || !c.isAlive()) continue;
-                    return CK3DynastySystem.GetOrAssignCultureNamingStyle(c.getCulture(), c.kingdom);
-                }
-            }
-            return CK3DynastySystem.StyleWestern;
-        }
-
-        private static int ResolveStyleForTitle(int tier, int idx)
-        {
-            List<City> cs = GetCitiesInDeJureTitle(tier, idx);
-            return ResolveStyleForCityList(cs);
-        }
-
-        private static string PickCulturalTitleStem(List<City> sortedCities, int tier, long seed, HashSet<string> used, float cx, float cy)
-        {
-            // Keep existing non-ASCII Chinese/custom city name for County/Duchy when unique
-            if (tier <= TierDuchy && sortedCities != null)
-            {
-                for (int i = 0; i < sortedCities.Count; i++)
-                {
-                    City c = sortedCities[i];
-                    if (c == null || string.IsNullOrEmpty(c.name)) continue;
-                    string stem = StripTitleSuffix(c.name);
-                    if (!string.IsNullOrEmpty(stem) && ContainsCjk(stem) && !used.Contains(stem))
-                        return stem;
-                }
-            }
-
-            // Otherwise generate an authentic Wanguo cultural stem matching the dominant culture of the region!
-            int style = ResolveStyleForCityList(sortedCities);
-            return CK3DynastySystem.GenerateCulturalDeJureStem(style, tier, seed, used);
-        }
-
-        /// <summary>
-        /// Smoothly upgrades any legacy ASCII-gibberish De Jure titles on loaded random worlds using Wanguo cultural wordlists.
-        /// Preserves all existing valid Chinese / custom historical names untouched.
-        /// </summary>
-        private static void SmoothAsciiDeJureNamesOnLoad()
-        {
-            if (!_ready || !TabletopConfig.Enabled) return;
-            try
-            {
-                SmoothAsciiTierList(Counties, TierCounty, 101L);
-                SmoothAsciiTierList(Marquessates, TierMarquessate, 211L);
-                SmoothAsciiTierList(Duchies, TierDuchy, 307L);
-                SmoothAsciiTierList(Kingdoms, TierKingdom, 701L);
-                SmoothAsciiTierList(Empires, TierEmpire, 1103L);
-                SmoothAsciiTierList(Hegemonies, TierHegemony, 1901L);
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning("[CK3TabletopMod] SmoothAsciiDeJureNamesOnLoad warning: " + ex.Message);
-            }
-        }
-
-        private static void SmoothAsciiTierList(List<DeJureTitle> list, int tier, long seedBase)
-        {
-            if (list == null || list.Count == 0) return;
-            bool anyAscii = false;
-            for (int i = 0; i < list.Count; i++)
-            {
-                if (list[i].Named && !string.IsNullOrEmpty(list[i].Name) && !ContainsCjk(list[i].Name))
-                {
-                    anyAscii = true;
-                    break;
-                }
-            }
-            if (!anyAscii) return;
-
-            HashSet<string> used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            for (int i = 0; i < list.Count; i++)
-            {
-                if (list[i].Named && ContainsCjk(list[i].Name)) used.Add(list[i].Name);
-            }
-            for (int i = 0; i < list.Count; i++)
-            {
-                DeJureTitle t = list[i];
-                if (!t.Named || string.IsNullOrEmpty(t.Name) || ContainsCjk(t.Name)) continue;
-                int style = ResolveStyleForTitle(tier, i);
-                string nm = CK3DynastySystem.GenerateCulturalDeJureStem(style, tier, seedBase + i, used);
-                if (!string.IsNullOrEmpty(nm)) t.Name = nm;
-            }
-        }
-
-        private static string PickUniqueCityStem(List<City> sortedCities, HashSet<string> used, float cx, float cy)
-        {
-            string fallback = string.Empty;
-            for (int i = 0; i < sortedCities.Count; i++)
-            {
-                City c = sortedCities[i];
-                if (c == null || string.IsNullOrEmpty(c.name)) continue;
-                string stem = StripTitleSuffix(c.name);
-                if (string.IsNullOrEmpty(stem)) continue;
-                if (string.IsNullOrEmpty(fallback)) fallback = stem;
-                if (!used.Contains(stem)) return stem;
-            }
-            return string.IsNullOrEmpty(fallback) ? string.Empty : DisambiguateWithDirection(fallback, cx, cy, used);
-        }
-
         private static bool AdvanceDrift(int years)
         {
             bool changed = false;
@@ -4042,8 +3494,8 @@ namespace CK3TabletopMod
             {
                 WorldLogAsset asset = AssetManager.world_log_library != null ? AssetManager.world_log_library.get("ck3_dejure_drift") : null;
                 if (asset == null) return;
-                string duchyName = duchy.Named ? ComposeTitle(duchy.Name, TierDuchy) : WildernessLabel();
-                string kingName = newKingdom.Named ? ComposeTitle(newKingdom.Name, TierKingdom) : WildernessLabel();
+                string duchyName = duchy.Named ? DisplayFor(duchy, TierDuchy) : WildernessLabel();
+                string kingName = newKingdom.Named ? DisplayFor(newKingdom, TierKingdom) : WildernessLabel();
                 new WorldLogMessage(asset, duchyName, kingName, holderName).add();
             }
             catch (Exception ex)

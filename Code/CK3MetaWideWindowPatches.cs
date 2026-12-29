@@ -1004,11 +1004,24 @@ namespace CK3TabletopMod
 
         private static void RenderReligionWideWindow(ReligionWindow win, ScrollWindow sw, Religion religion, bool preserveScroll)
         {
+            if (win == null || sw == null || religion == null || !religion.isAlive() ||
+                religion.isRekt() || SelectedMetas.selected_religion != religion) return;
             float savedScroll = (sw != null && sw.scrollRect != null) ? sw.scrollRect.verticalNormalizedPosition : 1f;
             RectTransform root = PrepareMetaRoot(sw);
             if (root == null) return;
 
             WanguoReligionRecord rec = CK3WanguoMetaSystem.GetOrCreateReligion(religion);
+            if (rec != null)
+            {
+                UnityAction refresh = () => RenderReligionWideWindow(win, sw, religion, true);
+                Page tab = Tabs(root, sw, religion.id, Page.Worship, refresh);
+                if (tab != Page.Overview)
+                {
+                    CK3FaithSystem.Build(root, religion, rec, refresh);
+                    FinalizeMetaLayout(sw, root, preserveScroll, savedScroll);
+                    return;
+                }
+            }
             int popCount = religion.units != null ? religion.units.Count : 0;
             int cityCount = religion.cities != null ? religion.cities.Count : 0;
             int bookCount = religion.books != null ? religion.books.count() : 0;

@@ -4,47 +4,6 @@ using UnityEngine;
 
 namespace CK3TabletopMod
 {
-    /// <summary>
-    /// One chronological record in a De Jure title's holder history (former & current holders).
-    /// </summary>
-    public sealed class TitleHistoryEntry
-    {
-        public int Year;
-        public long RealmId;
-        public string RealmName = string.Empty;
-        public string RulerName = string.Empty;
-        public string ReasonZh = string.Empty;
-        public string ReasonEn = string.Empty;
-    }
-
-    /// <summary>
-    /// One de jure title (county / duchy / kingdom / empire / hegemony) in the emergent CK3-style legal hierarchy.
-    /// </summary>
-    public sealed class DeJureTitle
-    {
-        public string Name = string.Empty;      // raw base name (never touches NanoObject.name!)
-        public bool Named;                      // false = "uncivilized wilderness" until a first realm settles here
-        public int Parent = -1;                 // county -> duchy, duchy -> kingdom, kingdom -> empire, empire -> hegemony
-        public int ZoneCount;                   // land zones (aggregated for upper tiers)
-        public float Cx;                        // centroid in zone coordinates
-        public float Cy;
-        public long HolderId;                   // WorldBox Kingdom.id that currently holds this De Jure title
-        public int HoldYears;                   // consecutive years held by HolderId (duchy drift at 60)
-        public int HolderSinceYear;             // world year when current holder took the title
-        public string HolderName = string.Empty;
-        public string HolderRulerName = string.Empty;
-        public int ControlPercent;              // 0..100% of this De Jure title controlled by top realm
-        public long TopControllerId;            // leading realm (even if below holding threshold)
-        public string TopControllerName = string.Empty;
-        public bool ExplicitHolder;             // true when explicitly Created / Usurped (sticky until usurped or holder falls to 0%)
-        public bool Destroyed;                  // true when explicitly Destroyed (vacant until Created again)
-        public string Display = string.Empty;   // cached composed display name
-        public int BuiltChildCount;             // For TierMarquessate: settled subordinate county count
-        public int TotalChildCount;             // For TierMarquessate: total subordinate county count
-        public bool IsEmergentReady;            // For TierMarquessate: true once TotalChildCount > 0 && BuiltChildCount >= TotalChildCount
-        public readonly List<TitleHistoryEntry> History = new List<TitleHistoryEntry>(8);
-    }
-
     public struct TitleClaimantInfo
     {
         public long RealmId;

@@ -95,6 +95,7 @@ namespace CK3TabletopMod
 
         private void OnDestroy()
         {
+            CK3Cavalry.OnUnload();
             if (_harmony != null)
             {
                 _harmony.UnpatchSelf();

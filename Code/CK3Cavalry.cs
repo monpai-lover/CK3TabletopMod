@@ -1,0 +1,404 @@
+using System;
+using System.Collections.Generic;
+using HarmonyLib;
+using UnityEngine;
+using Rules = CK3TabletopMod.CK3CavalryRules;
+
+namespace CK3TabletopMod
+{
+    /// <summary>
+    /// A warhorse is a separate WorldBox actor. While mounted, the rider keeps
+    /// control of pathfinding, orders, equipment, experience and faction.
+    /// </summary>
+    public static partial class CK3Cavalry
+    {
+        private const string HorseId = "ck3_warhorse";
+        private const string HorseKey = "ck3_cavalry_horse", OwnerKey = "ck3_cavalry_owner";
+        private const string MountedKey = "ck3_cavalry_riding", ReadyKey = "ck3_cavalry_ready";
+        private const string AutoKey = "ck3_cavalry_issued";
+        private static readonly Dictionary<long, Mount> Horses = new Dictionary<long, Mount>();
+        private static readonly Dictionary<long, Mount> Owners = new Dictionary<long, Mount>();
+        private static readonly List<Mount> Stable = new List<Mount>();
+        private static MapStats world;
+        private static int armyIndex;
+        private static double nextIssue;
+
+        private sealed class Mount
+        {
+            internal Actor Horse, Owner;
+            internal long HorseId, OwnerId;
+            internal bool Riding, Issued;
+            internal int HorseHealth, OwnerHealth;
+            internal Vector2 Position;
+            internal Rules.Run Run;
+            internal double ChangedAt = -100, HitAt = -100, StrikeAt = -100, DeathAt = -1;
+            internal double FollowAt, AgeAt;
+            internal float Speed;
+
+            internal bool Alive
+            {
+                get { return IsHorse(Horse) && Horse.id == HorseId && Horse.isAlive() && Horse.hasHealth(); }
+            }
+            internal bool HasOwner
+            {
+                get { return Living(Owner) && Owner.id == OwnerId; }
+            }
+        }
+
+        private static string L(string zh, string en) { return CK3InstitutionSystem.L(zh, en); }
+        private static double Now { get { return world != null ? world.world_time : 0; } }
+        private static bool Living(Actor a)
+        {
+            return a != null && a.data != null && a.asset != null && a.isAlive() && a.hasHealth();
+        }
+
+        private static bool Land(WorldTile tile)
+        {
+            if (tile == null || tile.Type == null) return false;
+            TileTypeBase type = tile.Type;
+            return type.ground && !type.liquid && !type.ocean && !type.block && !type.lava;
+        }
+
+        private static bool Grounded(Actor a)
+        {
+            return !a.isInsideSomething() && !a.isInAir() && !a.under_forces && a.position_height <= 0 &&
+                !a.is_immovable && !a.is_unconscious && !a.is_ai_frozen && Land(a.current_tile);
+        }
+
+        internal static bool Eligible(Actor a)
+        {
+            return Living(a) && !a.asset.is_boat && !a.asset.has_avatar_prefab && a.isAdult() &&
+                a.isSapient() && !IsHorse(a);
+        }
+
+        public static bool IsHorse(Actor a)
+        {
+            return a != null && a.data != null && a.asset != null && a.asset.id == HorseId;
+        }
+
+        private static Mount Assignment(Actor rider)
+        {
+            Mount m;
+            return rider != null && rider.data != null && Owners.TryGetValue(rider.id, out m) &&
+                m.Owner == rider && m.Alive && m.HasOwner ? m : null;
+        }
+
+        public static bool IsMounted(Actor rider)
+        {
+            Mount m = Assignment(rider);
+            return m != null && m.Riding;
+        }
+
+        public static Actor GetHorse(Actor rider)
+        {
+            Mount m = Assignment(rider);
+            return m != null ? m.Horse : null;
+        }
+
+        public static Actor GetRider(Actor horse)
+        {
+            Mount m;
+            return IsHorse(horse) && Horses.TryGetValue(horse.id, out m) && m.Horse == horse &&
+                m.Alive && m.HasOwner && m.Riding ? m.Owner : null;
+        }
+
+        public static int CountMounted(Kingdom kingdom)
+        {
+            if (kingdom == null) return 0;
+            int total = 0;
+            foreach (Mount m in Stable)
+                if (m.Riding && m.Alive && m.HasOwner && m.Owner.kingdom == kingdom) total++;
+            return total;
+        }
+
+        public static string Describe(Actor actor)
+        {
+            Mount m;
+            if (IsHorse(actor))
+            {
+                if (!Horses.TryGetValue(actor.id, out m) || !m.HasOwner) return L("无主战马", "Free warhorse");
+                return (m.Riding ? L("骑手 · ", "Rider · ") : L("马主 · ", "Owner · ")) + m.Owner.getName();
+            }
+            m = Assignment(actor);
+            if (m == null) return L("未配马", "No mount");
+            string state = !m.Riding ? L("已下马", "On foot") :
+                m.Run.Ready(Now) ? L("冲锋", "Charging") :
+                m.Run.ReadyAt > Now ? L("回气", "Recovering") : L("骑乘", "Mounted");
+            return state + " · " + m.Horse.getName() + " " + m.Horse.getHealth() + "/" + m.Horse.getMaxHealth();
+        }
+
+        public static void OnWorldCleared()
+        {
+            world = null;
+            Horses.Clear();
+            Owners.Clear();
+            Stable.Clear();
+            nextIssue = armyIndex = 0;
+        }
+
+        public static void OnWorldReady()
+        {
+            OnWorldCleared();
+            if (World.world == null || World.world.units == null || World.world.map_stats == null) return;
+            ActorAsset asset = EnsureHorseAsset();
+            if (asset == null) return;
+            world = World.world.map_stats;
+            nextIssue = Now + 2;
+            // The game's per-asset index is already populated after loading actors.
+            // This avoids scanning every person's custom data, even on a huge map.
+            foreach (Actor horse in asset.units)
+            {
+                if (!Living(horse) || !IsHorse(horse) || Horses.ContainsKey(horse.id)) continue;
+                Mount m = Track(horse);
+                long ownerId, horseId;
+                horse.data.get(OwnerKey, out ownerId, 0L);
+                Actor owner = ownerId > 0 ? World.world.units.get(ownerId) : null;
+                if (Eligible(owner))
+                {
+                    owner.data.get(HorseKey, out horseId, 0L);
+                    if (Rules.Matches(horse.id, owner.id, horseId, ownerId) && !Owners.ContainsKey(ownerId))
+                    {
+                        Bind(m, owner);
+                        horse.data.get(MountedKey, out m.Riding, false);
+                        m.Riding = m.Riding && CanMeet(m, owner);
+                        if (m.Riding) Seat(m);
+                        else horse.data.removeBool(MountedKey);
+                        continue;
+                    }
+                }
+                Unbind(m);
+            }
+        }
+
+        private static Mount Track(Actor horse)
+        {
+            Mount m = new Mount
+            {
+                Horse = horse, HorseId = horse.id, HorseHealth = horse.getHealth(),
+                Position = horse.current_position, AgeAt = Now + 1 + horse.id % 8
+            };
+            long ready;
+            horse.data.get(ReadyKey, out ready, 0L);
+            horse.data.get(AutoKey, out m.Issued, false);
+            m.Run.ReadyAt = Math.Min(Now + Rules.Recovery, ready / 1000.0);
+            Stable.Add(m);
+            Horses.Add(horse.id, m);
+            return m;
+        }
+
+        private static void Bind(Mount m, Actor rider)
+        {
+            m.Owner = rider;
+            m.OwnerId = rider.id;
+            m.OwnerHealth = rider.getHealth();
+            Owners[rider.id] = m;
+            rider.data.set(HorseKey, m.HorseId);
+            m.Horse.data.set(OwnerKey, m.OwnerId);
+        }
+
+        private static void Unbind(Mount m)
+        {
+            Mount current;
+            if (Owners.TryGetValue(m.OwnerId, out current) && current == m)
+            {
+                Owners.Remove(m.OwnerId);
+                if (m.HasOwner) m.Owner.data.removeLong(HorseKey);
+            }
+            if (IsHorse(m.Horse) && m.Horse.id == m.HorseId)
+            {
+                m.Horse.data.removeLong(OwnerKey);
+                m.Horse.data.removeBool(MountedKey);
+            }
+            m.Owner = null;
+            m.OwnerId = 0;
+            m.Riding = false;
+            m.Run.Interrupt();
+        }
+
+        private static bool CanMeet(Mount m, Actor rider)
+        {
+            return m.Alive && Grounded(m.Horse) && Grounded(rider) &&
+                (m.Horse.current_position - rider.current_position).sqrMagnitude <= Rules.Reach * Rules.Reach &&
+                (rider.current_tile == m.Horse.current_tile || rider.current_tile.isSameIsland(m.Horse.current_tile));
+        }
+
+        private static Mount Nearby(Actor rider)
+        {
+            Mount nearest = null;
+            float best = Rules.Reach * Rules.Reach;
+            foreach (Mount m in Stable)
+            {
+                if (m.Owner != null || !CanMeet(m, rider)) continue;
+                float squared = (rider.current_position - m.Horse.current_position).sqrMagnitude;
+                if (squared > best) continue;
+                best = squared;
+                nearest = m;
+            }
+            return nearest;
+        }
+
+        private static bool Ready(out string message)
+        {
+            message = L("请等待世界载入。", "Wait for the world to load.");
+            if (World.world == null || World.world.units == null || World.world.map_stats == null ||
+                CK3NativeEngine.IsActive || SmoothLoader.isLoading()) return false;
+            if (!ReferenceEquals(world, World.world.map_stats)) OnWorldReady();
+            if (world != null && AtlasReady) return true;
+            message = L("战马图集未载入。", "Warhorse sprites are unavailable.");
+            return false;
+        }
+
+        private static bool CanRide(Actor rider, out string message)
+        {
+            if (!Ready(out message)) return false;
+            if (!Eligible(rider) || !Grounded(rider))
+            {
+                message = L("请选择在陆地上行动自如的成年人物。", "Choose a mobile adult standing on land.");
+                return false;
+            }
+            return true;
+        }
+
+        private static WorldTile Beside(Actor rider)
+        {
+            WorldTile origin = rider.current_tile;
+            WorldTile[] tiles = origin.neighbours;
+            if (tiles != null)
+            {
+                foreach (WorldTile tile in tiles)
+                    if (Land(tile) && !tile.isOnFire() && origin.isSameIsland(tile)) return tile;
+            }
+            return origin;
+        }
+
+        private static Mount Spawn(WorldTile tile, bool issued, out string message)
+        {
+            message = L("请选择安全的陆地。", "Choose safe ground.");
+            if (!Land(tile) || tile.isOnFire()) return null;
+            if (Stable.Count >= (issued ? Rules.AutoLimit : Rules.WorldLimit))
+            {
+                message = L("马厩已满，请选用附近的闲马。", "The stables are full. Choose a free horse nearby.");
+                return null;
+            }
+            Actor horse = World.world.units.spawnNewUnit(HorseId, tile, false, false, 0f, null, false, true);
+            if (!Living(horse))
+            {
+                message = L("无法牵出战马。", "Could not bring out a warhorse.");
+                return null;
+            }
+            horse.setName(L("战马", "Warhorse") + " " + horse.id, false);
+            Mount m = Track(horse);
+            m.Issued = issued;
+            if (issued) horse.data.set(AutoKey, true);
+            message = L("战马已到，附近人物可以上马。", "A nearby rider can now mount this horse.");
+            return m;
+        }
+
+        public static bool TrySpawn(WorldTile tile, out string message)
+        {
+            return Ready(out message) && Spawn(tile, false, out message) != null;
+        }
+
+        public static bool TrySummon(Actor rider, out string message)
+        {
+            if (!CanRide(rider, out message)) return false;
+            Mount m = Assignment(rider);
+            if (m != null)
+            {
+                message = L("此人已有坐骑。", "This rider already has a horse.");
+                if (m.Riding || CanMeet(m, rider) || !Grounded(m.Horse)) return false;
+                // Recall preserves the same animal, its health and its cooldown.
+                if (rider.has_attack_target || m.Horse.has_attack_target)
+                {
+                    message = L("战斗中无法召回远处的战马。", "Cannot recall a distant horse in combat.");
+                    return false;
+                }
+                m.Horse.stopMovement();
+                m.Horse.setCurrentTilePosition(Beside(rider));
+                m.Position = m.Horse.current_position;
+                message = L("已召回坐骑。", "Your horse has returned.");
+                return true;
+            }
+            m = Nearby(rider) ?? Spawn(Beside(rider), false, out message);
+            if (m == null) return false;
+            Bind(m, rider);
+            message = L("战马已配给此人。", "The horse is assigned to this rider.");
+            return true;
+        }
+
+        public static bool TryToggle(Actor rider, out string message)
+        {
+            if (IsMounted(rider)) return TryDismount(rider, out message);
+            if (!CanRide(rider, out message)) return false;
+            Mount m = Assignment(rider);
+            if ((m == null || !CanMeet(m, rider)) && !TrySummon(rider, out message)) return false;
+            return TryMount(rider, out message);
+        }
+
+        public static bool TryMount(Actor rider, out string message)
+        {
+            if (!CanRide(rider, out message)) return false;
+            Mount m = Assignment(rider) ?? Nearby(rider);
+            if (m == null || !CanMeet(m, rider))
+            {
+                message = L("附近没有可骑的战马。", "No available horse within reach.");
+                return false;
+            }
+            if (m.Riding)
+            {
+                message = L("已在马背上。", "Already mounted.");
+                return false;
+            }
+            if (m.Owner == null) Bind(m, rider);
+            SetMounted(m, true);
+            message = L("已上马。直线助跑三格后，正面近战命中可击飞敌军步兵。", "Mounted. Ride forward three tiles and hit enemy infantry head-on to launch them.");
+            return true;
+        }
+
+        public static bool TryDismount(Actor rider, out string message)
+        {
+            if (!Ready(out message)) return false;
+            Mount m = Assignment(rider);
+            if (m == null || !m.Riding)
+            {
+                message = L("此人没有骑马。", "This person is on foot.");
+                return false;
+            }
+            SetMounted(m, false);
+            // Manual orders take precedence over future automatic musters.
+            m.Issued = false;
+            m.Horse.data.removeBool(AutoKey);
+            message = L("已下马，战马会跟随主人。", "Dismounted. The horse will follow its owner.");
+            return true;
+        }
+
+        private static void SetMounted(Mount m, bool ride)
+        {
+            m.Riding = ride;
+            m.Horse.data.set(MountedKey, ride);
+            m.ChangedAt = Now;
+            m.StrikeAt = m.HitAt = -100;
+            m.Speed = 0;
+            m.Run.Interrupt();
+            if (ride)
+            {
+                m.Horse.stopMovement();
+                Seat(m);
+            }
+            else
+            {
+                m.Position = m.Horse.current_position;
+                m.FollowAt = Now + Rules.MountTime;
+            }
+        }
+
+        private static void Seat(Mount m)
+        {
+            Actor horse = m.Horse, rider = m.Owner;
+            horse.setCurrentTile(rider.current_tile);
+            horse.current_position = rider.current_position;
+            horse.setFlip(rider.flip);
+            m.Position = rider.current_position;
+        }
+    }
+}

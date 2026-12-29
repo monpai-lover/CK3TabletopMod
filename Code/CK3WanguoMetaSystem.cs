@@ -2592,12 +2592,9 @@ namespace CK3TabletopMod
                         }
                     }
                 }
-                if (best != null)
-                {
-                    holy = best;
-                    rec.HolyCityId = best.id;
-                    rec.HolyCityName = best.name ?? string.Empty;
-                }
+                holy = best;
+                rec.HolyCityId = best != null ? best.id : 0L;
+                rec.HolyCityName = best != null ? best.name ?? string.Empty : string.Empty;
             }
             else
             {
@@ -2620,39 +2617,37 @@ namespace CK3TabletopMod
                     }
                 }
             }
-            if (seeK != null)
-            {
-                rec.SeeRealmId = seeK.id;
-                rec.SeeRealmName = seeK.name ?? rec.SeeRealmName;
-            }
+            rec.SeeRealmId = seeK != null ? seeK.id : 0L;
+            rec.SeeRealmName = seeK != null ? seeK.name ?? string.Empty : string.Empty;
 
             // 3. Religious Head (live actor: keep current if alive, else elect wise elder / leader / king in See)
             Actor curHead = CK3DynastySystem.TryFindLiveActor(rec.HeadActorId);
-            if (curHead != null && curHead.isAlive())
+            if (EligibleHead(curHead, r))
             {
                 rec.HeadName = curHead.getName() ?? rec.HeadName;
                 return;
             }
 
             Actor elected = null;
-            if (holy != null && holy.isAlive() && holy.leader != null && holy.leader.isAlive() && !holy.leader.isKing())
+            if (holy != null && holy.isAlive() && EligibleHead(holy.leader, r) && !holy.leader.isKing())
             {
                 elected = holy.leader;
             }
             if (elected == null && r.units != null && r.units.Count > 0)
             {
                 int bestScore = -1;
-                int limit = Math.Min(r.units.Count, 80);
-                for (int i = 0; i < limit; i++)
+                int limit = r.units.Count;
+                // Sample up to 80, extending the search only when no eligible adult was found.
+                for (int i = 0; i < limit && (i < 80 || elected == null); i++)
                 {
                     Actor u = r.units[i];
-                    if (u == null || !u.isAlive() || !u.isAdult()) continue;
+                    if (!EligibleHead(u, r)) continue;
                     int sc = u.intelligence * 3 + u.diplomacy * 2 + (u.hasTrait("wise") ? 30 : 0) + Math.Min(40, u.getAge() / 2);
                     if (u.isCityLeader()) sc += 15;
                     if (sc > bestScore) { bestScore = sc; elected = u; }
                 }
             }
-            if (elected == null && seeK != null && seeK.hasKing() && seeK.king != null && seeK.king.isAlive())
+            if (elected == null && seeK != null && seeK.hasKing() && EligibleHead(seeK.king, r))
             {
                 elected = seeK.king;
             }
@@ -2669,6 +2664,16 @@ namespace CK3TabletopMod
                         rec.SeeRealmId);
                 }
             }
+            else
+            {
+                rec.HeadActorId = 0L;
+                rec.HeadName = string.Empty;
+            }
+        }
+
+        private static bool EligibleHead(Actor actor, Religion faith)
+        {
+            return actor != null && actor.isAlive() && actor.isAdult() && actor.religion == faith;
         }
 
         // A language keeps its grammar when borrowing a different writing system.

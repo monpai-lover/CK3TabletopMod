@@ -1,0 +1,240 @@
+using System;
+using System.Collections.Generic;
+using HarmonyLib;
+using UnityEngine;
+using Rules = CK3TabletopMod.CK3CavalryRules;
+
+namespace CK3TabletopMod
+{
+    public static partial class CK3Cavalry
+    {
+        [HarmonyPatch(typeof(ActorManager), nameof(ActorManager.update))]
+        private static class AdvanceHorses
+        {
+            private static void Postfix(ActorManager __instance, float pElapsed)
+            {
+                if (World.world == null || World.world.units != __instance || World.world.map_stats == null ||
+                    CK3NativeEngine.IsActive || SmoothLoader.isLoading()) return;
+                if (!ReferenceEquals(world, World.world.map_stats)) OnWorldReady();
+                if (world == null || pElapsed <= 0 || World.world.isPaused()) return;
+                double now = Now;
+                // Only the stable needs simulation work. Do this after WorldBox's
+                // movement workers have finished and before the next visible list.
+                for (int i = Stable.Count - 1; i >= 0; i--)
+                {
+                    Mount m = Stable[i];
+                    if (!m.Alive)
+                    {
+                        if (m.DeathAt < 0)
+                        {
+                            Unbind(m);
+                            m.DeathAt = now;
+                        }
+                        // Let the native death fade retain the last pose.
+                        if (IsHorse(m.Horse) && m.Horse.id == m.HorseId && now - m.DeathAt < 3) continue;
+                        Horses.Remove(m.HorseId);
+                        Stable.RemoveAt(i);
+                        continue;
+                    }
+                    UpdateHorse(m, pElapsed, now);
+                }
+
+                if (now < nextIssue || !AtlasReady || !TabletopConfig.Enabled || !TabletopConfig.EnableInstitutions) return;
+                nextIssue = now + 1.5;
+                IssueHorses();
+            }
+        }
+
+        private static void UpdateHorse(Mount m, float elapsed, double now)
+        {
+            Actor horse = m.Horse;
+            // Warhorses have no breeding or autonomous animal jobs. Preserve the
+            // world's old-age law using the same age check as the vanilla AI.
+            if (now >= m.AgeAt)
+            {
+                m.AgeAt = now + 8;
+                if (horse.checkNaturalDeath()) return;
+            }
+            if (m.Owner != null && (!m.HasOwner || !Eligible(m.Owner)))
+            {
+                Unbind(m);
+                if (horse.is_moving) horse.stopMovement();
+            }
+            if (m.Riding && (!Grounded(m.Owner) || !Grounded(horse)))
+            {
+                // A boat, magnet, building or external force must never pull the
+                // other actor along or leave a speed modifier on the rider.
+                SetMounted(m, false);
+                m.ChangedAt = -100;
+            }
+
+            if (horse.getHealth() < m.HorseHealth) m.HitAt = now;
+            m.HorseHealth = horse.getHealth();
+            if (m.Owner != null)
+            {
+                if (m.Riding && m.Owner.getHealth() < m.OwnerHealth) m.HitAt = now;
+                m.OwnerHealth = m.Owner.getHealth();
+            }
+
+            Actor moving = m.Riding ? m.Owner : horse;
+            Vector2 delta = moving.current_position - m.Position;
+            m.Speed = delta.magnitude / elapsed;
+            if (m.Riding)
+            {
+                if (now - m.ChangedAt >= Rules.MountTime)
+                    m.Run.Travel(delta.x, delta.y, elapsed, now);
+                Seat(m);
+                return;
+            }
+            m.Position = horse.current_position;
+            if (m.Owner == null || now < m.FollowAt) return;
+            m.FollowAt = now + .85 + (m.HorseId % 11) * .04;
+            Actor owner = m.Owner;
+            if (!Grounded(owner) || !Grounded(horse) || !horse.current_tile.isSameIsland(owner.current_tile)) return;
+            if (m.Issued && CanMeet(m, owner) && !owner.has_attack_target && owner.isWarrior())
+            {
+                SetMounted(m, true);
+                return;
+            }
+
+            float separation = (owner.current_position - horse.current_position).sqrMagnitude;
+            if (separation > 2.5f * 2.5f && separation <= 40 * 40)
+            {
+                // No direct interpolation across cliffs or water. Use the game's
+                // route planner, and do not restart an unchanged path every tick.
+                if (!horse.is_moving || horse.tile_target != owner.current_tile)
+                    horse.goTo(owner.current_tile, false, false, false, 6);
+            }
+            else if (separation < .65f * .65f && !horse.is_moving)
+            {
+                WorldTile aside = Beside(owner);
+                if (aside != horse.current_tile) horse.moveTo(aside);
+            }
+            else if (separation <= 1.8f * 1.8f && horse.is_moving)
+                horse.stopMovement();
+        }
+
+        private static void IssueHorses()
+        {
+            if (World.world.armies == null) return;
+            List<Army> armies = World.world.armies.list;
+            if (armies == null || armies.Count == 0) return;
+            // Round-robin, at most four formations examined and one new animal
+            // issued per interval. A dismounted soldier still owns their slot.
+            for (int i = 0; i < Math.Min(4, armies.Count); i++)
+            {
+                if (armyIndex >= armies.Count) armyIndex = 0;
+                Army army = armies[armyIndex++];
+                if (army == null || !army.isAlive() || army.units == null || army.units.Count < 4) continue;
+                Kingdom kingdom = army.getKingdom();
+                if (kingdom == null || !kingdom.isAlive() || !kingdom.isCiv()) continue;
+                KingdomInstitution government = CK3InstitutionSystem.GetInfo(kingdom);
+                WanguoCultureRecord culture = CK3WanguoMetaSystem.GetCultureForExchange(kingdom.getCulture());
+                bool steppe = (government != null && government.Gov == CK3InstitutionSystem.GovNomad) ||
+                    (culture != null && culture.EthosIdx == 4);
+                bool armored = culture != null && culture.Traditions != null &&
+                    Array.IndexOf(culture.Traditions, "铁甲重骑") >= 0;
+                int slots = Rules.Allowance(army.units.Count, steppe, armored);
+                Actor rider = null;
+                for (int k = 0; k < army.units.Count && slots > 0; ++k)
+                {
+                    Actor a = army.units[k];
+                    if (!Living(a)) continue;
+                    if (Assignment(a) != null) { slots--; continue; }
+                    if (rider == null && a.kingdom == kingdom && a.isWarrior() && a._attack_asset != null &&
+                        a.hasMeleeAttack() && !a.has_attack_target && Eligible(a) && Grounded(a))
+                        rider = a;
+                }
+                if (slots <= 0 || rider == null) continue;
+                // Never commandeer player-placed horses. Reuse loose army mounts
+                // first and stop issuing if many unclaimed mounts already exist.
+                int loose = 0;
+                Mount m = null;
+                foreach (Mount free in Stable)
+                {
+                    if (!free.Issued || free.Owner != null || !free.Alive || free.Horse.isFavorite()) continue;
+                    loose++;
+                    if (CanMeet(free, rider)) { m = free; break; }
+                }
+                if (m == null)
+                {
+                    if (loose >= 12 || Stable.Count >= Rules.AutoLimit) continue;
+                    string unused;
+                    m = Spawn(rider.current_tile, true, out unused);
+                    if (m == null) continue;
+                }
+                Bind(m, rider);
+                SetMounted(m, true);
+                return;
+            }
+        }
+
+        [HarmonyPatch(typeof(Actor), nameof(Actor.getMovementDelta))]
+        private static class MountedSpeed
+        {
+            // Scale the time budget BEFORE the native method subtracts distance
+            // already walked across recursive path segments. Includes possession.
+            private static void Prefix(Actor __instance, ref float pElapsed)
+            {
+                if (Owners.Count == 0) return;
+                Mount m = Assignment(__instance);
+                if (m == null || !m.Riding || Now - m.ChangedAt < Rules.MountTime ||
+                    !Grounded(__instance) || !Grounded(m.Horse)) return;
+                bool charge = __instance.has_attack_target && __instance._attack_asset != null &&
+                    __instance.hasMeleeAttack() && m.Run.Ready(Now);
+                pElapsed *= charge ? 1.95f : 1.55f;
+            }
+        }
+
+        [HarmonyPatch(typeof(MapBox), nameof(MapBox.applyAttack))]
+        private static class ChargeImpact
+        {
+            private struct Impact
+            {
+                internal Mount Mount;
+                internal int Health;
+            }
+
+            // Capture the pre-hit state. Native melee applies its own small
+            // knockback first, so checking under_forces only afterwards would
+            // discard valid charges. Secondary area hits do not repeat the shove.
+            private static void Prefix(AttackData pData, BaseSimObject pTargetToCheck, out Impact __state)
+            {
+                __state = default(Impact);
+                if (Owners.Count == 0 || pData.is_projectile || pData.attack_type != AttackType.Weapon ||
+                    (pData.target != null && pData.target != pTargetToCheck)) return;
+                Actor rider = pData.initiator as Actor;
+                Mount m = Assignment(rider);
+                if (m == null || !m.Riding || rider._attack_asset == null || !rider.hasMeleeAttack() ||
+                    !Grounded(rider) || !Grounded(m.Horse)) return;
+                m.StrikeAt = Now;
+                Actor target = pTargetToCheck as Actor;
+                if (!m.Run.Ready(Now) || !Eligible(target) || !Grounded(target) ||
+                    !target.asset.can_be_moved_by_powers || IsMounted(target) ||
+                    !(target.isWarrior() || target.army != null) ||
+                    target.kingdom == null || rider.kingdom == null || target.kingdom == rider.kingdom ||
+                    !rider.kingdom.isEnemy(target.kingdom)) return;
+                Vector2 direction = target.current_position - rider.current_position;
+                if (!m.Run.InLine(direction.x, direction.y, Now)) return;
+                __state.Mount = m;
+                __state.Health = target.getHealth();
+            }
+
+            private static void Postfix(Impact __state, BaseSimObject pTargetToCheck, AttackDataResult __result)
+            {
+                Mount m = __state.Mount;
+                if (m == null || __result.state != ApplyAttackState.Hit || !m.Riding || !m.Alive ||
+                    !m.HasOwner || !m.Run.Ready(Now)) return;
+                Actor target = pTargetToCheck as Actor;
+                if (target == null || target.data == null || target.getHealth() >= __state.Health) return;
+                Vector2 p = target.current_position;
+                // WorldBox calculateForce pushes AWAY from the second point.
+                // The native simulation handles global force scaling, gravity,
+                // walls, landing callbacks and the target's post-impact behavior.
+                target.calculateForce(p.x, p.y, p.x - m.Run.X, p.y - m.Run.Y, 4f, 1.15f, true);
+                m.Run.Spend(Now);
+                m.Horse.data.set(ReadyKey, (long)Math.Ceiling(m.Run.ReadyAt * 1000));
+            }
+        }
+    }
+}

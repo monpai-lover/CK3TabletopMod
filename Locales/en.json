@@ -1,4 +1,10 @@
 {
+  "ck3_warhorse": "Warhorse",
+  "ck3_spawn_horse": "Summon warhorse",
+  "ck3_spawn_horse Description": "Place a horse on land. Mount or dismount from a character sheet.",
+  "ck3_edit_borders": "Edit de jure borders",
+  "ck3_edit_borders Description": "Select a title on the map. Extend, trim, create or dissolve its territory.",
+  "ck3_court": "Court",
   "CK3TabletopGeneral": "CK3 3D Tabletop",
   "CK3TT_ENABLED": "Enable 3D Antique Tabletop",
   "CK3TT_ENABLED Description": "Toggle the 3D CK3 antique tabletop and perspective camera (Shortcut: F7)",

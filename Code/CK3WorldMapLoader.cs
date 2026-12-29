@@ -668,6 +668,7 @@ namespace CK3TabletopMod
 
                 int realmsSpawned = 0;
                 int citiesSpawned = 0;
+                var historicalSeats = new HashSet<int>();
                 bool zh = CK3InstitutionSystem.UseHanzi;
 
                 for (int i = 0; i < realmsArr.Count; i++)
@@ -731,6 +732,7 @@ namespace CK3TabletopMod
                         }
                     }
                     capital.setName(capCityName);
+                    CK3InstitutionSystem.RegisterHistoricalToponym(capital, historicalSeats);
                     ClaimNeighborZones(world, capital, capTile.zone, radiusZones: 1);
                     PopulateStarterCity(world, kingdom, capital, capTile, isCapital: true, tier: tier);
 
@@ -764,7 +766,11 @@ namespace CK3TabletopMod
                             pioneer.joinCity(subCity);
 
                             string subName = PickLocalizedName(co, zh);
-                            if (!string.IsNullOrEmpty(subName)) subCity.setName(subName);
+                            if (!string.IsNullOrEmpty(subName))
+                            {
+                                subCity.setName(subName);
+                                CK3InstitutionSystem.RegisterHistoricalToponym(subCity, historicalSeats);
+                            }
 
                             ClaimNeighborZones(world, subCity, cTile.zone, radiusZones: 1);
                             PopulateStarterCity(world, kingdom, subCity, cTile, isCapital: false, tier: tier);
@@ -777,6 +783,7 @@ namespace CK3TabletopMod
                 world.cities.checkLists();
                 ExpandHistoricalTerritoriesBFS(world);
 
+                CK3InstitutionSystem.FlushToMapStats();
                 CK3InstitutionSystem.NotifyExternalStateChanged();
                 Debug.Log(string.Format("[CK3TabletopMod] Spawned CK3 {0} bookmark: {1} historical realms, {2} cities.",
                     bookmarkId, realmsSpawned, citiesSpawned));

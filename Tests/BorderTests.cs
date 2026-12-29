@@ -1,0 +1,176 @@
+#if CK3_RULE_TESTS
+using System;
+using System.Collections.Generic;
+using System.Text;
+
+namespace CK3TabletopMod
+{
+    internal static class BorderTests
+    {
+        private static CK3DeJureRegister Map(int width, int height, params ushort[] cells)
+        {
+            var data = new CK3DeJureRegister(width, height, cells);
+            int count = 0;
+            foreach (ushort c in cells) count = Math.Max(count, c);
+            for (int t = 0; t < 6; t++)
+            {
+                for (int j = 0; j < count; j++)
+                    data.Titles[t].Add(new DeJureTitle { Parent = t == 5 ? -1 : j / 2, Name = t + "-" + j,
+                        Named = true, ToponymStyle = t, HolderId = 100 + j, HoldYears = 12 });
+                count = (count + 1) / 2;
+            }
+            Check.True(data.Rebuild(), "valid map");
+            return data;
+        }
+
+        private static CK3BorderPlan Plan(CK3DeJureRegister map, BorderTool op, int selected, int cell,
+            int tier = 0, int radius = 0, bool ok = true, Func<int, bool> land = null)
+        {
+            var edit = CK3BorderPlan.Prepare(map, op, tier, selected, cell, radius, land ?? (z => true), out string why);
+            Check.True(ok == (edit != null), "unexpected " + op + " result " + why);
+            Check.Equal(ok, string.IsNullOrEmpty(why), "failure feedback");
+            if (edit == null) return null;
+            Check.True(edit.Cells.Count > 0, "nonempty preview");
+            Check.True(edit.After.Rebuild(edit.After.Duchy), "all child-parent references and IDs valid");
+            return edit;
+        }
+
+        private static CK3DeJureRegister Reload(CK3DeJureRegister data)
+        {
+            var write = new StringBuilder();
+            data.WriteTitles(write);
+            var read = new CK3DeJureRegister(data.Width, data.Height);
+            Check.True(read.ReadTitles(write.ToString(), false, new List<string[]>(), new List<string[]>()), "read titles");
+            read.County = CK3DeJureRegister.Unpack(CK3DeJureRegister.Pack(data.County), data.County.Length);
+            Check.True(read.Rebuild(CK3DeJureRegister.Unpack(CK3DeJureRegister.Pack(data.Duchy), data.Duchy.Length)),
+                "county map agrees with duchy map");
+            Check.True(read.County.AsSpan().SequenceEqual(data.County), "no missing land");
+            Check.True(read.March.AsSpan().SequenceEqual(data.March), "no missing vassals");
+            var again = new StringBuilder();
+            read.WriteTitles(again);
+            Check.Equal(write.ToString(), again.ToString(), "title and parent round-trip");
+            return read;
+        }
+
+        internal static void Run()
+        {
+            var r = Map(6, 2, 1,1,1,2,2,2, 1,1,1,2,2,2);
+            r.Titles[0][0].ToponymStyle = -2;
+            r.Titles[0][0].Name = "白|水\n城";
+            var saved = Reload(r);
+            Check.Equal("白 水 城", saved.Titles[0][0].Name, "safe text");
+            Check.Equal(-2, saved.Titles[0][0].ToponymStyle, "manual lock saved");
+            Check.Equal(12, saved.Titles[5][0].ZoneCount, "upper areas");
+            Check.Equal(2.5f, saved.Titles[5][0].Cx, "upper centroid X");
+            Check.Equal(.5f, saved.Titles[1][0].Cy, "march centroid Y");
+            Check.Equal(2, saved.Titles[1][0].TotalChildCount, "built children");
+            var e = Plan(r, BorderTool.Extend, 0, 3);
+            Check.Equal(7, e.AreaAfter, "land expands");
+            Check.Equal(5, e.After.Titles[0][1].ZoneCount, "neighbor shrinks");
+            Check.Equal(6, r.Titles[0][0].ZoneCount, "preview does not edit live data");
+            Check.Equal(2, (int)r.County[3], "preview does not mutate map");
+            e.After.Titles[0][0].History.Add(new TitleHistoryEntry { Year = 1111 });
+            Check.Equal(0, r.Titles[0][0].History.Count, "independent history");
+            Plan(r, BorderTool.Extend, 0, 5, ok:false);
+            Plan(r, BorderTool.Extend, 0, 0, ok:false);
+            Plan(r, BorderTool.Extend, 48, 3, ok:false);
+            Plan(r, BorderTool.Extend, 0, 3, ok:false, land: z => false);
+            Plan(r, BorderTool.Trim, 0, 5, ok:false);
+            Plan(r, BorderTool.Found, -1, -1, ok:false);
+            Plan(r, BorderTool.Found, -1, 1, radius:6, ok:false);
+            Plan(r, BorderTool.Inspect, 0, 0, ok:false);
+            var trimmed = Plan(r, BorderTool.Trim, 0, 2).After;
+            Check.Equal(-1, trimmed.At(5, 2), "trim releases whole ancestry");
+            Check.Equal(5, trimmed.Titles[0][0].ZoneCount, "trim");
+            var split = Plan(r, BorderTool.Found, -1, 0);
+            Check.Equal(2, split.Selected, "new ID");
+            Check.Equal(1, split.Created, "no duplicate hierarchy");
+            Check.Equal(0, split.After.Titles[0][2].Parent, "sibling keeps parent");
+            Check.Equal(3, split.After.Titles[1][0].TotalChildCount, "new direct vassal");
+            Plan(split.After, BorderTool.Trim, 2, 0, ok:false);
+            Plan(split.After, BorderTool.Extend, 0, 0, ok:false);
+            var combined = Plan(split.After, BorderTool.Merge, 0, 0);
+            Check.True(combined.After.County.AsSpan().SequenceEqual(r.County), "recover original ownership");
+            Check.True(!combined.After.Active(0,2), "no ghost territory");
+            Check.Equal(0L, combined.After.Titles[0][2].HolderId, "retired titles have no holder");
+            Check.Equal(1, combined.Retired, "one retired ID");
+            var removed = Plan(r, BorderTool.Erase, 0, 1);
+            Check.Equal(-1, removed.Selected, "erased deselects");
+            Check.Equal(1, removed.After.At(0,3), "unaffected ID never shifts");
+            Check.Equal(6, removed.After.Titles[5][0].ZoneCount, "areas propagate");
+            var replacement = Plan(Reload(removed.After), BorderTool.Found, -1, 2);
+            Check.Equal(2, replacement.Selected, "retired IDs never reused");
+
+            var islands = Map(6, 1, 1,1,0,0,0,0);
+            var founded = Plan(islands, BorderTool.Found, -1, 5, radius:3, land:z => z != 3);
+            Check.Equal(6, founded.Created, "new island has a full chain");
+            Check.Equal(2, founded.Cells.Count, "brush stops at water");
+            Check.True(founded.After.At(5,5) != islands.At(5,0), "no cross-sea attachment");
+            Plan(founded.After, BorderTool.Merge, 0, 5, ok:false);
+            Plan(islands, BorderTool.Found, -1, 4, 1, ok:false);
+            Plan(islands, BorderTool.Trim, 0, 1, 1, ok:false);
+            var narrow = Map(5,1, 1,1,1,1,1);
+            Plan(narrow, BorderTool.Trim, 0, 2, ok:false);
+            Plan(narrow, BorderTool.Found, -1, 2, ok:false);
+            var higher = Map(8,1, 1,1,2,2,3,3,4,4);
+            var take = Plan(higher, BorderTool.Extend, 0, 4, 1);
+            Check.Equal(2, take.Cells.Count, "higher adjustments transfer an entire subordinate");
+            Check.Equal(0, take.After.At(1, 5), "march transfer");
+            Check.Equal(2, take.After.At(0, 5), "county ID retained");
+            Check.Equal(6, take.After.Titles[1][0].ZoneCount, "new march area");
+            var give = Plan(take.After, BorderTool.Trim, 0, 5, 1);
+            Check.True(give.After.March.AsSpan().SequenceEqual(higher.March), "trim cedes to touching neighbor");
+            Check.Equal(1, give.Recipient, "recipient named");
+            var divided = Plan(higher, BorderTool.Found, -1, 3, 1);
+            Check.Equal(2, divided.After.At(1, 2), "march split");
+            var merged = Plan(higher, BorderTool.Merge, 0, 7, 1);
+            Check.Equal(0, merged.After.At(1, 7), "merge children");
+            Check.Equal(4, merged.After.Titles[1][0].TotalChildCount, "merge child count");
+            var voided = Plan(higher, BorderTool.Erase, 0, 0, 5);
+            Check.Equal(10, voided.Retired, "all descendants retired");
+            Check.Equal(0, Reload(voided.After).Titles[5][0].ZoneCount, "blank map survives reload");
+            Check.Equal(6, Plan(voided.After, BorderTool.Found, -1, 3).Created, "can recolonize blank map");
+
+            var thirtyTwo = new ushort[64];
+            for (int i = 0; i < 64; i++) thirtyTwo[i] = (ushort)(i/2+1);
+            var wide = Map(64,1, thirtyTwo);
+            for (int tier = 0; tier < 6; tier++)
+            {
+                var splitLevel = Plan(wide, BorderTool.Found, -1, 0, tier);
+                Check.Equal(1 << tier, splitLevel.AreaAfter, "correct transfer size at tier " + tier);
+                Reload(splitLevel.After);
+            }
+            var moved = Map(6,2, 2,2,2,1,1,1, 2,2,2,1,1,1);
+            moved.InheritManualNames(saved);
+            Check.Equal(-2, moved.Titles[0][1].ToponymStyle, "manual name follows overlap");
+            Check.Equal("白 水 城", moved.Titles[0][1].Name, "manual base kept");
+            Check.Equal(0, moved.Titles[0][0].ToponymStyle, "unrelated title unchanged");
+
+            var big = new ushort[150000];
+            big[0] = big[big.Length-1] = ushort.MaxValue;
+            Check.True(CK3DeJureRegister.Unpack(CK3DeJureRegister.Pack(big), big.Length).AsSpan().SequenceEqual(big), "long RLE runs");
+            Check.True(CK3DeJureRegister.Unpack("garbage", 1) == null, "invalid base64");
+            Check.True(CK3DeJureRegister.Unpack("AQAAAA==", 1) == null, "zero-length run");
+            Check.True(CK3DeJureRegister.Unpack("AQACAA==", 1) == null, "run overflow");
+            Check.True(CK3DeJureRegister.Unpack("AQABAA==", 2) == null, "truncated map");
+            Check.True(CK3DeJureRegister.Unpack("AQABAAE=", 1) == null, "trailing byte");
+            Check.True(!saved.Copy().Rebuild(new ushort[12]), "conflicting maps");
+            var bad = saved.Copy();
+            bad.Titles[0][0].Parent = 9;
+            Check.True(!bad.Rebuild(), "invalid parent");
+            bad = saved.Copy();
+            bad.County[0] = 300;
+            Check.True(!bad.Rebuild(), "invalid ID");
+            var legacy = new CK3DeJureRegister(1,1);
+            var history = new List<string[]>();
+            var flags = new List<string[]>();
+            Check.True(legacy.ReadTitles("D|旧公|0|1|9|20\nK|旧王|0|1\nE|旧帝|0|1\nH|霸|-1|1\n" +
+                "M|旧侯|0|1|9|11|1\nTX|1|0|9|11|1\nTH|2|0|15|9|国|王|立\n",true,history,flags),"v5 titles");
+            Check.Equal(1, history.Count,"v5 histories");
+            Check.Equal(1, flags.Count,"v5 flags");
+            Check.Equal(20,legacy.Titles[2][0].HoldYears,"legacy holder years");
+            Check.True(legacy.Titles[1][0].IsEmergentReady,"legacy march status");
+        }
+    }
+}
+#endif

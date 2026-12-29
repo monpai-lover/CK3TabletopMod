@@ -37,6 +37,10 @@ namespace CK3TabletopMod
             Run("Writing", ScriptTests.Run);
             Run("Language", LanguageTests.Run);
             Run("Culture", CultureTests.Run);
+            Run("Faith", FaithTests.Run);
+            Run("Toponyms", ToponymTests.Run);
+            Run("Cavalry", CavalryTests.Run);
+            Run("De jure register and border tools", BorderTests.Run);
             Console.WriteLine($"All {Check.Count} checks passed.");
         }
     }

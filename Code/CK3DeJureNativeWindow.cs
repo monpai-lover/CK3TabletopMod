@@ -512,6 +512,7 @@ namespace CK3TabletopMod
             // 3. Name Customization & Map Focus Strip
             // =================================================================
             RectTransform nameCard = CreateNativeBox(_contentRoot, 4, 3);
+            CK3FolioUI.Body(nameCard, CK3InstitutionSystem.DescribeToponyms(tier, idx), ColCream, 7);
             RectTransform renameRow = CreateHRow(nameCard, 3f);
             InputField nameInput = CreateInputField(renameRow, t.Named ? t.Name : string.Empty, 16f);
             CreateButton(renameRow, CK3InstitutionSystem.L("改名", "Rename"), 34f, 16f, () =>

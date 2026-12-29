@@ -12,5 +12,10 @@
     <Compile Include="../Code/CK3LanguageSchoolLedger.cs" />
     <Compile Include="../Code/CK3ScriptWorkshopEdition.cs" />
     <Compile Include="../Code/CK3CultureExchangeRules.cs" />
+    <Compile Include="../Code/CK3DeJureRegister.cs" />
+    <Compile Include="../Code/CK3ToponymRules.cs" />
+    <Compile Include="../Code/CK3FaithRules.cs" />
+    <Compile Include="../Code/CK3CavalryRules.cs" />
+    <Compile Include="../Code/CK3BorderRules.cs" />
   </ItemGroup>
 </Project>
