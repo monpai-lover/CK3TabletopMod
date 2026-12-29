@@ -18,6 +18,7 @@ namespace CK3TabletopMod
                 if (!CurrentWorld) OnWorldReady();
                 if (world == null || pElapsed <= 0 || World.world.isPaused()) return;
                 double now = Now;
+                if (Launches.Count > 0 && launchTime != now) Launches.Clear();
                 // Only the stable needs simulation work. Do this after WorldBox's
                 // movement workers have finished and before the next visible list.
                 for (int i = Stable.Count - 1; i >= 0; i--)
@@ -362,6 +363,33 @@ namespace CK3TabletopMod
             }
         }
 
+        // During a melee batch the victim is still at ground height. A later
+        // weapon hit can overwrite the launch before the first velocity step.
+        private static readonly Dictionary<long, Launch> Launches = new Dictionary<long, Launch>();
+        private static double launchTime;
+
+        private struct Launch
+        {
+            internal Actor Target;
+            internal ActorData Data;
+            internal WorldTile Tile;
+            internal Vector2 Origin;
+            internal Vector3 Velocity;
+
+            internal bool AtOrigin(Actor a)
+            {
+                return ReferenceEquals(a, Target) && ReferenceEquals(a.data, Data) &&
+                    a.current_tile == Tile && a.current_position.x == Origin.x && a.current_position.y == Origin.y &&
+                    a.under_forces && a.position_height == 0 && Living(a) && OnLand(a) && units.get(a.id) == a;
+            }
+
+            internal bool Unchanged(Actor a)
+            {
+                return a.velocity_speed == Velocity.z && a.velocity.z == Velocity.z &&
+                    a.velocity.x == Velocity.x && a.velocity.y == Velocity.y;
+            }
+        }
+
         [HarmonyPatch(typeof(MapBox), nameof(MapBox.applyAttack))]
         private static class ChargeImpact
         {
@@ -370,7 +398,7 @@ namespace CK3TabletopMod
                 internal Mount Mount;
                 internal ActorData Target;
                 internal int Health;
-                internal float X, Y;
+                internal float X, Y, NativePush;
             }
 
             // Capture the pre-hit state. Native melee applies its own small
@@ -379,9 +407,18 @@ namespace CK3TabletopMod
             private static void Prefix(AttackData pData, BaseSimObject pTargetToCheck, out Impact __state)
             {
                 __state = default(Impact);
-                if (Owners.Count == 0 || CK3MapReplaySystem.IsReplaying ||
-                    pData.is_projectile || pData.attack_type != AttackType.Weapon ||
-                    (pData.target != null && pData.target != pTargetToCheck)) return;
+                if ((Owners.Count == 0 && Launches.Count == 0) || pData.attack_type != AttackType.Weapon ||
+                    CK3MapReplaySystem.IsReplaying || CK3NativeEngine.IsActive) return;
+                Actor target = pTargetToCheck as Actor;
+                Launch launch;
+                if (Launches.Count > 0 && launchTime == Now && pData.knockback > 0 && target != null &&
+                    target.data != null && Launches.TryGetValue(target.id, out launch) && CurrentWorld &&
+                    !World.world.isPaused() && launch.AtOrigin(target) && launch.Unchanged(target))
+                {
+                    __state.Target = target.data;
+                    __state.NativePush = pData.knockback * .5f * SimGlobals.m.unit_force_multiplier;
+                }
+                if (pData.is_projectile || (pData.target != null && pData.target != pTargetToCheck)) return;
                 Actor rider = pData.initiator as Actor;
                 Mount m = Assignment(rider);
                 if (m == null || !m.Riding) return;
@@ -394,7 +431,6 @@ namespace CK3TabletopMod
                 double now = Now;
                 if (now - m.ChangedAt < Rules.MountTime || now - m.ImpactAt < Rules.ImpactTime ||
                     now - m.StrikeAt < Rules.StrikeTime || World.world.isPaused()) return;
-                Actor target = pTargetToCheck as Actor;
                 Rules.Run run = m.Run;
                 // A strike, including a parried one, ends this run. Keep a local
                 // copy in case movement and attack fell in the same engine tick.
@@ -411,7 +447,7 @@ namespace CK3TabletopMod
                 if (Separated(m, (float)(now - m.SampleAt))) return;
                 if (last.sqrMagnitude > 0)
                     run.Travel(last.x, last.y, (float)(now - m.SampleAt), now);
-                if (!run.InLine(direction.x, direction.y, now)) return;
+                if (!run.InLineAtImpact(direction.x, direction.y, now, m.SampleAt, World.world.elapsed)) return;
                 __state.Mount = m;
                 __state.Target = target.data;
                 __state.Health = target.getHealth();
@@ -421,11 +457,24 @@ namespace CK3TabletopMod
 
             private static void Postfix(Impact __state, BaseSimObject pTargetToCheck, AttackDataResult __result)
             {
-                Mount m = __state.Mount;
-                if (m == null || __result.state != ApplyAttackState.Hit || !m.Riding || !m.Alive ||
-                    !m.HasOwner || Now < m.Run.ReadyAt) return;
+                if (__state.Target == null || __result.state != ApplyAttackState.Hit || !CurrentWorld ||
+                    CK3MapReplaySystem.IsReplaying || CK3NativeEngine.IsActive || World.world.isPaused()) return;
                 Actor target = pTargetToCheck as Actor;
-                if (target == null || target.asset == null || !ReferenceEquals(target.data, __state.Target) ||
+                if (target == null || target.asset == null || !ReferenceEquals(target.data, __state.Target)) return;
+                if (__state.NativePush > 0)
+                {
+                    // Only undo the ordinary half-strength shove applied by
+                    // ActorTool to a survivor. Do not repeat damage or cooldown.
+                    Launch launch;
+                    if (launchTime != Now || !Launches.TryGetValue(target.id, out launch) || !launch.AtOrigin(target)) return;
+                    Vector3 v = launch.Velocity, next = target.velocity;
+                    if (target.velocity_speed == __state.NativePush && next.z == __state.NativePush &&
+                        Rules.WeakerPush(v.x, v.y, v.z, next.x, next.y, next.z))
+                        target.addForce(v.x, v.y, v.z, true, false);
+                    return;
+                }
+                Mount m = __state.Mount;
+                if (m == null || !m.Riding || !m.Alive || !m.HasOwner || Now < m.Run.ReadyAt ||
                     target.getHealth() >= __state.Health) return;
                 Vector2 p = target.current_position;
                 // WorldBox calculateForce pushes AWAY from the second point.
@@ -435,6 +484,13 @@ namespace CK3TabletopMod
                 Rules.Launch(target.asset.update_z, World.world.elapsed, World.world.fixed_delta_time,
                     Config.time_scale_asset.multiplier, out direction, out height);
                 target.calculateForce(p.x, p.y, p.x - __state.X, p.y - __state.Y, direction, height, true);
+                if (target.under_forces && target.position_height == 0 && Living(target))
+                {
+                    if (launchTime != Now) Launches.Clear();
+                    launchTime = Now;
+                    Launches[target.id] = new Launch { Target = target, Data = target.data,
+                        Tile = target.current_tile, Origin = p, Velocity = target.velocity };
+                }
                 m.ImpactAt = Now;
                 m.Motion.Aim(__state.X);
                 m.Run.Spend(Now);

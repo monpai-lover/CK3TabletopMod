@@ -248,6 +248,14 @@ namespace CK3TabletopMod
             direction = 10.5f / (height * Math.Max(2 * lift, height));
         }
 
+        // Actor.updateVelocity multiplies horizontal velocity by the initial
+        // lift. Keep a fresh launch only against a weaker, non-opposing push.
+        internal static bool WeakerPush(float x, float y, float lift, float nextX, float nextY, float nextLift)
+        {
+            return nextLift > 0 && nextLift < lift && x * nextX + y * nextY >= 0 &&
+                (nextX * nextX + nextY * nextY) * nextLift * nextLift < (x * x + y * y) * lift * lift;
+        }
+
         // Track actual, reasonably straight ground travel in tiles. Stops, sharp turns,
         // external forces and teleports cannot bank an impulse for a later attack.
         internal struct Run
@@ -312,6 +320,16 @@ namespace CK3TabletopMod
             internal bool InLine(float dx, float dy, double now)
             {
                 return Ready(now) && dx * dx + dy * dy <= MaxImpactReach * MaxImpactReach && Forward(dx, dy);
+            }
+
+            internal bool InLineAtImpact(float dx, float dy, double now, double sampledAt, float elapsed)
+            {
+                // WorldBox advances the clock before testing melee, then moves
+                // actors. At high speed that one tick can exceed the .21 s grace.
+                // Only a full stride in the immediately preceding sample qualifies.
+                if (now != sampledAt && !(now > sampledAt && elapsed > 0 &&
+                    Math.Abs(now - sampledAt - elapsed) <= 1e-5)) return false;
+                return InLine(dx, dy, lastStep == sampledAt ? sampledAt : now);
             }
 
             internal void Spend(double now)

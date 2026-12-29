@@ -200,6 +200,7 @@ namespace CK3TabletopMod
             Horses.Clear();
             Owners.Clear();
             Stable.Clear();
+            Launches.Clear();
             QuotaRows.Clear();
             nextIssue = armyIndex = armySweep = 0;
         }

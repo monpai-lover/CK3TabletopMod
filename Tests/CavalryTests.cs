@@ -156,12 +156,41 @@ namespace CK3TabletopMod
             }
         }
 
+        private static void CheckImpactTiming()
+        {
+            Check.True(Rules.WeakerPush(2.4f, 0, 2.05f, .75f, 0, .75f), "A lighter push can mask a fresh launch");
+            Check.True(Rules.WeakerPush(0, -2.4f, 2.05f, .4f, -.6f, .75f), "Oblique push while heading south");
+            Check.True(!Rules.WeakerPush(2.4f, 0, 2.05f, -.75f, 0, .75f), "Preserve an opposing force");
+            Check.True(!Rules.WeakerPush(2.4f, 0, 2.05f, .75f, 0, 2.1f), "Preserve stronger lift");
+            Check.True(!Rules.WeakerPush(2.4f, 0, 2.05f, 3, 0, 2), "Preserve stronger horizontal motion");
+            Check.True(!Rules.WeakerPush(2.4f, 0, 2.05f, 0, 0, 0), "Do not resurrect a cancelled force");
+            var run = new Rules.Run();
+            run.Travel(1.5f, 0, .3f, 100);
+            Check.True(!run.InLineAtImpact(1, 0, 100.3, 100, .3f), "Fast ticks still require three tiles");
+            run.Travel(1.5f, 0, .3f, 100.3);
+            Check.True(run.InLineAtImpact(1, 0, 100.3, 100.3, .3f), "Attack in the movement tick");
+            Check.True(run.InLineAtImpact(1, 0, 100.6, 100.3, .3f), "Fast AI attack before the next movement");
+            Check.True(run.InLineAtImpact(1, 0, 101.1, 100.3, .8f), "Switch to a longer simulation step");
+            Check.True(!run.Ready(100.6), "The AI timing exception does not extend the normal charge window");
+            Check.True(!run.InLineAtImpact(1, 0, 100.9, 100.3, .3f), "No charge across a skipped fast tick");
+            Check.True(!run.InLineAtImpact(1, 0, 100.34, 100.3, .02f), "No charge across a skipped normal tick");
+            Check.True(!run.InLineAtImpact(1, 0, 100.2, 100.3, .1f), "Reject backwards time");
+            Check.True(!run.InLineAtImpact(-1, 0, 100.6, 100.3, .3f), "No backwards contact at high speed");
+            Check.True(!run.InLineAtImpact(4, 0, 100.6, 100.3, .3f), "Fast ticks do not extend weapon reach");
+            var turned = run;
+            turned.Travel(0, 1.5f, .3f, 100.6);
+            Check.True(!turned.InLineAtImpact(0, 1, 100.9, 100.6, .3f), "A fast corner resets the approach");
+            run.Travel(0, 0, .3f, 100.6);
+            Check.True(!run.InLineAtImpact(1, 0, 100.9, 100.6, .3f), "A stationary tick always interrupts");
+        }
+
         internal static void Run()
         {
             CheckLiveries();
             CheckArchers();
             CheckPrintedOrders();
             CheckDismount();
+            CheckImpactTiming();
             Check.Equal(0, Rules.Allowance(3, true, true), "A tiny formation does not create mounts");
             Check.Equal(1, Rules.Allowance(4, false, false), "First ordinary squad");
             Check.Equal(2, Rules.Allowance(20, false, false), "One ordinary mount per ten");
