@@ -15,7 +15,7 @@ namespace CK3TabletopMod
         private const string HorseId = "ck3_warhorse";
         private const string HorseKey = "ck3_cavalry_horse", OwnerKey = "ck3_cavalry_owner";
         private const string MountedKey = "ck3_cavalry_riding", ReadyKey = "ck3_cavalry_ready";
-        private const string AutoKey = "ck3_cavalry_issued";
+        private const string AutoKey = "ck3_cavalry_issued", FootKey = "ck3_cavalry_stay_on_foot";
         private static readonly Dictionary<long, Mount> Horses = new Dictionary<long, Mount>();
         private static readonly Dictionary<long, Mount> Owners = new Dictionary<long, Mount>();
         private static readonly List<Mount> Stable = new List<Mount>();
@@ -24,12 +24,14 @@ namespace CK3TabletopMod
         private static readonly string[] NamesEn =
             { "Gale", "Frost", "Snowstep", "Heron", "Moonlight", "Mist", "Comet", "Dusk", "Dust", "Sunrise", "Cirrus", "Bell" };
         private static MapStats world;
-        private static int armyIndex;
+        private static ActorManager units;
+        private static int armyIndex, armySweep;
         private static double nextIssue;
 
         private sealed class Mount
         {
             internal Actor Horse, Owner;
+            internal ActorData HorseData, OwnerData;
             internal long HorseId, OwnerId;
             internal bool Riding, Issued, Pursuing;
             internal int HorseHealth, OwnerHealth;
@@ -43,13 +45,23 @@ namespace CK3TabletopMod
             internal WorldTile FollowTarget;
             internal double DamageAt = -100, HighlightAt = -100;
 
+            // ActorManager pools actor objects. A reused reference with a new
+            // ActorData record must never inherit orders or lose its save keys.
+            internal bool SameHorse
+            {
+                get { return IsHorse(Horse) && ReferenceEquals(Horse.data, HorseData) && Horse.id == HorseId; }
+            }
+            internal bool SameOwner
+            {
+                get { return Owner != null && OwnerData != null && ReferenceEquals(Owner.data, OwnerData) && Owner.id == OwnerId; }
+            }
             internal bool Alive
             {
-                get { return IsHorse(Horse) && Horse.id == HorseId && Horse.isAlive() && Horse.hasHealth(); }
+                get { return CurrentWorld && SameHorse && Horse.isAlive() && Horse.hasHealth() && units.get(HorseId) == Horse; }
             }
             internal bool HasOwner
             {
-                get { return Living(Owner) && Owner.id == OwnerId; }
+                get { return CurrentWorld && SameOwner && Living(Owner) && units.get(OwnerId) == Owner; }
             }
 
             internal bool Charging(double now)
@@ -66,6 +78,15 @@ namespace CK3TabletopMod
 
         private static string L(string zh, string en) { return CK3InstitutionSystem.L(zh, en); }
         private static double Now { get { return world != null ? world.world_time : 0; } }
+        private static bool CurrentWorld
+        {
+            get
+            {
+                MapBox map = World.world;
+                return world != null && !ReferenceEquals(map, null) && ReferenceEquals(world, map.map_stats) &&
+                    ReferenceEquals(units, map.units);
+            }
+        }
         private static bool Living(Actor a)
         {
             return a != null && a.data != null && a.asset != null && a.isAlive() && a.hasHealth();
@@ -151,7 +172,8 @@ namespace CK3TabletopMod
             Mount m;
             if (IsHorse(actor))
             {
-                if (!Horses.TryGetValue(actor.id, out m) || !m.HasOwner) return L("无主战马", "Free warhorse");
+                if (!Horses.TryGetValue(actor.id, out m) || m.Horse != actor || !m.Alive || !m.HasOwner)
+                    return L("无主战马", "Free warhorse");
                 return (m.Riding ? L("骑手 · ", "Rider · ") : L("马主 · ", "Owner · ")) + m.Owner.getName();
             }
             m = Assignment(actor);
@@ -166,10 +188,11 @@ namespace CK3TabletopMod
         public static void OnWorldCleared()
         {
             world = null;
+            units = null;
             Horses.Clear();
             Owners.Clear();
             Stable.Clear();
-            nextIssue = armyIndex = 0;
+            nextIssue = armyIndex = armySweep = 0;
         }
 
         public static void OnWorldReady()
@@ -179,6 +202,7 @@ namespace CK3TabletopMod
             ActorAsset asset = EnsureHorseAsset();
             if (asset == null) return;
             world = World.world.map_stats;
+            units = World.world.units;
             nextIssue = Now + 2;
             // The game's per-asset index is already populated after loading actors.
             // This avoids scanning every person's custom data, even on a huge map.
@@ -197,7 +221,10 @@ namespace CK3TabletopMod
                     {
                         Bind(m, owner);
                         horse.data.get(MountedKey, out m.Riding, false);
-                        m.Riding = m.Riding && AtlasReady && CanMeet(m, owner);
+                        bool stayOnFoot;
+                        owner.data.get(FootKey, out stayOnFoot, false);
+                        if (stayOnFoot) ManualOrder(m);
+                        m.Riding = !stayOnFoot && m.Riding && AtlasReady && CanMeet(m, owner);
                         if (m.Riding)
                         {
                             m.Motion.Right = owner.flip;
@@ -214,9 +241,18 @@ namespace CK3TabletopMod
 
         private static Mount Track(Actor horse)
         {
+            Mount previous;
+            if (Horses.TryGetValue(horse.id, out previous))
+            {
+                // A new spawn may reuse an ID while the old death pose fades.
+                if (previous.Horse == horse && previous.SameHorse) return previous;
+                Unbind(previous);
+                Stable.Remove(previous);
+                Horses.Remove(previous.HorseId);
+            }
             Mount m = new Mount
             {
-                Horse = horse, HorseId = horse.id, HorseHealth = horse.getHealth(),
+                Horse = horse, HorseData = horse.data, HorseId = horse.id, HorseHealth = horse.getHealth(),
                 Position = horse.current_position, SampleAt = Now, AgeAt = Now + 1 + horse.id % 8
             };
             m.Motion.Right = horse.flip;
@@ -232,6 +268,7 @@ namespace CK3TabletopMod
         private static void Bind(Mount m, Actor rider)
         {
             m.Owner = rider;
+            m.OwnerData = rider.data;
             m.OwnerId = rider.id;
             m.OwnerHealth = rider.getHealth();
             Owners[rider.id] = m;
@@ -245,14 +282,15 @@ namespace CK3TabletopMod
             if (Owners.TryGetValue(m.OwnerId, out current) && current == m)
             {
                 Owners.Remove(m.OwnerId);
-                if (m.HasOwner) m.Owner.data.removeLong(HorseKey);
+                if (m.SameOwner) m.OwnerData.removeLong(HorseKey);
             }
-            if (IsHorse(m.Horse) && m.Horse.id == m.HorseId)
+            if (m.SameHorse)
             {
                 m.Horse.data.removeLong(OwnerKey);
                 m.Horse.data.removeBool(MountedKey);
             }
             m.Owner = null;
+            m.OwnerData = null;
             m.OwnerId = 0;
             m.Riding = m.Pursuing = false;
             m.FollowScale = 1;
@@ -285,10 +323,15 @@ namespace CK3TabletopMod
 
         private static bool Ready(out string message)
         {
+            if (CK3MapReplaySystem.IsReplaying)
+            {
+                message = L("请先结束疆域回放。", "End the map replay before issuing orders.");
+                return false;
+            }
             message = L("请等待世界载入。", "Wait for the world to load.");
             if (World.world == null || World.world.units == null || World.world.map_stats == null ||
                 CK3NativeEngine.IsActive || SmoothLoader.isLoading()) return false;
-            if (!ReferenceEquals(world, World.world.map_stats)) OnWorldReady();
+            if (!CurrentWorld) OnWorldReady();
             if (world != null && AtlasReady) return true;
             message = L("战马图集未载入。", "Warhorse sprites are unavailable.");
             return false;
@@ -355,12 +398,17 @@ namespace CK3TabletopMod
         public static bool TrySpawn(WorldTile tile, out string message)
         {
             if (!Ready(out message)) return false;
+            if (tile == null || World.world.tiles_map == null || World.world.GetTile(tile.pos.x, tile.pos.y) != tile)
+            {
+                message = L("请在当前地图上选择陆地。", "Select land on the current map.");
+                return false;
+            }
             if (!TabletopConfig.EnableInstitutions)
             {
                 message = L("请先启用制度系统。", "Enable institutions first.");
                 return false;
             }
-            if (CK3LordPlaySystem.IsActive && (tile == null || tile.zone == null || tile.zone.city == null ||
+            if (CK3LordPlaySystem.IsActive && (tile.zone == null || tile.zone.city == null ||
                 tile.zone.city.kingdom == null || tile.zone.city.kingdom != CK3LordPlaySystem.GetPlayerKingdom()))
             {
                 message = L("只能在本国领土召唤战马。", "Choose land in your own realm to summon a warhorse.");
@@ -430,6 +478,7 @@ namespace CK3TabletopMod
             }
             if (m.Owner == null) Bind(m, rider);
             ManualOrder(m);
+            rider.data.removeBool(FootKey);
             SetMounted(m, true);
             message = L("已上马。直线助跑三格后，正面近战命中可击飞敌军步兵。", "Mounted. Ride forward three tiles and hit enemy infantry head-on to launch them.");
             return true;
@@ -446,6 +495,9 @@ namespace CK3TabletopMod
             }
             SetMounted(m, false);
             ManualOrder(m);
+            // Persist the order on the rider too. Losing the led horse must
+            // not make a later army muster undo a player's explicit dismount.
+            rider.data.set(FootKey, true);
             message = L("已下马，战马会跟随主人。", "Dismounted. The horse will follow its owner.");
             return true;
         }

@@ -14,8 +14,8 @@ namespace CK3TabletopMod
             private static void Postfix(ActorManager __instance, float pElapsed)
             {
                 if (World.world == null || World.world.units != __instance || World.world.map_stats == null ||
-                    CK3NativeEngine.IsActive || SmoothLoader.isLoading()) return;
-                if (!ReferenceEquals(world, World.world.map_stats)) OnWorldReady();
+                    CK3NativeEngine.IsActive || CK3MapReplaySystem.IsReplaying || SmoothLoader.isLoading()) return;
+                if (!CurrentWorld) OnWorldReady();
                 if (world == null || pElapsed <= 0 || World.world.isPaused()) return;
                 double now = Now;
                 // Only the stable needs simulation work. Do this after WorldBox's
@@ -31,10 +31,18 @@ namespace CK3TabletopMod
                             m.DeathAt = now;
                         }
                         // Let the native death fade retain the last pose.
-                        if (IsHorse(m.Horse) && m.Horse.id == m.HorseId && now - m.DeathAt < 3) continue;
+                        if (m.SameHorse && now - m.DeathAt < 3) continue;
                         Horses.Remove(m.HorseId);
                         Stable.RemoveAt(i);
                         continue;
+                    }
+                    if (m.DeathAt >= 0)
+                    {
+                        // A resurrection during the fade returns a free horse.
+                        m.DeathAt = -1;
+                        m.Position = m.Horse.current_position;
+                        m.Motion = new Rules.Stride { Right = m.Horse.flip };
+                        m.HorseHealth = m.Horse.getHealth();
                     }
                     UpdateHorse(m, pElapsed, now);
                 }
@@ -62,7 +70,7 @@ namespace CK3TabletopMod
             }
             bool recoil = m.Riding && m.Owner.under_forces && m.Owner.velocity_speed <= 1.25f &&
                 m.Owner.position_height <= 1.5f && OnLand(m.Owner);
-            if (m.Riding && ((!recoil && !Grounded(m.Owner)) || !Grounded(horse)))
+            if (m.Riding && ((!recoil && !Grounded(m.Owner)) || !Grounded(horse) || Separated(m, elapsed)))
             {
                 // A boat, magnet, building or heavy blow separates the pair.
                 // An ordinary melee hit interrupts a run but keeps the saddle.
@@ -86,7 +94,8 @@ namespace CK3TabletopMod
             m.Motion.Advance(delta.x, delta.y, elapsed, attacking || now - m.ChangedAt < Rules.MountTime);
             if (m.Riding)
             {
-                if (recoil || attacking || now - m.HitAt < Rules.HurtTime || now - m.ChangedAt < Rules.MountTime)
+                if (recoil || attacking || now - m.HitAt < Rules.HurtTime ||
+                    now - m.ChangedAt < Rules.MountTime || !Melee(m.Owner))
                     m.Run.Interrupt();
                 else m.Run.Travel(delta.x, delta.y, elapsed, now);
                 m.Pursuing = m.Run.Distance >= Rules.LowerAt && PursuingInfantry(m);
@@ -104,7 +113,9 @@ namespace CK3TabletopMod
             m.FollowAt = now + .85 + (m.HorseId % 11) * .04;
             m.FollowTarget = null;
             if (!Grounded(owner) || !Grounded(horse) || !horse.current_tile.isSameIsland(owner.current_tile)) return;
-            if (AtlasReady && m.Issued && CanMeet(m, owner) && !owner.has_attack_target && owner.isWarrior())
+            if (AtlasReady && TabletopConfig.EnableInstitutions && m.Issued && CanMeet(m, owner) &&
+                owner.army != null && owner.army.isAlive() && !owner.has_attack_target &&
+                owner.is_profession_warrior && Melee(owner))
             {
                 SetMounted(m, true);
                 return;
@@ -127,10 +138,31 @@ namespace CK3TabletopMod
                 horse.stopMovement();
         }
 
+        private static bool Separated(Mount m, float elapsed)
+        {
+            // Seat follows native rider movement. An independently dragged
+            // horse or a teleport across water must not be pulled back to it.
+            float reach = Math.Max(Rules.Reach, .2f + 24 * elapsed);
+            return !m.Horse.current_tile.isSameIsland(m.Owner.current_tile) ||
+                (m.Horse.current_position - m.Position).sqrMagnitude > .25f ||
+                (m.Owner.current_position - m.Position).sqrMagnitude > reach * reach;
+        }
+
+        private static bool Melee(Actor actor)
+        {
+            // hasMeleeAttack reads the cached attack asset. Between an equipment
+            // change and updateStats, check the actual equipped weapon as well.
+            if (actor._attack_asset == null || !actor.hasMeleeAttack()) return false;
+            if (!actor._stats_dirty) return true;
+            EquipmentAsset weapon = actor.getWeaponAsset();
+            return weapon != null && weapon.attack_type == WeaponType.Melee;
+        }
+
         private static bool EnemyInfantry(Actor rider, Actor target)
         {
             return Eligible(target) && Grounded(target) && target.asset.can_be_moved_by_powers &&
-                !IsMounted(target) && (target.isWarrior() || target.army != null) &&
+                !IsMounted(target) && (target.is_profession_warrior ||
+                    (target.is_army_captain && !target.is_profession_citizen && target.army.isAlive())) &&
                 target.kingdom != null && rider.kingdom != null && target.kingdom != rider.kingdom &&
                 rider.kingdom.isEnemy(target.kingdom);
         }
@@ -138,13 +170,43 @@ namespace CK3TabletopMod
         private static bool PursuingInfantry(Mount m)
         {
             Actor rider = m.Owner;
-            if (rider._attack_asset == null || !rider.hasMeleeAttack()) return false;
             // Possessed actors can aim and attack without an AI attack_target.
             if (!rider.has_attack_target) return rider._has_status_possessed;
             Actor target = rider.attack_target as Actor;
             if (!EnemyInfantry(rider, target)) return false;
             Vector2 aim = target.current_position - rider.current_position;
             return m.Run.Forward(aim.x, aim.y);
+        }
+
+        private static Actor NextRider(Army army, Kingdom kingdom, int slots)
+        {
+            // Count assigned horses in the small stable, including dismounted
+            // owners. Limiting the candidate search must never bypass a quota.
+            foreach (Mount m in Stable)
+                if (m.Owner != null && m.Owner.army == army && m.HasOwner && m.Alive && --slots == 0)
+                    return null;
+            const int batch = 64, front = 8;
+            List<Actor> soldiers = army.units;
+            int count = soldiers.Count;
+            // Keep the front of the formation eligible on every pass while
+            // rotating the rest. Large formations can still fill their first
+            // few slots quickly when soldiers are grouped by weapon.
+            int index = count <= batch ? front :
+                front + (int)((long)armySweep * (batch - front) % (count - front));
+            for (int i = 0; i < Math.Min(count, batch); i++)
+            {
+                if (index == count) index = front;
+                Actor a = soldiers[i < front ? i : index++];
+                // setArmy marks the roster dirty, so it can temporarily list
+                // actors who already transferred or retired.
+                if (!Living(a) || a.army != army || a.kingdom != kingdom || !a.is_profession_warrior ||
+                    a.has_attack_target || !Melee(a) || !Eligible(a) || !Grounded(a) ||
+                    Assignment(a) != null || units.get(a.id) != a) continue;
+                bool stayOnFoot;
+                a.data.get(FootKey, out stayOnFoot, false);
+                if (!stayOnFoot) return a;
+            }
+            return null;
         }
 
         private static void IssueHorses()
@@ -156,7 +218,11 @@ namespace CK3TabletopMod
             // issued per interval. A dismounted soldier still owns their slot.
             for (int i = 0; i < Math.Min(4, armies.Count); i++)
             {
-                if (armyIndex >= armies.Count) armyIndex = 0;
+                if (armyIndex >= armies.Count)
+                {
+                    armyIndex = 0;
+                    armySweep = armySweep == int.MaxValue ? 0 : armySweep + 1;
+                }
                 Army army = armies[armyIndex++];
                 if (army == null || !army.isAlive() || army.units == null || army.units.Count < 4) continue;
                 Kingdom kingdom = army.getKingdom();
@@ -168,17 +234,8 @@ namespace CK3TabletopMod
                 bool armored = culture != null && culture.Traditions != null &&
                     Array.IndexOf(culture.Traditions, "铁甲重骑") >= 0;
                 int slots = Rules.Allowance(army.units.Count, steppe, armored);
-                Actor rider = null;
-                for (int k = 0; k < army.units.Count && slots > 0; ++k)
-                {
-                    Actor a = army.units[k];
-                    if (!Living(a)) continue;
-                    if (Assignment(a) != null) { slots--; continue; }
-                    if (rider == null && a.kingdom == kingdom && a.isWarrior() && a._attack_asset != null &&
-                        a.hasMeleeAttack() && !a.has_attack_target && Eligible(a) && Grounded(a))
-                        rider = a;
-                }
-                if (slots <= 0 || rider == null) continue;
+                Actor rider = NextRider(army, kingdom, slots);
+                if (rider == null) continue;
                 // Never commandeer player-placed horses. Reuse loose army mounts
                 // first and stop issuing if many unclaimed mounts already exist.
                 int loose = 0;
@@ -216,11 +273,11 @@ namespace CK3TabletopMod
             // already walked across recursive path segments. Includes possession.
             private static void Prefix(Actor __instance, ref float pElapsed)
             {
-                if (Owners.Count == 0) return;
+                if (Owners.Count == 0 || CK3MapReplaySystem.IsReplaying) return;
                 if (IsHorse(__instance))
                 {
                     Mount led;
-                    if (Horses.TryGetValue(__instance.id, out led) && led.Horse == __instance && !led.Riding &&
+                    if (Horses.TryGetValue(__instance.id, out led) && led.Horse == __instance && led.Alive && !led.Riding &&
                         led.HasOwner && led.FollowScale > 1 && led.FollowTarget != null &&
                         __instance.tile_target == led.FollowTarget &&
                         Grounded(__instance) && Grounded(led.Owner))
@@ -242,6 +299,7 @@ namespace CK3TabletopMod
             private struct Impact
             {
                 internal Mount Mount;
+                internal ActorData Target;
                 internal int Health;
                 internal float X, Y;
             }
@@ -252,12 +310,18 @@ namespace CK3TabletopMod
             private static void Prefix(AttackData pData, BaseSimObject pTargetToCheck, out Impact __state)
             {
                 __state = default(Impact);
-                if (Owners.Count == 0 || pData.is_projectile || pData.attack_type != AttackType.Weapon ||
+                if (Owners.Count == 0 || CK3MapReplaySystem.IsReplaying ||
+                    pData.is_projectile || pData.attack_type != AttackType.Weapon ||
                     (pData.target != null && pData.target != pTargetToCheck)) return;
                 Actor rider = pData.initiator as Actor;
                 Mount m = Assignment(rider);
-                if (m == null || !m.Riding || rider._attack_asset == null || !rider.hasMeleeAttack() ||
-                    !Grounded(rider) || !Grounded(m.Horse)) return;
+                if (m == null || !m.Riding) return;
+                if (!Melee(rider) || !Grounded(rider) || !Grounded(m.Horse))
+                {
+                    m.Run.Interrupt();
+                    m.Pursuing = false;
+                    return;
+                }
                 double now = Now;
                 if (now - m.ChangedAt < Rules.MountTime || now - m.ImpactAt < Rules.ImpactTime ||
                     now - m.StrikeAt < Rules.StrikeTime || World.world.isPaused()) return;
@@ -271,14 +335,16 @@ namespace CK3TabletopMod
                 if (target == null) return;
                 Vector2 direction = target.current_position - rider.current_position;
                 m.Motion.Aim(direction.x);
-                if (!EnemyInfantry(rider, target) || !rider.isInAttackRange(target) ||
+                if (!EnemyInfantry(rider, target) || units.get(target.id) != target || !rider.isInAttackRange(target) ||
                     rider.getHealth() < m.OwnerHealth || m.Horse.getHealth() < m.HorseHealth ||
                     now - m.HitAt < Rules.HurtTime) return;
                 Vector2 last = rider.current_position - m.Position;
-                if (last.sqrMagnitude > 0 && now > m.SampleAt)
+                if (Separated(m, (float)(now - m.SampleAt))) return;
+                if (last.sqrMagnitude > 0)
                     run.Travel(last.x, last.y, (float)(now - m.SampleAt), now);
                 if (!run.InLine(direction.x, direction.y, now)) return;
                 __state.Mount = m;
+                __state.Target = target.data;
                 __state.Health = target.getHealth();
                 __state.X = run.X;
                 __state.Y = run.Y;
@@ -290,7 +356,8 @@ namespace CK3TabletopMod
                 if (m == null || __result.state != ApplyAttackState.Hit || !m.Riding || !m.Alive ||
                     !m.HasOwner || Now < m.Run.ReadyAt) return;
                 Actor target = pTargetToCheck as Actor;
-                if (target == null || target.data == null || target.getHealth() >= __state.Health) return;
+                if (target == null || target.asset == null || !ReferenceEquals(target.data, __state.Target) ||
+                    target.getHealth() >= __state.Health) return;
                 Vector2 p = target.current_position;
                 // WorldBox calculateForce pushes AWAY from the second point.
                 // The native simulation handles global force scaling, gravity,

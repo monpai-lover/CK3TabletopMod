@@ -112,6 +112,32 @@ namespace CK3TabletopMod
             run.Travel(3, 0, .2f, 1.2);
             run.Travel(-.02f, 0, .02f, 1.22);
             Check.True(!run.Ready(1.22), "A slow reversal still cancels a charge");
+            run.Travel(3, 0, .2f, 1.42);
+            run.Travel(40, 0, 0, 1.42);
+            Check.True(!run.Ready(1.42), "Same-tick teleport discards an already armed charge");
+            run.Travel(3, 0, .2f, 1.62);
+            run.Interrupt();
+            run.Travel(.25f, 0, .05f, 1.67);
+            Check.Equal(.25f, run.Distance, "Re-equipping melee after an interruption requires a new approach");
+            var formation = new Rules.Run[Rules.AutoLimit];
+            for (int step = 1; step <= 32; step++)
+                for (int i = 0; i < formation.Length; i++)
+                    formation[i].Travel((i % 2 == 0 ? 1 : -1) * .096f, 0, .02f, step * .02);
+            int hits = 0, recovering = 0, stillReady = 0;
+            for (int i = 0; i < formation.Length; i++)
+            {
+                if (formation[i].InLine(1, 0, .64))
+                {
+                    formation[i].Spend(.64);
+                    hits++;
+                }
+                var restored = new Rules.Run { ReadyAt = formation[i].ReadyAt };
+                if (restored.ReadyAt > 1 && !restored.Ready(1)) recovering++;
+                if (formation[i].InLine(-1, 0, .64)) stillReady++;
+            }
+            Check.Equal(formation.Length / 2, hits, "Only the front-facing half of the formation lands a hit");
+            Check.Equal(hits, recovering, "Only the horses that hit restore a cooldown");
+            Check.Equal(formation.Length - hits, stillReady, "One rider cannot consume another rider's run-up");
             Check.True(Rules.MovementScale(1, 1, 1) > Rules.MovementScale(0, 1, 1), "Run-up accelerates");
             Check.True(Rules.MovementScale(1, 1, 0) < 1, "An impact briefly slows the attacker");
             Check.True(Rules.MovementScale(0, .15, 1) < Rules.MovementScale(0, .35, 1), "Attack recovery is gradual");
