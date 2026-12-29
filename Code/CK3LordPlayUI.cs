@@ -86,7 +86,8 @@ namespace CK3TabletopMod
                 CK3LordPlaySystem.ToggleLordMode();
             }
 
-            if (!CK3LordPlaySystem.IsActive || CK3GodPowers.Editing) return;
+            if (!CK3LordPlaySystem.IsActive || CK3GodPowers.Editing || ScrollWindow.isWindowActive() ||
+                CK3WanguoModalShell.IsOpen || CK3MapReplaySystem.IsReplaying) return;
 
             if (Input.GetKeyDown(KeyCode.Escape))
             {
@@ -192,7 +193,8 @@ namespace CK3TabletopMod
             _popoverRect = Rect.zero;
 
             if (CK3NativeEngine.IsActive || SmoothLoader.isLoading() || World.world == null || MapBox.width <= 0) return;
-            if (!TabletopConfig.Enabled || CK3WanguoModalShell.IsOpen || CK3CourtWindow.Visible || CK3GodPowers.Editing) return;
+            if (!TabletopConfig.Enabled || CK3WanguoModalShell.IsOpen || ScrollWindow.isWindowActive() ||
+                CK3MapReplaySystem.IsReplaying || CK3GodPowers.Editing) return;
 
             EnsureStyles();
 
@@ -210,10 +212,16 @@ namespace CK3TabletopMod
 
             if (!CK3LordPlaySystem.IsActive) return;
 
-            // 4. Center Modal: Hostage Emperor, Court Crisis, Faction Ultimatum, War Ultimatum, Succession, Event, or Stat Popover
+            // The live docket owns all decisions. A narrow notice leaves the map
+            // visible and can be revisited after closing a case without ruling.
             Kingdom currentRealm = CK3LordPlaySystem.GetPlayerKingdom();
-            if (currentRealm == null) return;
-            if (CK3CourtDramaSystem.PendingPlayerHostageChoice?.HolderKingdomId == currentRealm.id)
+            if (currentRealm == null || ScrollWindow.isWindowActive()) return;
+            if (TabletopConfig.EnableInstitutions)
+            {
+                if (CK3InstitutionSystem.Ready) DrawCourtNotice(currentRealm);
+            }
+            // Keep standalone Lord Mode usable if institutions are disabled.
+            else if (CK3CourtDramaSystem.PendingPlayerHostageChoice?.HolderKingdomId == currentRealm.id)
             {
                 DrawHostageEmperorModal(CK3CourtDramaSystem.PendingPlayerHostageChoice);
             }
@@ -241,6 +249,23 @@ namespace CK3TabletopMod
             if (_popoverMode > 0)
             {
                 DrawStatBreakdownPopover(CK3LordPlaySystem.GetPlayerKingdom());
+            }
+        }
+
+        private void DrawCourtNotice(Kingdom realm)
+        {
+            string notice = CK3CourtWindow.UrgentNotice(realm);
+            if (notice == null) return;
+            float right = _outlinerRect.width > 0 ? _outlinerRect.x - 8f : Screen.width - 12f;
+            float width = Mathf.Min(right - 12f, 310f);
+            if (width < 200f) return; // The ruler card also carries the inbox.
+            float left = Mathf.Min((Screen.width - width) * .5f, right - width);
+            _modalRect = new Rect(left, 48f, width, 32f);
+            CK3WanguoTheme.DrawPennantBadge(_modalRect, notice, 0);
+            if (GUI.Button(_modalRect, GUIContent.none, GUIStyle.none))
+            {
+                _popoverMode = 0;
+                CK3CourtWindow.Open(realm);
             }
         }
 
@@ -912,6 +937,7 @@ namespace CK3TabletopMod
             if (GUILayout.Button("×", _btnStyle, GUILayout.Width(24f), GUILayout.Height(20f)))
             {
                 CK3LordPlaySystem.ResolveEventChoice(-1);
+                GUILayout.EndHorizontal();
                 GUILayout.EndArea();
                 return;
             }
@@ -1037,12 +1063,12 @@ namespace CK3TabletopMod
             GUILayout.FlexibleSpace();
 
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("👑 奉迎天子·挟天子以令诸侯\n（停战称霸 · 天命+18 · +3威望/年）", _btnActiveStyle, GUILayout.Height(38f)))
+            if (GUILayout.Button("👑 奉迎天子·挟天子以令诸侯\n（即刻停战 · 天命至多 +18 · 每年威望 +3）", _btnActiveStyle, GUILayout.Height(38f)))
             {
                 string m; CK3CourtDramaSystem.AcceptHostageEmperor(out m);
                 if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(m)) TabletopControlUI.Instance.ShowToast(m);
             }
-            if (GUILayout.Button("⚔ 照常攻伐\n（不立傀儡 · 彻底征讨）", _btnDangerStyle, GUILayout.Height(38f)))
+            if (GUILayout.Button("⚔ 照常攻伐\n（按原战分继续结算）", _btnDangerStyle, GUILayout.Height(38f)))
             {
                 string m; CK3CourtDramaSystem.DeclineHostageEmperor(out m);
                 if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(m)) TabletopControlUI.Instance.ShowToast(m);

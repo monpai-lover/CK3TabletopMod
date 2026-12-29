@@ -1856,7 +1856,7 @@ namespace CK3TabletopMod
             ScrollWindow.showWindow("kingdom");
         }
 
-        private static void JumpToCity(City c)
+        internal static void JumpToCity(City c)
         {
             if (c == null || !c.isAlive() || c.isRekt()) return;
             if (World.world != null && World.world.move_camera != null)

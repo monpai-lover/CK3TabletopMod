@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
+using Authority = CK3TabletopMod.CK3CourtAuthority;
 
 namespace CK3TabletopMod
 {
@@ -13,10 +14,14 @@ namespace CK3TabletopMod
         public string OriginKingdomName;
         public long ActorId;
         public string ActorName;
-        public string RoleTag; // "君主" / "宗室" / "名将" / "叛首"
+        public string RoleTag; // "君主" / "宗室" / "名将" / "守将" / "叛首"
         public int RansomGold;
         public int CapturedYear;
     }
+
+    // A native operation can reject the handover or the rebellion. A retry
+    // carries out the same decision, including after reloading a save.
+    internal enum DismissalOutcome { Unknown, Rebellion, Peaceful }
 
     public sealed class CourtCrisisEvent
     {
@@ -25,16 +30,10 @@ namespace CK3TabletopMod
         public long PlotterActorId;
         public string PlotterName;
         public string CityName;
+        internal long CityId;
+        internal DismissalOutcome Dismissal;
         public int Year;
         public string SummaryZh;
-    }
-
-    public sealed class ExamScholar
-    {
-        public string Name;
-        public string RankTitle; // "状元" / "榜眼" / "探花"
-        public string Specialty; // "治世" / "理政" / "统兵"
-        public int Year;
     }
 
     /// <summary>
@@ -49,27 +48,34 @@ namespace CK3TabletopMod
         private const string KeyCaptives = "ck3_captives";
         private const string KeyCourtCrises = "ck3_court_crises";
         private const string KeyEmperorHostage = "ck3_emperor_hostage";
+        private const string KeyHostageContract = "ck3_hostage_contract";
         private const string KeyImperialExams = "ck3_imperial_exams";
+        private const string KeyPostings = "ck3_court_postings_v1";
 
         private const int MaxCaptivesPerKingdom = 12;
-        private const int MaxScholarsPerKingdom = 6;
+        private const int MaxScholarsPerKingdom = CK3CourtCalendar.PoolLimit;
 
         private sealed class PuppetEmperorHold
         {
             public long HolderKingdomId;
             public long PuppetKingdomId;
             public string PuppetName;
+            public long EmperorId;
+            public bool SignedContract;
+            public int LastPrestigeYear;
         }
 
         private static readonly List<CaptiveRecord> Captives = new List<CaptiveRecord>(32);
         private static readonly Dictionary<long, PuppetEmperorHold> PuppetHolds = new Dictionary<long, PuppetEmperorHold>(8);
         private static readonly Dictionary<long, List<ExamScholar>> ExamPools = new Dictionary<long, List<ExamScholar>>(16);
+        private static readonly Dictionary<long, CourtPosting> Postings = new Dictionary<long, CourtPosting>();
         private static readonly Dictionary<long, int> LastExamYearByKingdom = new Dictionary<long, int>(16);
         private static readonly Dictionary<long, int> LastSpringCourtYearByKingdom = new Dictionary<long, int>(16);
         private static readonly Dictionary<long, int> CrisisCooldownUntilYear = new Dictionary<long, int>(16);
 
         private static long _nextCaptiveId = 1L;
         private static MapStats _loaded;
+        private static bool _deciding;
         private const string KeyCalendar = "ck3_court_calendar_v1";
 
         public static CourtCrisisEvent PendingPlayerCourtCrisis { get; private set; }
@@ -91,6 +97,7 @@ namespace CK3TabletopMod
             Captives.Clear();
             PuppetHolds.Clear();
             ExamPools.Clear();
+            Postings.Clear();
             LastExamYearByKingdom.Clear();
             LastSpringCourtYearByKingdom.Clear();
             CrisisCooldownUntilYear.Clear();
@@ -111,6 +118,8 @@ namespace CK3TabletopMod
             cd.get(KeyCalendar, out calendar, string.Empty);
             PendingPlayerHostageChoice = CK3CourtCalendar.Read(calendar, LastExamYearByKingdom,
                 LastSpringCourtYearByKingdom, CrisisCooldownUntilYear);
+            cd.get(KeyPostings, out string posts, string.Empty);
+            CK3CourtCalendar.ReadPostings(posts, Postings);
 
             // 1. Captives
             string rawCap;
@@ -118,6 +127,8 @@ namespace CK3TabletopMod
             if (!string.IsNullOrEmpty(rawCap))
             {
                 string[] parts = rawCap.Split(';');
+                var ids = new HashSet<long>();
+                var actors = new HashSet<long>();
                 for (int i = 0; i < parts.Length; i++)
                 {
                     if (string.IsNullOrEmpty(parts[i])) continue;
@@ -126,9 +137,9 @@ namespace CK3TabletopMod
                     long id, capK, oriK, aid;
                     int ran, yr;
                     if (!long.TryParse(f[0], out id) || !long.TryParse(f[1], out capK) || !long.TryParse(f[2], out oriK)) continue;
-                    long.TryParse(f[4], out aid);
-                    int.TryParse(f[7], out ran);
-                    int.TryParse(f[8], out yr);
+                    if (id <= 0 || id == long.MaxValue || capK <= 0 || oriK <= 0 || oriK == capK ||
+                        !long.TryParse(f[4], out aid) || aid <= 0 || !int.TryParse(f[7], out ran) || ran <= 0 ||
+                        !int.TryParse(f[8], out yr) || yr < 0 || !ids.Add(id) || !actors.Add(aid)) continue;
                     Captives.Add(new CaptiveRecord
                     {
                         Id = id,
@@ -138,7 +149,7 @@ namespace CK3TabletopMod
                         ActorId = aid,
                         ActorName = f[5],
                         RoleTag = f[6],
-                        RansomGold = Math.Max(15, ran),
+                        RansomGold = ran,
                         CapturedYear = yr
                     });
                     if (id >= _nextCaptiveId) _nextCaptiveId = id + 1L;
@@ -164,6 +175,10 @@ namespace CK3TabletopMod
                             PlotterActorId = pid,
                             PlotterName = f[3],
                             CityName = f[4],
+                            CityId = f.Length > 7 && long.TryParse(f[7], out long cityId) ? cityId : 0,
+                            Dismissal = f.Length <= 8 ? DismissalOutcome.Unknown :
+                                f[8] == "1" ? DismissalOutcome.Rebellion :
+                                f[8] == "2" ? DismissalOutcome.Peaceful : DismissalOutcome.Unknown,
                             Year = yr,
                             SummaryZh = f[6]
                         };
@@ -183,13 +198,16 @@ namespace CK3TabletopMod
                     string[] f = parts[i].Split('|');
                     if (f.Length < 3) continue;
                     long hid, pid;
-                    if (long.TryParse(f[0], out hid) && long.TryParse(f[1], out pid))
+                    if (long.TryParse(f[0], out hid) && long.TryParse(f[1], out pid) && hid > 0 && pid > 0 && hid != pid)
                     {
                         PuppetHolds[hid] = new PuppetEmperorHold
                         {
                             HolderKingdomId = hid,
                             PuppetKingdomId = pid,
-                            PuppetName = f[2]
+                            PuppetName = f[2],
+                            EmperorId = f.Length > 3 && long.TryParse(f[3], out long emperor) ? emperor : 0,
+                            SignedContract = f.Length > 4 && f[4] == "1",
+                            LastPrestigeYear = f.Length > 5 && int.TryParse(f[5], out int last) ? last : Date.getCurrentYear()
                         };
                     }
                 }
@@ -208,7 +226,8 @@ namespace CK3TabletopMod
                     if (f.Length < 5) continue;
                     long kid;
                     int yr;
-                    if (!long.TryParse(f[0], out kid) || !int.TryParse(f[4], out yr)) continue;
+                    if (!long.TryParse(f[0], out kid) || kid <= 0 || !int.TryParse(f[4], out yr) || yr < 0 ||
+                        string.IsNullOrEmpty(f[1]) || Array.IndexOf(RankTitles, f[2]) < 0 || Array.IndexOf(Specialties, f[3]) < 0) continue;
                     int last;
                     if (!LastExamYearByKingdom.TryGetValue(kid, out last) || last < yr)
                         LastExamYearByKingdom[kid] = yr;
@@ -240,6 +259,7 @@ namespace CK3TabletopMod
             SaveCustomData cd = World.world.map_stats.custom_data;
             cd.set(KeyCalendar, CK3CourtCalendar.Write(PendingPlayerHostageChoice, LastExamYearByKingdom,
                 LastSpringCourtYearByKingdom, CrisisCooldownUntilYear));
+            cd.set(KeyPostings, CK3CourtCalendar.WritePostings(Postings));
 
             // 1. Captives
             if (Captives.Count == 0) cd.set(KeyCaptives, string.Empty);
@@ -269,9 +289,9 @@ namespace CK3TabletopMod
             else
             {
                 CourtCrisisEvent ev = PendingPlayerCourtCrisis;
-                cd.set(KeyCourtCrises, string.Format("{0}|{1}|{2}|{3}|{4}|{5}|{6}",
+                cd.set(KeyCourtCrises, string.Format("{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}",
                     ev.KingdomId, San(ev.KingdomName), ev.PlotterActorId, San(ev.PlotterName),
-                    San(ev.CityName), ev.Year, San(ev.SummaryZh)));
+                    San(ev.CityName), ev.Year, San(ev.SummaryZh), ev.CityId, (int)ev.Dismissal));
             }
 
             // 3. Emperor Hostage
@@ -286,7 +306,8 @@ namespace CK3TabletopMod
                     if (hb.Length > 0) hb.Append(';');
                     hb.Append(h.HolderKingdomId).Append('|')
                       .Append(h.PuppetKingdomId).Append('|')
-                      .Append(San(h.PuppetName));
+                      .Append(San(h.PuppetName)).Append('|').Append(h.EmperorId).Append('|')
+                      .Append(h.SignedContract ? 1 : 0).Append('|').Append(h.LastPrestigeYear);
                 }
                 cd.set(KeyEmperorHostage, hb.ToString());
             }
@@ -323,7 +344,7 @@ namespace CK3TabletopMod
         public static List<CaptiveRecord> GetCaptivesOf(Kingdom captor)
         {
             List<CaptiveRecord> res = new List<CaptiveRecord>(8);
-            if (captor == null || !captor.isAlive()) return res;
+            if (!Authority.Live(captor)) return res;
             EnsureLoaded();
             for (int i = 0; i < Captives.Count; i++)
             {
@@ -331,6 +352,32 @@ namespace CK3TabletopMod
                 if (c != null && c.CaptorKingdomId == captor.id && CurrentCaptive(c)) res.Add(c);
             }
             return res;
+        }
+
+        // The engine disbands the garrison on capture. Select a defender
+        // beforehand and check their identity and whereabouts again afterwards.
+        internal static Actor FindDefendingWarrior(City city)
+        {
+            if (_deciding || !CK3UrgentDecision.Ready || city == null || !LiveCity(city.kingdom, city)) return null;
+            Army army = city.army;
+            if (army == null || !army.isAlive() || army.getCity() != city || army.units == null) return null;
+            EnsureLoaded();
+            if (LocalAdult(city.leader, city) && Present(city.leader, city) && !city.leader.isKing() &&
+                !IsActorAlreadyCaptive(city.leader.id)) return null;
+            for (int i = 0; i < army.units.Count; i++)
+            {
+                Actor veteran = army.units[i];
+                if (LocalAdult(veteran, city) && Present(veteran, city) && veteran.army == army &&
+                    veteran.isWarrior() && !veteran.isKing() && !IsActorAlreadyCaptive(veteran.id)) return veteran;
+            }
+            return null;
+        }
+
+        private static bool Present(Actor actor, City city)
+        {
+            // actor.city is the actor's registered home even on campaign.
+            return actor != null && actor.city == city && !actor.is_inside_boat &&
+                actor.current_tile != null && actor.current_tile.zone != null && actor.inOwnCityBorders();
         }
 
         /// <summary>
@@ -341,10 +388,22 @@ namespace CK3TabletopMod
         /// </summary>
         public static void OnCityCaptured(City city, Kingdom capturer, War war)
         {
-            if (city == null || capturer == null || !capturer.isAlive()) return;
+            OnCityCaptured(city, capturer, war, FindDefendingWarrior(city));
+        }
+
+        internal static void OnCityCaptured(City city, Kingdom capturer, War war, Actor veteran)
+        {
+            if (_deciding || !CK3UrgentDecision.Ready || city == null || !Authority.Live(capturer) ||
+                war == null || World.world.wars == null || World.world.wars.get(war.id) != war || !war.isAlive() ||
+                war.hasEnded() || war.isTotalWar() || !CK3WarSystem.IsOccupiedBy(city, capturer, war)) return;
             Kingdom defender = city.kingdom;
-            if (defender == null || defender == capturer) return;
+            if (defender == capturer || !LiveCity(defender, city) || !war.isInWarWith(capturer, defender)) return;
             EnsureLoaded();
+            if (PuppetHolds.TryGetValue(capturer.id, out var oldHold) && oldHold.PuppetKingdomId == defender.id)
+                PuppetHolds.Remove(capturer.id);
+            if (PuppetHolds.TryGetValue(defender.id, out oldHold) && oldHold.PuppetKingdomId == capturer.id)
+                PuppetHolds.Remove(defender.id);
+            PruneInvitation();
 
             bool isCap = city.isCapitalCity();
             if (isCap)
@@ -357,90 +416,74 @@ namespace CK3TabletopMod
                     capturer.id, capturer.name);
             }
 
-            // A. Dungeon capture roll (higher on capital fall)
-            int curCount = CountCaptivesFor(capturer.id);
-            float capChance = isCap ? 0.65f : 0.30f;
-            if (curCount < MaxCaptivesPerKingdom && UnityEngine.Random.value < capChance)
+            // Only the two principals may make peace. A siege by an allied
+            // participant can produce prisoners but never end the whole war.
+            Actor king = Authority.Ruler(defender);
+            bool reserve = false;
+            if (isCap && Present(king, city) && DirectWar(war, capturer, defender) &&
+                !IsActorAlreadyCaptive(king.id) && CanHoldEmperor(capturer, defender))
             {
-                TryCaptureNotableFromCity(city, defender, capturer, isCap);
-            }
-
-            // B. Check "挟天子以令诸侯" when capital of Celestial / Empire / Hegemony falls!
-            if (isCap)
-            {
-                KingdomInstitution defInfo = CK3InstitutionSystem.GetInfo(defender);
-                bool isImperialTarget = defInfo != null &&
-                    (defInfo.Gov == CK3InstitutionSystem.GovCelestial ||
-                     defInfo.Tier >= CK3InstitutionSystem.TierEmpire);
-
-                if (isImperialTarget && defender.hasKing() && defender.king != null && defender.king.isAlive() &&
-                    !PuppetHolds.ContainsKey(capturer.id))
+                bool player = CK3LordPlaySystem.IsActive && CK3LordPlaySystem.GetPlayerKingdom() == capturer;
+                bool waiting = PendingPlayerHostageChoice != null &&
+                    (PendingPlayerHostageChoice.HolderKingdomId == capturer.id || PendingPlayerHostageChoice.EmperorId == king.id);
+                if (Imperial(defender) && !waiting && (player ? PendingPlayerHostageChoice == null && Authority.MayRule(capturer) :
+                    UnityEngine.Random.value < 0.35f))
                 {
-                    string empName = (defender.hasKing() && defender.king != null && defender.king.isAlive())
-                        ? (defender.king.getName() ?? (defender.name + "天子"))
-                        : (defender.name + "天子");
-
-                    bool isPlayerCapturer = CK3LordPlaySystem.IsActive && CK3LordPlaySystem.GetPlayerKingdom() == capturer;
-                    if (isPlayerCapturer && PendingPlayerHostageChoice == null)
+                    string name = king.getName() ?? defender.name + "天子";
+                    if (player)
                     {
                         PendingPlayerHostageChoice = new EmperorHostageChoice
                         {
-                            HolderKingdomId = capturer.id,
-                            HolderKingdomName = capturer.name,
-                            PuppetKingdomId = defender.id,
-                            PuppetKingdomName = defender.name,
-                            PuppetEmperorName = empName,
-                            EmperorId = defender.hasKing() && defender.king != null ? defender.king.id : 0,
-                            WarId = war != null ? war.id : -1L,
+                            HolderKingdomId = capturer.id, HolderKingdomName = capturer.name,
+                            PuppetKingdomId = defender.id, PuppetKingdomName = defender.name,
+                            PuppetEmperorName = name, EmperorId = king.id, WarId = war.id, CityId = city.id,
                             Year = Date.getCurrentYear(),
-                            SummaryZh = string.Format(
-                                "我军已破 {0} 都城「{1}」，天子「{2}」近在咫尺！\n是否立刻停战奉迎、以「挟天子以令诸侯」之势号令天下（天命 +18，每年威望 +3）？",
-                                defender.name, city.name, empName)
+                            SummaryZh = string.Format("我军攻陷{0}都城「{1}」，天子「{2}」仍在城内。奉迎将结束本场战争，天命最多增加 18，领主每年威望 +3。",
+                                defender.name, city.name, name)
                         };
+                        reserve = true;
                         FlushToMapStats();
-                        CK3LordPlaySystem.TriggerCriticalAutoPause(string.Format("【挟天子】攻破 {0} 都城，可奉迎天子「{1}」！", defender.name, empName));
+                        CK3LordPlaySystem.TriggerCriticalAutoPause(string.Format("攻破{0}都城，可奉迎天子「{1}」。", defender.name, name));
                     }
-                    else if (!isPlayerCapturer && UnityEngine.Random.value < 0.35f)
+                    else
                     {
-                        // AI warlord occasionally seizes the puppet emperor!
-                        BindPuppetEmperorInternal(capturer, defender, empName, war);
+                        _deciding = true;
+                        try { reserve = BindPuppetEmperorInternal(capturer, defender, king, war, out _); }
+                        finally { _deciding = false; }
                     }
                 }
             }
+            // One ruler cannot simultaneously be a prisoner and a puppet.
+            if (!war.isAlive() || war.hasEnded()) return;
+            if (CountCaptivesFor(capturer.id) < MaxCaptivesPerKingdom && UnityEngine.Random.value < (isCap ? 0.65f : 0.30f))
+                TryCaptureNotableFromCity(city, defender, capturer, isCap && !reserve, veteran);
         }
 
-        private static void TryCaptureNotableFromCity(City city, Kingdom defender, Kingdom capturer, bool isCap)
+        private static void TryCaptureNotableFromCity(City city, Kingdom defender, Kingdom capturer, bool isCap, Actor veteran)
         {
             Actor victim = null;
             string role = "名将";
             int ransom = 35;
 
-            if (isCap && defender.hasKing() && defender.king != null && defender.king.isAlive() && !IsActorAlreadyCaptive(defender.king.id))
+            if (isCap && LocalAdult(Authority.Ruler(defender), city) && Present(defender.king, city) &&
+                !IsHostedEmperor(defender.king) && !IsActorAlreadyCaptive(defender.king.id))
             {
                 victim = defender.king;
                 role = CK3UprisingEventSystem.IsUprisingKingdom(defender) ? "叛首" : "君主";
                 ransom = 80;
             }
-            else if (city.leader != null && city.leader.isAlive() && !IsActorAlreadyCaptive(city.leader.id))
+            else if (LocalAdult(city.leader, city) && Present(city.leader, city) && !city.leader.isKing() && !IsActorAlreadyCaptive(city.leader.id))
             {
                 victim = city.leader;
                 role = (defender.hasKing() && defender.king != null && city.leader.hasClan() && defender.king.hasClan() && city.leader.clan == defender.king.clan)
                     ? "宗室" : "名将";
                 ransom = role == "宗室" ? 55 : 40;
             }
-            else if (city.units != null)
+            else if (LocalAdult(veteran, city) && Present(veteran, city) && !veteran.isKing() && !IsActorAlreadyCaptive(veteran.id))
             {
-                for (int i = 0; i < city.units.Count; i++)
-                {
-                    Actor u = city.units[i];
-                    if (u != null && u.isAlive() && u.isAdult() && u.isWarrior() && !IsActorAlreadyCaptive(u.id))
-                    {
-                        victim = u;
-                        role = CK3UprisingEventSystem.IsUprisingKingdom(defender) ? "叛首" : "名将";
-                        ransom = 30;
-                        break;
-                    }
-                }
+                victim = veteran;
+                role = "守将";
+                ransom = 30;
             }
 
             if (victim == null) return;
@@ -469,118 +512,134 @@ namespace CK3TabletopMod
             }
         }
 
+        private enum Disposition { Ransom, Recruit, Execute, Release }
+
         public static bool TryRansomCaptive(Kingdom captor, long captiveId, out string msg)
         {
-            msg = string.Empty;
-            CaptiveRecord rec = FindCaptive(captor, captiveId);
-            if (rec == null) { msg = CK3InstitutionSystem.L("未找到该天牢俘虏。", "Captive not found."); return false; }
-
-            Kingdom origin = World.world != null && World.world.kingdoms != null ? World.world.kingdoms.get(rec.OriginKingdomId) : null;
-            if (origin == null || origin == captor || !origin.isAlive() || !origin.hasKing() ||
-                origin.king == null || !origin.king.isAlive() || !captor.hasKing() ||
-                captor.king == null || !captor.king.isAlive() || origin.king == captor.king)
-            {
-                msg = "双方在位君主均须有可用私库。";
-                return false;
-            }
-            int paid = CK3CourtCalendar.Ransom(rec.RansomGold, origin.king.money, captor.king.money);
-            if (paid <= 0)
-            {
-                msg = "对方无力付款或本国私库已满，俘虏仍在天牢。";
-                return false;
-            }
-            origin.king.spendMoney(paid);
-            captor.king.addMoney(paid);
-
-            Captives.Remove(rec);
-            FlushToMapStats();
-            CK3InstitutionSystem.NotifyExternalStateChanged();
-
-            msg = string.Format(CK3InstitutionSystem.L("💰 放还俘虏「{0}」，获赎金 {1} 金！", "Ransomed {0} for {1}g!"), rec.ActorName, paid);
-            if (CK3LordPlaySystem.IsActive && CK3LordPlaySystem.GetPlayerKingdom() == captor)
-                CK3LordPlaySystem.ApplyVassalActionDelta(8, -2, msg, msg);
-            return true;
+            return ResolveCaptive(captor, captiveId, Disposition.Ransom, out msg);
         }
 
         public static bool TryRecruitCaptive(Kingdom captor, long captiveId, out string msg)
         {
-            msg = string.Empty;
-            CaptiveRecord rec = FindCaptive(captor, captiveId);
-            if (rec == null) { msg = CK3InstitutionSystem.L("未找到该天牢俘虏。", "Captive not found."); return false; }
-
-            Actor a = (rec.ActorId > 0L && World.world != null && World.world.units != null) ? World.world.units.get(rec.ActorId) : null;
-            if (rec.RoleTag == "君主" || (a != null && a.isAlive() && a.isKing()))
-            {
-                msg = CK3InstitutionSystem.L("敌国在位君主宁死不降，仅可勒索赎金、处决或释放。", "A reigning monarch refuses recruitment.");
-                return false;
-            }
-            if (a == null || !a.isAlive() || a.isRekt() || captor.capital == null || !captor.capital.isAlive() ||
-                captor.capital.kingdom != captor)
-            {
-                msg = "当前没有可接收此人的都城。";
-                return false;
-            }
-            a.setKingdom(captor);
-            a.joinCity(captor.capital);
-            a.setProfession(UnitProfession.Warrior, true);
-            if (captor.capital.army != null && captor.capital.army.isAlive()) a.setArmy(captor.capital.army);
-            Captives.Remove(rec);
-            FlushToMapStats();
-            CK3InstitutionSystem.NotifyExternalStateChanged();
-
-            msg = string.Format(CK3InstitutionSystem.L("⚔ 成功招降【{0}】「{1}」归顺效力！", "Recruited [{0}] {1} into your court!"), rec.RoleTag, rec.ActorName);
-            if (CK3LordPlaySystem.IsActive && CK3LordPlaySystem.GetPlayerKingdom() == captor)
-                CK3LordPlaySystem.ApplyVassalActionDelta(12, -3, msg, msg);
-            return true;
+            return ResolveCaptive(captor, captiveId, Disposition.Recruit, out msg);
         }
 
         public static bool TryExecuteCaptive(Kingdom captor, long captiveId, out string msg)
         {
-            msg = string.Empty;
-            CaptiveRecord rec = FindCaptive(captor, captiveId);
-            if (rec == null) { msg = CK3InstitutionSystem.L("未找到该天牢俘虏。", "Captive not found."); return false; }
-
-            Actor a = (rec.ActorId > 0L && World.world != null && World.world.units != null) ? World.world.units.get(rec.ActorId) : null;
-            if (a != null && a.isAlive() && !a.isRekt())
-            {
-                a.dieSimpleNone();
-            }
-            Kingdom origin = World.world != null && World.world.kingdoms != null ? World.world.kingdoms.get(rec.OriginKingdomId) : null;
-            if (origin != null && origin.isAlive())
-            {
-                CK3PersonalDiplomacySystem.AddDirectOpinionBonus(captor, origin, -35);
-            }
-            AdjustMandate(captor, rec.RoleTag == "叛首" ? 6 : 3);
-            Captives.Remove(rec);
-            FlushToMapStats();
-            CK3InstitutionSystem.NotifyExternalStateChanged();
-
-            msg = string.Format(CK3InstitutionSystem.L("🗡 已将【{0}】「{1}」明正典刑！威慑群雄（敌国好感 -35）。", "Executed [{0}] {1} (-35 Opinion with origin realm)."), rec.RoleTag, rec.ActorName);
-            if (CK3LordPlaySystem.IsActive && CK3LordPlaySystem.GetPlayerKingdom() == captor)
-                CK3LordPlaySystem.ApplyVassalActionDelta(18, 6, msg, msg);
-            return true;
+            return ResolveCaptive(captor, captiveId, Disposition.Execute, out msg);
         }
 
         public static bool TryReleaseCaptive(Kingdom captor, long captiveId, out string msg)
         {
-            msg = string.Empty;
+            return ResolveCaptive(captor, captiveId, Disposition.Release, out msg);
+        }
+
+        private static bool ResolveCaptive(Kingdom captor, long captiveId, Disposition action, out string msg)
+        {
             CaptiveRecord rec = FindCaptive(captor, captiveId);
-            if (rec == null) { msg = CK3InstitutionSystem.L("未找到该天牢俘虏。", "Captive not found."); return false; }
-
-            Kingdom origin = World.world != null && World.world.kingdoms != null ? World.world.kingdoms.get(rec.OriginKingdomId) : null;
-            if (origin != null && origin.isAlive())
+            if (rec == null)
             {
-                CK3PersonalDiplomacySystem.AddDirectOpinionBonus(captor, origin, 20);
+                msg = CK3InstitutionSystem.L("找不到可由本国处置的俘虏。", "No captive under your authority.");
+                return false;
             }
-            AdjustMandate(captor, 3);
-            Captives.Remove(rec);
-            FlushToMapStats();
-            CK3InstitutionSystem.NotifyExternalStateChanged();
+            Actor actor = World.world.units.get(rec.ActorId);
+            Kingdom origin = actor.kingdom;
+            _deciding = true;
+            try
+            {
+                int prestige, stress;
+                if (action == Disposition.Ransom)
+                {
+                    Actor payer = Authority.Ruler(origin), recipient = Authority.Ruler(captor);
+                    if (payer == null || recipient == null) { msg = "双方须各有在位君主，未收取赎金。"; return false; }
+                    int paid = CK3CourtCalendar.Ransom(rec.RansomGold, payer.money, recipient.money);
+                    if (paid <= 0) { msg = "对方无力付款或本国私库已满，俘虏仍在天牢。"; return false; }
+                    if (!CK3UrgentDecision.TryPay(origin, captor, paid, out msg)) return false;
+                    msg = string.Format(CK3InstitutionSystem.L("放还「{0}」，实收赎金 {1} 金。", "Ransomed {0} for {1} gold."), rec.ActorName, paid);
+                    prestige = 8;
+                    stress = -2;
+                }
+                else if (action == Disposition.Recruit)
+                {
+                    if (actor.isKing() || actor == origin.king)
+                    {
+                        msg = CK3InstitutionSystem.L("在位君主不接受招降。", "A reigning monarch refuses recruitment.");
+                        return false;
+                    }
+                    if (!TransferRecruit(actor, captor, out msg)) return false;
+                    msg = string.Format(CK3InstitutionSystem.L("招降「{0}」，已编入{1}军。", "Recruited {0} into the army of {1}."),
+                        rec.ActorName, captor.capital.name);
+                    prestige = 12;
+                    stress = -3;
+                }
+                else
+                {
+                    bool execute = action == Disposition.Execute;
+                    if (execute)
+                    {
+                        actor.dieSimpleNone();
+                        if (actor.isAlive())
+                        {
+                            msg = CK3InstitutionSystem.L("未能处决，俘虏仍在天牢。", "Execution failed. The captive remains in custody.");
+                            return false;
+                        }
+                    }
+                    int change = AdjustOpinion(captor, origin, execute ? -35 : 20);
+                    int gain = CK3UrgentDecision.AdjustMandate(captor, execute && rec.RoleTag == "叛首" ? 6 : 3);
+                    msg = string.Format(execute ?
+                        CK3InstitutionSystem.L("处决「{0}」，天命 +{1}。", "Executed {0} (+{1} Mandate).") :
+                        CK3InstitutionSystem.L("释还「{0}」，天命 +{1}。", "Released {0} (+{1} Mandate)."), rec.ActorName, gain);
+                    if (change != 0) msg += string.Format(CK3InstitutionSystem.L(" 与{0}君主好感 {1:+#;-#;0}。", " Opinion with {0}: {1:+#;-#;0}."),
+                        origin.name, change);
+                    prestige = execute ? 18 : 15;
+                    stress = execute ? 6 : -6;
+                }
+                Captives.Remove(rec);
+                return Commit(captor, prestige, stress, msg);
+            }
+            finally { _deciding = false; }
+        }
 
-            msg = string.Format(CK3InstitutionSystem.L("🕊 仁德释还「{0}」，天命 +3，与 {1} 好感 +20！", "Mercifully released {0} (+3 Mandate, +20 Opinion)!"), rec.ActorName, rec.OriginKingdomName);
-            if (CK3LordPlaySystem.IsActive && CK3LordPlaySystem.GetPlayerKingdom() == captor)
-                CK3LordPlaySystem.ApplyVassalActionDelta(15, -6, msg, msg);
-            return true;
+        private static int AdjustOpinion(Kingdom a, Kingdom b, int amount)
+        {
+            Actor first = Authority.Ruler(a), second = Authority.Ruler(b);
+            if (first == null || second == null) return 0;
+            int before = CK3PersonalDiplomacySystem.GetRecord(first, second, false)?.SwayBonus ?? 0;
+            CK3PersonalDiplomacySystem.AddDirectOpinionBonus(a, b, amount);
+            return (CK3PersonalDiplomacySystem.GetRecord(first, second, false)?.SwayBonus ?? before) - before;
+        }
+
+        private static bool TransferRecruit(Actor actor, Kingdom captor, out string msg)
+        {
+            City capital = captor.capital;
+            City former = actor.city;
+            if (!LiveCity(captor, capital) || CK3WarSystem.IsCityOccupied(capital) ||
+                !LiveCity(actor.kingdom, former) || !CanEnlist(capital, actor) ||
+                capital.countWarriors() >= capital.getMaxWarriors())
+            {
+                msg = "都城须未失守、有兵额，且俘虏符合当地征兵条件。";
+                return false;
+            }
+            bool wasLeader = former.leader == actor, wasWarrior = actor.isWarrior();
+            Army oldArmy = actor.army;
+            // joinCity handles both allegiance and the previous city's leader slot.
+            if (wasWarrior || actor.hasArmy()) actor.stopBeingWarrior();
+            actor.joinCity(capital);
+            if (actor.city == capital && actor.kingdom == captor && Enlist(capital, actor))
+            {
+                msg = string.Empty;
+                return true;
+            }
+            if (actor.city != former) actor.joinCity(former);
+            if (actor.city == former && actor.kingdom == former.kingdom)
+            {
+                if (wasLeader && former.leader == null) former.setLeader(actor, false);
+                if (wasWarrior && !actor.isWarrior()) former.tryToMakeWarrior(actor);
+                if (oldArmy != null && oldArmy.isAlive() && oldArmy.getCity() == former) actor.setArmy(oldArmy);
+                msg = "未能编入军队，俘虏仍在天牢。";
+            }
+            else msg = "转籍未能完成，原俘虏已不在原籍。";
+            return false;
         }
 
         private static CaptiveRecord FindCaptive(Kingdom captor, long captiveId)
@@ -597,30 +656,53 @@ namespace CK3TabletopMod
 
         private static bool CanRule(Kingdom k)
         {
-            return k != null && k.isAlive() && !k.isRekt() && World.world != null && World.world.kingdoms != null &&
-                World.world.kingdoms.get(k.id) == k && (!CK3LordPlaySystem.IsActive || CK3LordPlaySystem.GetPlayerKingdom() == k);
+            return !_deciding && CK3UrgentDecision.Ready && World.world.cities != null && Authority.MayRule(k);
+        }
+
+        private static bool LiveCity(Kingdom realm, City city)
+        {
+            return Authority.Live(realm) && city != null && city.data != null && city.isAlive() && !city.isRekt() &&
+                city.kingdom == realm && World.world.cities != null && World.world.cities.get(city.id) == city;
+        }
+
+        private static bool LocalAdult(Actor actor, City city)
+        {
+            return actor != null && actor.data != null && actor.asset != null && !actor.asset.is_boat &&
+                actor.city == city && actor.kingdom == city.kingdom && actor.isAlive() && !actor.isRekt() &&
+                World.world.units.get(actor.id) == actor && actor.isAdult();
+        }
+
+        private static bool Commit(Kingdom k, int prestige, int stress, string message)
+        {
+            FlushToMapStats();
+            CK3InstitutionSystem.NotifyExternalStateChanged();
+            if (CK3LordPlaySystem.IsActive && Authority.MayRule(k))
+                CK3LordPlaySystem.ApplyVassalActionDelta(prestige, stress, message, message);
+            return true;
         }
 
         private static bool CurrentCaptive(CaptiveRecord rec)
         {
             if (rec == null || rec.ActorId <= 0 || World.world == null || World.world.units == null) return false;
             Actor a = World.world.units.get(rec.ActorId);
-            return a != null && a.data != null && !a.isRekt() && a.isAlive() &&
-                (a.kingdom == null || a.kingdom.id == rec.OriginKingdomId);
+            return a != null && a.data != null && !a.isRekt() && a.isAlive() && Authority.Live(a.kingdom) &&
+                a.kingdom.id == rec.OriginKingdomId && (a.city == null || LiveCity(a.kingdom, a.city)) &&
+                PendingPlayerHostageChoice?.EmperorId != a.id && !IsHostedEmperor(a);
         }
 
         private static int CountCaptivesFor(long captorId)
         {
             int c = 0;
             for (int i = 0; i < Captives.Count; i++)
-                if (Captives[i] != null && Captives[i].CaptorKingdomId == captorId) c++;
+                if (Captives[i] != null && Captives[i].CaptorKingdomId == captorId && CurrentCaptive(Captives[i])) c++;
             return c;
         }
 
         private static bool IsActorAlreadyCaptive(long actorId)
         {
+            if (PendingPlayerHostageChoice?.EmperorId == actorId) return true;
             for (int i = 0; i < Captives.Count; i++)
-                if (Captives[i] != null && Captives[i].ActorId == actorId) return true;
+                if (Captives[i] != null && Captives[i].ActorId == actorId && CurrentCaptive(Captives[i])) return true;
             return false;
         }
 
@@ -634,270 +716,415 @@ namespace CK3TabletopMod
         /// </summary>
         public static bool ResolvePlayerCourtCrisis(int choice, out string msg)
         {
-            msg = string.Empty;
             CourtCrisisEvent ev = PendingPlayerCourtCrisis;
-            if (ev == null) { msg = CK3InstitutionSystem.L("当前无待决的朝局危机。", "No active court crisis."); return false; }
-
-            Kingdom k = World.world != null && World.world.kingdoms != null ? World.world.kingdoms.get(ev.KingdomId) : null;
-            if (k == null || !k.isAlive())
+            if (ev == null || _deciding || (uint)choice > 2 || !CK3UrgentDecision.Ready || World.world.cities == null ||
+                !ReferenceEquals(_loaded, World.world.map_stats))
             {
-                PendingPlayerCourtCrisis = null;
-                FlushToMapStats();
-                msg = CK3InstitutionSystem.L("局势已变，朝局危机消散。", "Court crisis resolved.");
-                return true;
-            }
-
-            Actor ruler = k.hasKing() && k.king != null && k.king.isAlive() ? k.king : null;
-            Actor plotter = (ev.PlotterActorId > 0L && World.world.units != null) ? World.world.units.get(ev.PlotterActorId) : null;
-            City plotCity = (plotter != null && plotter.isAlive() && plotter.city != null && plotter.city.kingdom == k) ? plotter.city : FindNonCapitalCity(k);
-
-            if (choice < 0 || choice > 2 || !CanRule(k)) { msg = "当前无法替该国裁决。"; return false; }
-            if (ev.PlotterActorId > 0 && (plotter == null || plotter.isRekt() || !plotter.isAlive() ||
-                plotter.kingdom != k || plotter.isKing()))
-            {
-                PendingPlayerCourtCrisis = null;
-                FlushToMapStats();
-                msg = "权臣已离任，本次危机消散。";
+                msg = CK3InstitutionSystem.L("当前无可执行的朝局裁决。", "No court crisis to resolve.");
                 return false;
             }
-
-            switch (choice)
+            Kingdom k = World.world.kingdoms.get(ev.KingdomId);
+            if (Authority.Live(k) && !CanRule(k)) { msg = "当前无法替该国裁决。"; return false; }
+            if (!CurrentPlot(ev, k, out City city, out Actor plotter))
             {
-                case 0: // 封赏拉拢 -40g
+                PendingPlayerCourtCrisis = null;
+                FlushToMapStats();
+                msg = "城邑或权臣归属已改变，原案作废，未扣费。";
+                return false;
+            }
+            if (CK3WarSystem.IsCityOccupied(city) || IsActorAlreadyCaptive(plotter.id))
+            {
+                msg = "城邑失守或权臣被俘，暂不可处置。";
+                return false;
+            }
+            _deciding = true;
+            try
+            {
+                int prestige, stress;
+                if (choice == 0)
                 {
-                    const int cost = 40;
-                    if (ruler == null) { msg = "君位空悬，无法动用私库。"; return false; }
-                    if (ruler.money < cost)
+                    Actor ruler = Authority.Ruler(k);
+                    if (ruler == null || ruler.money < 40 || plotter.money > 99959)
                     {
-                        msg = string.Format(CK3InstitutionSystem.L("君主私库不足（封赏拉拢需 {0} 金，现有 {1} 金）。", "Need {0}g to appease minister (have {1}g)."), cost, ruler.money);
+                        msg = "须有在位君主，私库至少 40 金且权臣能全额收取。未扣费。";
                         return false;
                     }
-                    PendingPlayerCourtCrisis = null;
-                    ruler.spendMoney(cost);
-                    if (plotter != null && plotter.isAlive()) plotter.addMoney(cost);
-                    msg = string.Format(CK3InstitutionSystem.L("💰 加官进爵赐银 40 金，权臣「{0}」暂息反心，朝局转危为安。", "Appeased minister {0} with 40g; coup averted."), ev.PlotterName);
-                    CK3LordPlaySystem.ApplyVassalActionDelta(-10, -4, msg, msg);
-                    break;
+                    ruler.spendMoney(40);
+                    plotter.addMoney(40);
+                    msg = string.Format(CK3InstitutionSystem.L("赐银 40 金，权臣「{0}」暂息反心。", "Paid {0} 40 gold. Coup averted."), ev.PlotterName);
+                    prestige = -10;
+                    stress = -4;
                 }
-                case 1: // 削夺兵权 60% +10天命 / 40% 内战
+                else if (choice == 1)
                 {
-                    PendingPlayerCourtCrisis = null;
-                    if (UnityEngine.Random.value < 0.60f)
+                    if (ev.Dismissal == DismissalOutcome.Unknown)
+                        ev.Dismissal = UnityEngine.Random.value < 0.60f ? DismissalOutcome.Peaceful : DismissalOutcome.Rebellion;
+                    if (ev.Dismissal == DismissalOutcome.Peaceful)
                     {
-                        AdjustMandate(k, 10);
-                        msg = string.Format(CK3InstitutionSystem.L("⚖ 杯酒释兵权奏效！权臣「{0}」交出军印，皇权大振（天命 +10）！", "Stripped {0}'s military command peacefully (+10 Mandate)!"), ev.PlotterName);
-                        CK3LordPlaySystem.ApplyVassalActionDelta(30, -8, msg, msg);
+                        city.removeLeader();
+                        if (city.leader == plotter)
+                        {
+                            msg = "权臣同意罢官，尚未收回官印，可再次派人前往。";
+                            FlushToMapStats();
+                            return false;
+                        }
+                        if (plotter.hasArmy() || plotter.isWarrior()) plotter.stopBeingWarrior();
+                        plotter.setProfession(UnitProfession.Unit, true);
+                        int gain = CK3UrgentDecision.AdjustMandate(k, 10);
+                        msg = string.Format(CK3InstitutionSystem.L("收回「{0}」的官印，解除其城主之职，天命 +{1}。",
+                            "Removed {0} as governor (+{1} Mandate)."), ev.PlotterName, gain);
+                        prestige = 30;
+                        stress = -8;
                     }
                     else
                     {
-                        SpawnPlotterRebellion(k, plotCity, plotter, ev.PlotterName);
-                        msg = string.Format(CK3InstitutionSystem.L("⚔ 削权激变！权臣「{0}」拒诏发难，据「{1}」起兵政变！", "{0} defied dismissal and launched a coup from {1}!"), ev.PlotterName, plotCity != null ? plotCity.name : ev.CityName);
-                        CK3LordPlaySystem.ApplyVassalActionDelta(10, 12, msg, msg);
-                    }
-                    break;
-                }
-                case 2: // 先下手处决 +6天命 +10动荡
-                default:
-                {
-                    PendingPlayerCourtCrisis = null;
-                    if (plotter != null && plotter.isAlive() && !plotter.isKing())
-                    {
-                        plotter.dieSimpleNone();
-                    }
-                    AdjustMandate(k, 6);
-                    if (k.cities != null)
-                    {
-                        for (int i = 0; i < k.cities.Count; i++)
+                        if (!SpawnPlotterRebellion(k, city, plotter, ev.PlotterName, out msg))
                         {
-                            City c = k.cities[i];
-                            if (c != null && c.isAlive()) CK3UprisingEventSystem.AdjustCityUnrest(c, 10);
+                            if (city.kingdom != k) PendingPlayerCourtCrisis = null;
+                            else msg += " 再试削权仍会引发内战。";
+                            FlushToMapStats();
+                            return false;
                         }
+                        prestige = 10;
+                        stress = 12;
                     }
-                    msg = string.Format(CK3InstitutionSystem.L("🗡 先发制人斩杀权臣「{0}」！皇权稳固（天命 +6），然朝野震惧（全境动荡 +10）。", "Preemptively executed {0} (+6 Mandate, +10 Unrest)."), ev.PlotterName);
-                    CK3LordPlaySystem.ApplyVassalActionDelta(15, 8, msg, msg);
-                    break;
                 }
+                else
+                {
+                    plotter.dieSimpleNone();
+                    if (plotter.isAlive()) { msg = "处决未能生效，危机仍待裁决。"; return false; }
+                    int gain = CK3UrgentDecision.AdjustMandate(k, 6);
+                    if (k.cities != null)
+                        foreach (City c in k.cities)
+                            if (LiveCity(k, c)) CK3UprisingEventSystem.AdjustCityUnrest(c, 10);
+                    msg = string.Format(CK3InstitutionSystem.L("处决「{0}」，天命 +{1}，全境每城动荡最多增加 10。",
+                        "Executed {0} (+{1} Mandate, up to +10 unrest per city)."), ev.PlotterName, gain);
+                    prestige = 15;
+                    stress = 8;
+                }
+                PendingPlayerCourtCrisis = null;
+                CrisisCooldownUntilYear[k.id] = Date.getCurrentYear() + 7;
+                return Commit(k, prestige, stress, msg);
             }
-
-            CrisisCooldownUntilYear[k.id] = Date.getCurrentYear() + 7;
-            FlushToMapStats();
-            CK3InstitutionSystem.NotifyExternalStateChanged();
-            if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(msg))
-                TabletopControlUI.Instance.ShowToast(msg);
-            return true;
+            finally { _deciding = false; }
         }
 
-        private static void SpawnPlotterRebellion(Kingdom liege, City city, Actor plotter, string plotterName)
+        private static bool CurrentPlot(CourtCrisisEvent ev, Kingdom realm, out City city, out Actor plotter)
         {
-            if (liege == null || city == null || !city.isAlive() || city.kingdom != liege) return;
-            Actor founder = (plotter != null && plotter.isAlive() && !plotter.isKing()) ? plotter : city.leader;
-            if (founder == null && city.units != null)
+            plotter = ev.PlotterActorId > 0 ? World.world.units.get(ev.PlotterActorId) : null;
+            city = plotter?.city;
+            return LiveCity(realm, city) && realm.countCities() > 1 && city != realm.capital && city.leader == plotter &&
+                LocalAdult(plotter, city) && !plotter.isKing() &&
+                (ev.CityId > 0 ? ev.CityId == city.id : San(city.name) == ev.CityName);
+        }
+
+        private static bool SpawnPlotterRebellion(Kingdom liege, City city, Actor plotter, string plotterName, out string msg)
+        {
+            WarTypeAsset type = WarTypeLibrary.rebellion ?? WarTypeLibrary.normal;
+            if (World.world.wars == null || type == null || type.total_war)
             {
-                for (int i = 0; i < city.units.Count; i++)
-                {
-                    Actor u = city.units[i];
-                    if (u != null && u.isAlive() && u.isAdult() && !u.isKing()) { founder = u; break; }
-                }
+                msg = "战争系统尚未就绪，权臣未能起兵。";
+                return false;
             }
-            if (founder == null) return;
-            Kingdom rebel = city.makeOwnKingdom(founder, pRebellion: true, pFellApart: false);
-            if (rebel == null || !rebel.isAlive()) return;
+            Kingdom rebel = city.makeOwnKingdom(plotter, pRebellion: true, pFellApart: false);
+            if (!Authority.Live(rebel) || rebel == liege || city.kingdom != rebel || plotter.kingdom != rebel)
+            {
+                msg = city.kingdom == liege ? "权臣未能割据建国。" : "城邑已经脱离本国，权臣未能成军。";
+                return false;
+            }
+
+            // Patch_WarManager_NewWar assumes the vanilla rebel is defending.
+            // This event instead creates an attacking rebel kingdom.
+            bool wasRebel = CK3UprisingEventSystem.IsUprisingKingdom(liege);
+            War war = World.world.wars.newWar(rebel, liege, type);
+            if (!wasRebel && CK3UprisingEventSystem.IsUprisingKingdom(liege)) liege.data.set("ck3_is_uprising", false);
+            if (!DirectWar(war, rebel, liege) || war.main_attacker != rebel)
+            {
+                msg = city.name + "已脱离本国，但未能发起内战。";
+                return false;
+            }
             CK3UprisingEventSystem.MarkAsUprisingKingdom(rebel);
-            rebel.setName((string.IsNullOrEmpty(plotterName) ? city.name : plotterName) + "叛军", pTrack: false);
-            WarTypeAsset wt = WarTypeLibrary.rebellion ?? WarTypeLibrary.normal;
-            if (World.world != null && World.world.wars != null && wt != null)
-            {
-                War w = World.world.wars.newWar(rebel, liege, wt);
-                if (w != null) CK3TributarySystem.RegisterFeudalWar(w.id, CK3TributarySystem.FeudalWarUprising);
-            }
-            CK3KingdomArchive.RecordMilestone(liege.id, "政变",
-                string.Format("权臣「{0}」据 {1} 发动政变内战！", plotterName, city.name),
-                rebel.id, rebel.name);
+            rebel.setName(plotterName + "叛军", pTrack: false);
+            CK3TributarySystem.RegisterFeudalWar(war.id, CK3TributarySystem.FeudalWarUprising);
+            msg = string.Format(CK3InstitutionSystem.L("权臣「{0}」据{1}起兵，内战已开始。", "{0} started a civil war in {1}."), plotterName, city.name);
+            CK3KingdomArchive.RecordMilestone(liege.id, "政变", msg, rebel.id, rebel.name);
+            return true;
         }
 
         // =====================================================================
         // 3. Holding the Emperor Hostage (挟天子以令诸侯)
         // =====================================================================
 
+        private static bool DirectWar(War war, Kingdom holder, Kingdom puppet)
+        {
+            return war != null && World.world.wars != null && World.world.wars.get(war.id) == war && war.isAlive() &&
+                !war.hasEnded() && !war.isTotalWar() && ((war.main_attacker == holder && war.main_defender == puppet) ||
+                (war.main_attacker == puppet && war.main_defender == holder));
+        }
+
+        private static bool Imperial(Kingdom realm)
+        {
+            KingdomInstitution info = CK3InstitutionSystem.GetInfo(realm);
+            return info != null && (info.Gov == CK3InstitutionSystem.GovCelestial || info.Tier >= CK3InstitutionSystem.TierEmpire);
+        }
+
+        private static bool CurrentHostage(EmperorHostageChoice choice, Kingdom holder, Kingdom puppet, War war)
+        {
+            if (choice == null || !Authority.Live(holder) || !Authority.Live(puppet) || holder == puppet ||
+                !DirectWar(war, holder, puppet) || choice.WarId != war.id || choice.HolderKingdomId != holder.id ||
+                choice.PuppetKingdomId != puppet.id || !LiveCity(puppet, puppet.capital) ||
+                (choice.CityId > 0 && choice.CityId != puppet.capital.id) ||
+                !CK3WarSystem.IsOccupiedBy(puppet.capital, holder, war)) return false;
+            Actor emperor = Authority.Ruler(puppet);
+            return emperor != null && emperor.id == choice.EmperorId && Imperial(puppet) && Present(emperor, puppet.capital) &&
+                CanHoldEmperor(holder, puppet);
+        }
+
+        private static void PruneInvitation()
+        {
+            var choice = PendingPlayerHostageChoice;
+            if (choice != null && !CurrentHostage(choice, World.world.kingdoms.get(choice.HolderKingdomId),
+                World.world.kingdoms.get(choice.PuppetKingdomId), World.world.wars.get(choice.WarId)))
+                PendingPlayerHostageChoice = null;
+        }
+
+        // Read-only, including during war processing. A stale choice must never
+        // put the automatic settlement of an unrelated war on hold.
+        internal static bool AwaitsHostageDecision(War war)
+        {
+            var choice = PendingPlayerHostageChoice;
+            if (choice == null || war == null || choice.WarId != war.id || !CK3LordPlaySystem.IsActive ||
+                World.world == null || !ReferenceEquals(_loaded, World.world.map_stats) || World.world.kingdoms == null) return false;
+            Kingdom holder = World.world.kingdoms.get(choice.HolderKingdomId);
+            return Authority.MayRule(holder) && CurrentHostage(choice, holder, World.world.kingdoms.get(choice.PuppetKingdomId), war);
+        }
+
+        private static bool CurrentHold(PuppetEmperorHold hold, out Kingdom holder, out Kingdom puppet)
+        {
+            holder = World.world.kingdoms.get(hold.HolderKingdomId);
+            puppet = World.world.kingdoms.get(hold.PuppetKingdomId);
+            if (!Authority.Live(holder) || !Authority.Live(puppet) || holder == puppet) return false;
+            Actor emperor = Authority.Ruler(puppet);
+            if (emperor == null || (hold.EmperorId > 0 ? emperor.id != hold.EmperorId :
+                San(emperor.getName()) != hold.PuppetName)) return false;
+            return CK3WarSystem.FindActiveWar(holder, puppet) == null;
+        }
+
+        private static bool CanHoldEmperor(Kingdom holder, Kingdom puppet)
+        {
+            foreach (var hold in PuppetHolds.Values)
+                if ((hold.HolderKingdomId == holder.id || hold.PuppetKingdomId == puppet.id) &&
+                    CurrentHold(hold, out _, out _)) return false;
+            return true;
+        }
+
+        private static bool IsHostedEmperor(Actor actor)
+        {
+            if (actor.kingdom.king != actor) return false;
+            foreach (var hold in PuppetHolds.Values)
+                if (hold.PuppetKingdomId == actor.kingdom.id && CurrentHold(hold, out _, out _)) return true;
+            return false;
+        }
+
+        internal static object EmperorHoldToken(Kingdom k)
+        {
+            if (!Authority.Live(k)) return null;
+            EnsureLoaded();
+            return PuppetHolds.TryGetValue(k.id, out var hold) && CurrentHold(hold, out _, out _) ? hold : null;
+        }
+
         public static bool IsHoldingPuppetEmperor(Kingdom k, out string puppetName)
         {
-            puppetName = string.Empty;
-            if (k == null || !k.isAlive()) return false;
-            EnsureLoaded();
-            PuppetEmperorHold h;
-            if (PuppetHolds.TryGetValue(k.id, out h) && h != null)
-            {
-                puppetName = h.PuppetName;
-                return true;
-            }
-            return false;
+            PuppetEmperorHold hold = EmperorHoldToken(k) as PuppetEmperorHold;
+            puppetName = hold?.PuppetName ?? string.Empty;
+            return hold != null;
         }
 
         public static bool AcceptHostageEmperor(out string msg)
         {
-            msg = string.Empty;
-            EmperorHostageChoice ch = PendingPlayerHostageChoice;
-            if (ch == null || World.world == null || World.world.kingdoms == null)
-            {
-                msg = CK3InstitutionSystem.L("当前无待决的奉迎天子抉择。", "No pending hostage emperor choice.");
-                return false;
-            }
-            Kingdom holder = World.world.kingdoms.get(ch.HolderKingdomId);
-            Kingdom puppet = World.world.kingdoms.get(ch.PuppetKingdomId);
-            if (holder != null && holder.isAlive() && !CanRule(holder))
-            {
-                msg = "当前无法替该国裁决。";
-                return false;
-            }
-            PendingPlayerHostageChoice = null;
-            if (holder == null || !holder.isAlive() || puppet == null || !puppet.isAlive() ||
-                !puppet.hasKing() || puppet.king == null || !puppet.king.isAlive() ||
-                (ch.EmperorId > 0 && puppet.king.id != ch.EmperorId) || PuppetHolds.ContainsKey(holder.id))
-            {
-                FlushToMapStats();
-                msg = CK3InstitutionSystem.L("局势已变，未能奉迎天子。", "Target vanished.");
-                return false;
-            }
-            War war = CK3WarSystem.FindActiveWar(holder, puppet);
-            if (ch.WarId > 0 && (war == null || war.id != ch.WarId))
-            {
-                FlushToMapStats();
-                msg = "旧战已结，奉迎诏令失效。";
-                return false;
-            }
-            BindPuppetEmperorInternal(holder, puppet, ch.PuppetEmperorName, war);
-            msg = string.Format(
-                CK3InstitutionSystem.L("👑 奉迎天子「{0}」成功！停战称霸、天命 +18，此后每年威望 +3！",
-                    "Seized Puppet Emperor {0}! Peace signed, +18 Mandate & +3 Prestige/yr!"),
-                ch.PuppetEmperorName);
-            CK3LordPlaySystem.ApplyVassalActionDelta(50, -10, msg, msg);
-            if (TabletopControlUI.Instance != null) TabletopControlUI.Instance.ShowToast(msg);
-            return true;
+            return DecideEmperor(true, out msg);
         }
 
         public static bool DeclineHostageEmperor(out string msg)
         {
-            msg = string.Empty;
-            EmperorHostageChoice ch = PendingPlayerHostageChoice;
-            if (ch != null && CK3LordPlaySystem.IsActive && ch.HolderKingdomId != CK3LordPlaySystem.PlayerKingdomId)
+            return DecideEmperor(false, out msg);
+        }
+
+        private static bool DecideEmperor(bool accept, out string msg)
+        {
+            EmperorHostageChoice choice = PendingPlayerHostageChoice;
+            if (choice == null || _deciding || !CK3UrgentDecision.Ready || !ReferenceEquals(_loaded, World.world.map_stats) ||
+                World.world.wars == null || World.world.cities == null)
             {
-                msg = "当前无法替该国裁决。";
+                msg = CK3InstitutionSystem.L("当前无可裁决的奉迎事宜。", "No hostage decision available.");
                 return false;
             }
-            PendingPlayerHostageChoice = null;
-            FlushToMapStats();
-            if (ch == null)
+            Kingdom holder = World.world.kingdoms.get(choice.HolderKingdomId);
+            Kingdom puppet = World.world.kingdoms.get(choice.PuppetKingdomId);
+            if (Authority.Live(holder) && !CanRule(holder)) { msg = "当前无法替该国裁决。"; return false; }
+            CK3WarSystem.EnsureLoaded();
+            War war = World.world.wars.get(choice.WarId);
+            if (!CurrentHostage(choice, holder, puppet, war))
             {
-                msg = CK3InstitutionSystem.L("当前无待决抉择。", "No pending choice.");
+                PendingPlayerHostageChoice = null;
+                FlushToMapStats();
+                msg = "帝位、战局或都城占领已有变化，旧诏作废。";
                 return false;
             }
-            msg = string.Format(CK3InstitutionSystem.L("⚔ 放弃奉迎天子「{0}」，大军继续照常灭国征伐！", "Declined puppet emperor {0}; continuing conquest!"), ch.PuppetEmperorName);
-            if (TabletopControlUI.Instance != null) TabletopControlUI.Instance.ShowToast(msg);
-            return true;
+
+            _deciding = true;
+            try
+            {
+                if (!accept)
+                {
+                    PendingPlayerHostageChoice = null;
+                    FlushToMapStats();
+                    CK3WarSystem.ResumeAfterHostageDecision(choice);
+                    msg = string.Format(CK3InstitutionSystem.L("放弃奉迎「{0}」，战事按原战分结算。",
+                        "Declined {0}. Normal warscore rules apply."), choice.PuppetEmperorName);
+                    return true;
+                }
+                if (!BindPuppetEmperorInternal(holder, puppet, Authority.Ruler(puppet), war, out msg))
+                {
+                    // Failed peace can be retried. A succession during a
+                    // completed peace leaves no war to resume or retry.
+                    if (!war.isAlive() || war.hasEnded())
+                    {
+                        PendingPlayerHostageChoice = null;
+                        FlushToMapStats();
+                    }
+                    return false;
+                }
+                PendingPlayerHostageChoice = null;
+                return Commit(holder, 50, -10, msg);
+            }
+            finally { _deciding = false; }
         }
 
         public static bool ReleasePuppetEmperor(Kingdom k, out string msg)
         {
-            msg = string.Empty;
-            if (k == null || !k.isAlive()) { msg = CK3InstitutionSystem.L("国家无效。", "Invalid realm."); return false; }
-            EnsureLoaded();
-            PuppetEmperorHold h;
-            if (!PuppetHolds.TryGetValue(k.id, out h) || h == null)
+            if (!CanRule(k)) { msg = "当前不能代该国归政。"; return false; }
+            PuppetEmperorHold hold = EmperorHoldToken(k) as PuppetEmperorHold;
+            if (hold == null)
             {
-                msg = CK3InstitutionSystem.L("当前并未挟持傀儡天子。", "Not holding a puppet emperor.");
+                msg = CK3InstitutionSystem.L("当前并未奉迎在位天子。", "No reigning puppet emperor.");
                 return false;
             }
-            PuppetHolds.Remove(k.id);
-            Kingdom puppet = World.world != null && World.world.kingdoms != null ? World.world.kingdoms.get(h.PuppetKingdomId) : null;
-            if (puppet != null && puppet.isAlive() && CK3TributarySystem.GetHegemon(puppet) == k)
+            Kingdom puppet = World.world.kingdoms.get(hold.PuppetKingdomId);
+            _deciding = true;
+            try
             {
-                CK3TributarySystem.GodReleaseTributary(puppet);
+                // A later pact may have exactly the same terms. Any replacement
+                // through SetLiegeFields invalidates the original signature.
+                puppet.data.get(KeyHostageContract, out bool original, false);
+                bool release = hold.SignedContract && original && CK3TributarySystem.GetHegemon(puppet) == k &&
+                    CK3TributarySystem.GetVassalKind(puppet) == CK3TributarySystem.KindTributary &&
+                    CK3TributarySystem.GetObligation(puppet) == CK3TributarySystem.ObligationLenient;
+                if (release && (!CK3TributarySystem.GodReleaseTributary(puppet) || CK3TributarySystem.GetHegemon(puppet) == k))
+                {
+                    msg = "附庸契约未能解除，归政尚未完成。";
+                    return false;
+                }
+                // Early saves could also have the same emperor in a dungeon.
+                long emperorId = hold.EmperorId > 0 ? hold.EmperorId : puppet.king.id;
+                Captives.RemoveAll(rec => rec.ActorId == emperorId);
+                PuppetHolds.Remove(k.id);
+                FlushToMapStats();
+                CK3InstitutionSystem.NotifyExternalStateChanged();
+                msg = string.Format(CK3InstitutionSystem.L("已归政于天子「{0}」。", "Restored emperor {0}."), hold.PuppetName);
+                if (release) msg += CK3InstitutionSystem.L("奉迎时签订的契约已经解除。", " The associated pact ended.");
+                return true;
             }
-            FlushToMapStats();
-            CK3InstitutionSystem.NotifyExternalStateChanged();
-            msg = string.Format(CK3InstitutionSystem.L("🕊 已归政释放傀儡天子「{0}」。", "Released puppet emperor {0}."), h.PuppetName);
+            finally { _deciding = false; }
+        }
+
+        private static bool BindPuppetEmperorInternal(Kingdom holder, Kingdom puppet, Actor emperor, War war, out string msg)
+        {
+            City palace = puppet.capital;
+            bool player = CK3LordPlaySystem.IsActive && CK3LordPlaySystem.GetPlayerKingdom() == holder;
+            Actor issuer = player ? Authority.Ruler(holder) : null;
+            World.world.wars.endWar(war, WarWinner.Peace);
+            if (war.isAlive() && !war.hasEnded())
+            {
+                msg = CK3InstitutionSystem.L("停战未能生效，尚未奉迎天子。", "Peace failed. No emperor was taken.");
+                return false;
+            }
+            CK3WarSystem.CleanupWarOccupations(war);
+            if (!Authority.Live(holder) || Authority.Ruler(puppet) != emperor || !CanHoldEmperor(holder, puppet) ||
+                (player && (!CK3LordPlaySystem.IsActive || !Authority.MayRule(holder) || Authority.Ruler(holder) != issuer)) ||
+                !LiveCity(puppet, palace) || palace != puppet.capital || !Present(emperor, palace) ||
+                CK3WarSystem.FindActiveWar(holder, puppet) != null)
+            {
+                msg = "本场战事已结束，但帝位或战局已变，未能奉迎。";
+                return false;
+            }
+            // A hostage arrangement is separate from vassalage. Preserve any
+            // earlier pact, including one under a third sovereign.
+            bool signed = CanSignPact(holder, puppet) &&
+                CK3TributarySystem.BindVassal(holder, puppet, CK3TributarySystem.KindTributary, CK3TributarySystem.ObligationLenient);
+            if (signed) puppet.data.set(KeyHostageContract, true);
+            string name = emperor.getName() ?? puppet.name + "天子";
+            Captives.RemoveAll(rec => rec.ActorId == emperor.id);
+            PuppetHolds[holder.id] = new PuppetEmperorHold
+            {
+                HolderKingdomId = holder.id, PuppetKingdomId = puppet.id, PuppetName = name,
+                EmperorId = emperor.id, SignedContract = signed, LastPrestigeYear = Date.getCurrentYear()
+            };
+            int gain = CK3UrgentDecision.AdjustMandate(holder, 18);
+            CK3KingdomArchive.RecordMilestone(holder.id, "挟天子",
+                string.Format("奉迎 {0} 天子「{1}」，挟天子以令诸侯！", puppet.name, name), puppet.id, puppet.name);
+            CK3KingdomArchive.RecordMilestone(puppet.id, "挟天子",
+                string.Format("天子「{0}」为 {1} 奉迎挟持，大权旁落。", name, holder.name), holder.id, holder.name);
+            msg = string.Format(CK3InstitutionSystem.L("停战奉迎天子「{0}」，天命 +{1}，领主每年威望 +3。",
+                "Made peace and received emperor {0} (+{1} Mandate, +3 Prestige per year)."), name, gain);
+            if (signed) msg += CK3InstitutionSystem.L("另签宽松附庸契约。", " A lenient vassal pact was signed.");
+            if (!CK3LordPlaySystem.IsActive || CK3LordPlaySystem.GetPlayerKingdom() != holder)
+            {
+                FlushToMapStats();
+                CK3InstitutionSystem.NotifyExternalStateChanged();
+            }
             return true;
         }
 
-        private static void BindPuppetEmperorInternal(Kingdom holder, Kingdom puppet, string empName, War war)
+        private static bool CanSignPact(Kingdom holder, Kingdom puppet)
         {
-            if (war != null && war.isAlive() && !war.hasEnded() && World.world != null && World.world.wars != null)
-            {
-                World.world.wars.endWar(war, WarWinner.Peace);
-                CK3WarSystem.CleanupWarOccupations(war);
-            }
-            if (CK3TributarySystem.GetHegemon(puppet) != holder && !CK3TributarySystem.IsInRealmOf(holder, puppet))
-            {
-                CK3TributarySystem.BindVassal(holder, puppet, CK3TributarySystem.KindTributary, CK3TributarySystem.ObligationLenient);
-            }
-            if (puppet.hasKing() && puppet.king != null)
-                Captives.RemoveAll(rec => rec.ActorId == puppet.king.id && rec.CaptorKingdomId == holder.id);
-            PuppetHolds[holder.id] = new PuppetEmperorHold
-            {
-                HolderKingdomId = holder.id,
-                PuppetKingdomId = puppet.id,
-                PuppetName = empName
-            };
-            AdjustMandate(holder, 18);
-            CK3KingdomArchive.RecordMilestone(holder.id, "挟天子",
-                string.Format("奉迎 {0} 天子「{1}」，挟天子以令诸侯！", puppet.name, empName),
-                puppet.id, puppet.name);
-            CK3KingdomArchive.RecordMilestone(puppet.id, "挟天子",
-                string.Format("天子「{0}」为 {1} 奉迎挟持，大权旁落。", empName, holder.name),
-                holder.id, holder.name);
-            FlushToMapStats();
-            CK3TributarySystem.BumpHierarchyVersion();
-            CK3InstitutionSystem.NotifyExternalStateChanged();
+            if (CK3TributarySystem.GetHegemon(puppet) != null || CK3TributarySystem.IsInRealmOf(holder, puppet)) return false;
+            // BindVassal brings the entire subordinate realm into its new
+            // sovereign's alliance, including by leaving unrelated alliances.
+            if (puppet.hasAlliance() || World.world.kingdoms.list == null) return false;
+            if (CK3TributarySystem.CountTributaries(puppet) == 0) return true;
+            foreach (Kingdom member in World.world.kingdoms.list)
+                if (Authority.Live(member) && member.hasAlliance() && CK3TributarySystem.IsInRealmOf(member, puppet))
+                    return false;
+            return true;
         }
 
         // =====================================================================
         // 4. Imperial Examinations Talent Pool & Spring Court (科举与春季朝会)
         // =====================================================================
 
+        internal static bool TryGetResidentScholar(Kingdom k, City city, out ExamScholar scholar, out int throughYear)
+        {
+            scholar = null;
+            throughYear = 0;
+            if (!LiveCity(k, city)) return false;
+            EnsureLoaded();
+            if (!Postings.TryGetValue(city.id, out CourtPosting post) || post.KingdomId != k.id ||
+                Date.getCurrentYear() > post.ThroughYear) return false;
+            scholar = post.Scholar;
+            throughYear = post.ThroughYear;
+            return true;
+        }
+
+        internal static bool CanReceiveScholar(Kingdom k, City city)
+        {
+            return LiveCity(k, city) && !CK3WarSystem.IsCityOccupied(city) && !TryGetResidentScholar(k, city, out _, out _);
+        }
+
         public static List<ExamScholar> GetExamScholars(Kingdom k)
         {
             List<ExamScholar> res = new List<ExamScholar>(MaxScholarsPerKingdom);
-            if (k == null || !k.isAlive()) return res;
+            if (!Authority.Live(k)) return res;
             EnsureLoaded();
             List<ExamScholar> pool;
             if (ExamPools.TryGetValue(k.id, out pool) && pool != null)
@@ -909,190 +1136,202 @@ namespace CK3TabletopMod
 
         internal static bool CanHoldExamThisYear(Kingdom k)
         {
+            if (!Authority.Live(k)) return false;
             EnsureLoaded();
-            int last;
-            return k != null && k.isAlive() && (!LastExamYearByKingdom.TryGetValue(k.id, out last) ||
-                Date.getCurrentYear() > last);
+            return !LastExamYearByKingdom.TryGetValue(k.id, out int last) || Date.getCurrentYear() > last;
         }
 
         public static bool CanHoldSpringCourtThisYear(Kingdom k)
         {
+            if (!Authority.Live(k)) return false;
             EnsureLoaded();
-            if (k == null || !k.isAlive()) return false;
-            int lastY;
-            if (LastSpringCourtYearByKingdom.TryGetValue(k.id, out lastY))
-                return Date.getCurrentYear() > lastY;
-            return true;
+            return !LastSpringCourtYearByKingdom.TryGetValue(k.id, out int last) || Date.getCurrentYear() > last;
         }
 
         public static bool TryHoldExamNow(Kingdom k, out string msg)
         {
-            msg = string.Empty;
-            if (k == null || !k.isAlive() || !k.isCiv())
-            {
-                msg = CK3InstitutionSystem.L("国家无效，无法开科取士。", "Invalid realm.");
-                return false;
-            }
-            EnsureLoaded();
+            if (!CanRule(k)) { msg = "请以本国在位领主身份开科。"; return false; }
             if (!CanHoldExamThisYear(k)) { msg = "本年已经开科。"; return false; }
-            if (GetExamScholars(k).Count >= MaxScholarsPerKingdom) { msg = "请先委派候任进士。"; return false; }
-            const int cost = 30;
-            Actor ruler = k.hasKing() && k.king != null && k.king.isAlive() ? k.king : null;
-            if (ruler == null) { msg = "君位空悬，无法动用私库。"; return false; }
-            if (ruler.money < cost)
+            if (ExamPools.TryGetValue(k.id, out var pool) && CK3CourtCalendar.ExamSeats(pool.Count) == 0)
             {
-                msg = string.Format(CK3InstitutionSystem.L("君主私库不足（开科需 {0} 金，现有 {1} 金）。", "Need {0}g to hold imperial exam (have {1}g)."), cost, ruler.money);
+                msg = "候任名额已满，请先外放进士。";
                 return false;
             }
-            ruler.spendMoney(cost);
-
-            int added = GenerateExamScholarsFor(k, Date.getCurrentYear());
-            FlushToMapStats();
-            CK3InstitutionSystem.NotifyExternalStateChanged();
-            msg = string.Format(CK3InstitutionSystem.L("📜 殿试放榜！录取状元/榜眼/探花共 {0} 名进士入人才池（耗 30 金）！", "Imperial Exam held! {0} scholars recruited (30g)!"), added);
-            if (CK3LordPlaySystem.IsActive && CK3LordPlaySystem.GetPlayerKingdom() == k)
-                CK3LordPlaySystem.ApplyVassalActionDelta(12, -4, msg, msg);
-            return true;
+            Actor ruler = Authority.Ruler(k);
+            if (ruler == null) { msg = "君位空悬，无法动用私库。"; return false; }
+            if (ruler.money < 30)
+            {
+                msg = string.Format(CK3InstitutionSystem.L("开科需 30 金，君主私库现有 {0} 金。", "Need 30 gold for an examination. Treasury holds {0}."), ruler.money);
+                return false;
+            }
+            _deciding = true;
+            try
+            {
+                int added = GenerateExamScholarsFor(k, Date.getCurrentYear());
+                if (added == 0) { msg = "本次未能录取进士，未扣金。"; return false; }
+                ruler.spendMoney(30);
+                msg = string.Format(CK3InstitutionSystem.L("殿试放榜，录取 {0} 名进士，私库支出 30 金。",
+                    "Recruited {0} scholars for 30 gold."), added);
+                return Commit(k, 12, -4, msg);
+            }
+            finally { _deciding = false; }
         }
 
         public static bool TryAppointScholarToCity(Kingdom k, int idx, City targetCity, out string msg)
         {
-            msg = string.Empty;
-            if (k == null || !k.isAlive()) { msg = CK3InstitutionSystem.L("国家无效。", "Invalid realm."); return false; }
+            if (!CanRule(k)) { msg = "请以本国领主身份委任进士。"; return false; }
             EnsureLoaded();
-            List<ExamScholar> pool;
-            if (!ExamPools.TryGetValue(k.id, out pool) || pool == null || idx < 0 || idx >= pool.Count)
+            if (!ExamPools.TryGetValue(k.id, out var pool) || idx < 0 || idx >= pool.Count)
             {
                 msg = CK3InstitutionSystem.L("该进士名额无效或已被委派。", "Scholar slot unavailable.");
                 return false;
             }
-            City city = targetCity;
-            if (city != null && (!city.isAlive() || city.kingdom != k))
+            City city = targetCity ?? FindHighestUnrestCity(k);
+            if (!CanReceiveScholar(k, city))
             {
-                msg = "城邑已失守，请重新选择任所。";
-                return false;
-            }
-            if (city == null)
-            {
-                // Auto-pick most restive city in realm (or capital)
-                city = FindHighestUnrestCity(k) ?? k.capital;
-            }
-            if (city == null || !city.isAlive())
-            {
-                msg = CK3InstitutionSystem.L("本国暂无可委派城邑。", "No city available.");
+                msg = "任所须为本国未失守且尚无驻学进士的城邑。";
                 return false;
             }
 
-            ExamScholar sc = pool[idx];
-            pool.RemoveAt(idx);
-
-            CK3UprisingEventSystem.AdjustCityUnrest(city, -18);
-            if (city.leader != null && city.leader.isAlive()) city.leader.addMoney(20);
-            else if (k.hasKing() && k.king != null && k.king.isAlive()) k.king.addMoney(20);
-            AdjustMandate(k, 4);
-            FlushToMapStats();
-            CK3InstitutionSystem.NotifyExternalStateChanged();
-
-            msg = string.Format(
-                CK3InstitutionSystem.L("🎓 委派{0}「{1}」（{2}）出任「{3}」主官：动荡 -18、府库 +20 金、天命 +4！",
-                    "Appointed {0} {1} ({2}) to {3}: Unrest -18, +20g, +4 Mandate!"),
-                sc.RankTitle, sc.Name, sc.Specialty, city.name);
-            if (CK3LordPlaySystem.IsActive && CK3LordPlaySystem.GetPlayerKingdom() == k)
-                CK3LordPlaySystem.ApplyVassalActionDelta(10, -3, msg, msg);
-            return true;
+            _deciding = true;
+            try
+            {
+                int year = Date.getCurrentYear();
+                ExamScholar scholar = pool[idx];
+                var post = new CourtPosting { KingdomId = k.id, Scholar = scholar, Start = year, LastYear = year };
+                Postings[city.id] = post;
+                pool.RemoveAt(idx);
+                int eased = EaseUnrest(city, 18);
+                int paid = CreditOfficial(k, city, 20, out Actor recipient);
+                int mandate = CK3UrgentDecision.AdjustMandate(k, 4);
+                msg = string.Format(CK3InstitutionSystem.L("派{0}「{1}」驻{2}官学至 {3} 年，动荡 −{4}，天命 +{5}。",
+                    "Posted {0} {1} to the academy in {2} through year {3}. Unrest −{4}, Mandate +{5}."),
+                    scholar.RankTitle, scholar.Name, city.name, post.ThroughYear, eased, mandate);
+                if (paid > 0) msg += string.Format(CK3InstitutionSystem.L(" {0}得 {1} 金。", " {0} received {1} gold."), recipient.getName(), paid);
+                return Commit(k, 10, -3, msg);
+            }
+            finally { _deciding = false; }
         }
 
-        /// <summary>
-        /// Spring Court annual audience (1/year):
-        /// 0 = 户部减税降全境动荡 (-10 unrest all cities), 1 = 兵部征召精兵 (+4 capital warriors), 2 = 礼部修史 (+6 Mandate + milestone).
-        /// </summary>
+        private static int CreditOfficial(Kingdom k, City city, int amount, out Actor recipient)
+        {
+            recipient = LocalAdult(city.leader, city) ? city.leader : Authority.Ruler(k);
+            if (recipient == null) return 0;
+            int before = recipient.money;
+            int grant = Math.Min(amount, 99999 - before);
+            if (grant <= 0) return 0;
+            recipient.addMoney(grant);
+            return recipient.money - before;
+        }
+
+        private static int EaseUnrest(City city, int limit)
+        {
+            int before = CK3UprisingEventSystem.GetCityUnrest(city);
+            if (before == 0) return 0;
+            CK3UprisingEventSystem.AdjustCityUnrest(city, -limit);
+            return before - CK3UprisingEventSystem.GetCityUnrest(city);
+        }
+
+        private static void TickPostings(int year)
+        {
+            if (Postings.Count == 0) return;
+            _rmHoldsScratch.Clear();
+            foreach (var pair in Postings)
+            {
+                CourtPosting post = pair.Value;
+                Kingdom k = World.world.kingdoms.get(post.KingdomId);
+                City city = World.world.cities.get(pair.Key);
+                if (!LiveCity(k, city) || year > post.ThroughYear)
+                {
+                    _rmHoldsScratch.Add(pair.Key);
+                    continue;
+                }
+                if (!post.Advance(year) || CK3WarSystem.IsCityOccupied(city)) continue;
+                switch (post.Scholar.Specialty)
+                {
+                    case "治世": EaseUnrest(city, 3); break;
+                    case "理政": CreditOfficial(k, city, 4, out _); break;
+                    case "统兵": RecruitLocal(k, city, 1); break;
+                }
+            }
+            foreach (long id in _rmHoldsScratch) Postings.Remove(id);
+        }
+
         public static bool TryHoldSpringCourt(Kingdom k, int ministryChoice, out string msg)
         {
-            msg = string.Empty;
-            if (k == null || !k.isAlive() || !k.isCiv())
-            {
-                msg = CK3InstitutionSystem.L("国家无效。", "Invalid realm.");
-                return false;
-            }
+            if (!CanRule(k) || (uint)ministryChoice > 2) { msg = "当前不能代该国议政。"; return false; }
             int curYear = Date.getCurrentYear();
             if (!CanHoldSpringCourtThisYear(k))
             {
                 msg = CK3InstitutionSystem.L("今年春季朝会已举行，请待来年再开朝议。", "Spring Court already held this year.");
                 return false;
             }
-            if (ministryChoice < 0 || ministryChoice > 2) { msg = "朝会议题已失效。"; return false; }
-
-            switch (ministryChoice)
+            _deciding = true;
+            try
             {
-                case 0: // 户部减税降全境动荡
+                if (ministryChoice == 0)
                 {
+                    int served = 0, eased = 0, grain = 0;
                     if (k.cities != null)
                     {
-                        for (int i = 0; i < k.cities.Count; i++)
+                        foreach (City city in k.cities)
                         {
-                            City c = k.cities[i];
-                            if (c != null && c.isAlive())
-                            {
-                                CK3UprisingEventSystem.AdjustCityUnrest(c, -10);
-                                c.addResourcesToRandomStockpile("wheat", 8);
-                            }
+                            if (!LiveCity(k, city) || CK3WarSystem.IsCityOccupied(city)) continue;
+                            int unrest = EaseUnrest(city, 10);
+                            // The native call returns the stockpile balance, not the amount added.
+                            int before = city.getResourcesAmount("wheat");
+                            city.addResourcesToRandomStockpile("wheat", 8);
+                            int received = Math.Max(0, city.getResourcesAmount("wheat") - before);
+                            if (unrest == 0 && received == 0) continue;
+                            served++;
+                            grain += received;
+                            eased += unrest;
                         }
                     }
-                    msg = CK3InstitutionSystem.L("🏛 春季朝会 · 户部奏准减税赈民：全境城邑动荡 -10，粮仓充盈！", "Spring Court (Revenue): All cities unrest -10 & grain stocked!");
-                    break;
+                    if (served == 0) { msg = "本次未能减轻动荡或补粮，仍可改议其他政令。"; return false; }
+                    msg = string.Format(CK3InstitutionSystem.L("户部赈济 {0} 城，合计动荡 −{1}，小麦入仓 {2}。",
+                        "Relief reached {0} cities. Total unrest −{1}, wheat +{2}."), served, eased, grain);
                 }
-                case 1: // 兵部征召精兵
+                else if (ministryChoice == 1)
                 {
-                    int spawned = SpawnCapitalWarriors(k, 4);
-                    if (spawned <= 0) { msg = "都城暂无可征召的精兵，仍可改议其他政令。"; return false; }
-                    msg = string.Format(CK3InstitutionSystem.L("⚔ 春季朝会 · 兵部阅兵募卒：都城新增精兵 {0} 人！", "Spring Court (War): Recruited {0} elite capital warriors!"), spawned);
-                    break;
+                    int raised = RecruitLocal(k, k.capital, 4);
+                    if (raised == 0) { msg = "都城须未失守，有兵额且有合资格的成年居民。仍可改议其他政令。"; return false; }
+                    msg = string.Format(CK3InstitutionSystem.L("兵部在都城征募 {0} 人，已编入军队。", "Enlisted {0} capital residents."), raised);
                 }
-                case 2: // 礼部修史 +6 天命
-                default:
+                else
                 {
-                    AdjustMandate(k, 6);
+                    int grant = CK3UrgentDecision.AdjustMandate(k, 6);
                     CK3KingdomArchive.RecordMilestone(k.id, "修史",
                         string.Format("第 {0} 年春季大朝会，礼部纂修国史宣德，四海归心。", curYear));
-                    msg = CK3InstitutionSystem.L("📜 春季朝会 · 礼部修史宣德：天命 +6，载入帝国史册！", "Spring Court (Rites): Compiled annals, Mandate +6!");
-                    break;
+                    msg = string.Format(CK3InstitutionSystem.L("礼部纂修国史，天命 +{0}。", "Compiled the annals (+{0} Mandate)."), grant);
                 }
+                LastSpringCourtYearByKingdom[k.id] = curYear;
+                return Commit(k, 10, -4, msg);
             }
-
-            LastSpringCourtYearByKingdom[k.id] = curYear;
-            FlushToMapStats();
-            CK3InstitutionSystem.NotifyExternalStateChanged();
-            if (CK3LordPlaySystem.IsActive && CK3LordPlaySystem.GetPlayerKingdom() == k)
-                CK3LordPlaySystem.ApplyVassalActionDelta(10, -4, msg, msg);
-            return true;
+            finally { _deciding = false; }
         }
 
         private static int GenerateExamScholarsFor(Kingdom k, int year)
         {
-            List<ExamScholar> pool;
-            if (!ExamPools.TryGetValue(k.id, out pool))
+            if (!ExamPools.TryGetValue(k.id, out var pool))
             {
                 pool = new List<ExamScholar>(MaxScholarsPerKingdom);
                 ExamPools[k.id] = pool;
             }
-            LastExamYearByKingdom[k.id] = year;
-            int added = 0;
-            for (int r = 0; r < 3; r++)
+            int seats = CK3CourtCalendar.ExamSeats(pool.Count);
+            for (int r = 0; r < seats; r++)
             {
-                string nm = ScholarSurnames[UnityEngine.Random.Range(0, ScholarSurnames.Length)] +
-                            ScholarGivenNames[UnityEngine.Random.Range(0, ScholarGivenNames.Length)];
-                ExamScholar sc = new ExamScholar
+                pool.Add(new ExamScholar
                 {
-                    Name = nm,
+                    Name = ScholarSurnames[UnityEngine.Random.Range(0, ScholarSurnames.Length)] +
+                        ScholarGivenNames[UnityEngine.Random.Range(0, ScholarGivenNames.Length)],
                     RankTitle = RankTitles[r],
-                    Specialty = Specialties[(r + year) % Specialties.Length],
+                    Specialty = Specialties[(r + year % Specialties.Length) % Specialties.Length],
                     Year = year
-                };
-                if (pool.Count >= MaxScholarsPerKingdom) break;
-                pool.Add(sc);
-                added++;
+                });
             }
-            return added;
+            if (seats > 0) LastExamYearByKingdom[k.id] = year;
+            return seats;
         }
 
         // =====================================================================
@@ -1103,19 +1342,23 @@ namespace CK3TabletopMod
 
         public static void YearlyTick()
         {
-            if (!TabletopConfig.Enabled || !TabletopConfig.EnableInstitutions) return;
-            if (World.world == null || World.world.kingdoms == null || World.world.kingdoms.list == null) return;
+            if (_deciding || !CK3UrgentDecision.Ready || World.world.kingdoms.list == null ||
+                World.world.cities == null || World.world.wars == null) return;
             EnsureLoaded();
 
             int curYear = Date.getCurrentYear();
             Kingdom playerK = CK3LordPlaySystem.IsActive ? CK3LordPlaySystem.GetPlayerKingdom() : null;
+            if (playerK != null && !Authority.MayRule(playerK)) playerK = null;
+
+            CK3WarSystem.EnsureLoaded();
+            TickPostings(curYear);
 
             // 1. Prune captives belonging to dead captor kingdoms
             for (int i = Captives.Count - 1; i >= 0; i--)
             {
                 CaptiveRecord c = Captives[i];
                 Kingdom capK = c != null ? World.world.kingdoms.get(c.CaptorKingdomId) : null;
-                if (c == null || capK == null || !capK.isAlive() || !CurrentCaptive(c))
+                if (!Authority.Live(capK) || !CurrentCaptive(c))
                 {
                     Captives.RemoveAt(i);
                 }
@@ -1128,16 +1371,16 @@ namespace CK3TabletopMod
                 foreach (KeyValuePair<long, PuppetEmperorHold> kv in PuppetHolds)
                 {
                     PuppetEmperorHold h = kv.Value;
-                    Kingdom hk = h != null ? World.world.kingdoms.get(h.HolderKingdomId) : null;
-                    Kingdom pk = h != null ? World.world.kingdoms.get(h.PuppetKingdomId) : null;
-                    if (h == null || hk == null || !hk.isAlive() || pk == null || !pk.isAlive() || hk.isEnemy(pk))
+                    if (!CurrentHold(h, out Kingdom hk, out Kingdom pk))
                     {
                         _rmHoldsScratch.Add(kv.Key);
                         continue;
                     }
-                    if (hk == playerK)
+                    if (h.EmperorId <= 0) h.EmperorId = pk.king.id;
+                    if (curYear > h.LastPrestigeYear)
                     {
-                        CK3LordPlaySystem.ApplyVassalActionDelta(3, 0, string.Empty, string.Empty);
+                        h.LastPrestigeYear = curYear;
+                        if (hk == playerK) CK3LordPlaySystem.ApplyVassalActionDelta(3, 0, string.Empty, string.Empty);
                     }
                 }
                 for (int i = 0; i < _rmHoldsScratch.Count; i++) PuppetHolds.Remove(_rmHoldsScratch[i]);
@@ -1147,29 +1390,16 @@ namespace CK3TabletopMod
             if (PendingPlayerCourtCrisis != null)
             {
                 Kingdom ck = World.world.kingdoms.get(PendingPlayerCourtCrisis.KingdomId);
-                if (ck == null || !ck.isAlive() || (playerK != null && ck != playerK))
-                {
-                    PendingPlayerCourtCrisis = null;
-                }
+                if (!CurrentPlot(PendingPlayerCourtCrisis, ck, out _, out _)) PendingPlayerCourtCrisis = null;
             }
-            if (PendingPlayerHostageChoice != null)
-            {
-                Kingdom hk = World.world.kingdoms.get(PendingPlayerHostageChoice.HolderKingdomId);
-                Kingdom pk = World.world.kingdoms.get(PendingPlayerHostageChoice.PuppetKingdomId);
-                if (hk == null || !hk.isAlive() || pk == null || !pk.isAlive() ||
-                    (playerK != null && hk != playerK) || !pk.hasKing() || pk.king == null ||
-                    (PendingPlayerHostageChoice.EmperorId > 0 && PendingPlayerHostageChoice.EmperorId != pk.king.id))
-                {
-                    PendingPlayerHostageChoice = null;
-                }
-            }
+            PruneInvitation();
 
             // 4. Per-kingdom: Auto 3-year Imperial Exams for Celestial/Administrative + Low-Mandate Court Crisis check
             List<Kingdom> list = World.world.kingdoms.list;
             for (int i = 0; i < list.Count; i++)
             {
                 Kingdom k = list[i];
-                if (k == null || !k.isAlive() || !k.isCiv() || k.wild) continue;
+                if (!Authority.Live(k)) continue;
                 KingdomInstitution info = CK3InstitutionSystem.GetInfo(k);
                 if (info == null) continue;
 
@@ -1191,20 +1421,23 @@ namespace CK3TabletopMod
                     int cdUntil;
                     if (!CrisisCooldownUntilYear.TryGetValue(k.id, out cdUntil) || curYear >= cdUntil)
                     {
+                        // A repeated annual stage must not reroll this year's
+                        // chance. A real crisis extends the cooldown below.
+                        CrisisCooldownUntilYear[k.id] = curYear + 1;
                         float chance = Mathf.Clamp01((55f - info.Mandate) / 80f) * 0.25f;
                         if (UnityEngine.Random.value < chance)
                         {
                             City plotCity = FindNonCapitalCity(k);
                             if (plotCity != null)
                             {
-                                Actor plotter = (plotCity.leader != null && plotCity.leader.isAlive() && !plotCity.leader.isKing())
-                                    ? plotCity.leader : null;
-                                string pName = plotter != null ? (plotter.getName() ?? (plotCity.name + "镇守")) : (plotCity.name + "权臣");
+                                Actor plotter = plotCity.leader;
+                                string pName = plotter.getName() ?? plotCity.name + "镇守";
                                 PendingPlayerCourtCrisis = new CourtCrisisEvent
                                 {
                                     KingdomId = k.id,
                                     KingdomName = k.name,
-                                    PlotterActorId = plotter != null ? plotter.id : -1L,
+                                    PlotterActorId = plotter.id,
+                                    CityId = plotCity.id,
                                     PlotterName = pName,
                                     CityName = plotCity.name,
                                     Year = curYear,
@@ -1228,7 +1461,8 @@ namespace CK3TabletopMod
             for (int i = 0; i < k.cities.Count; i++)
             {
                 City c = k.cities[i];
-                if (c != null && c.isAlive() && !c.isCapitalCity()) return c;
+                if (LiveCity(k, c) && c != k.capital && !CK3WarSystem.IsCityOccupied(c) &&
+                    LocalAdult(c.leader, c) && !c.leader.isKing() && !IsActorAlreadyCaptive(c.leader.id)) return c;
             }
             return null;
         }
@@ -1241,44 +1475,45 @@ namespace CK3TabletopMod
             for (int i = 0; i < k.cities.Count; i++)
             {
                 City c = k.cities[i];
-                if (c == null || !c.isAlive()) continue;
+                if (!CanReceiveScholar(k, c)) continue;
                 int u = CK3UprisingEventSystem.GetCityUnrest(c);
                 if (u > bestU) { bestU = u; best = c; }
             }
             return best;
         }
 
-        private static int SpawnCapitalWarriors(Kingdom k, int count)
+        private static bool CanEnlist(City city, Actor actor)
         {
-            if (k == null || k.capital == null || !k.capital.isAlive() || World.world == null || World.world.units == null) return 0;
-            WorldTile t = k.capital.getTile();
-            if (t == null) return 0;
-            Actor ruler = k.hasKing() && k.king != null && k.king.isAlive() ? k.king : null;
-            string raceId = (ruler != null && ruler.asset != null) ? ruler.asset.id : "human";
-            Subspecies sub = ruler != null ? ruler.subspecies : null;
-            int created = 0;
-            for (int i = 0; i < count; i++)
-            {
-                Actor u = World.world.units.spawnNewUnit(raceId, t, false, false, 6f, sub, false, true);
-                if (u == null) continue;
-                u.setKingdom(k);
-                u.joinCity(k.capital);
-                u.setProfession(UnitProfession.Warrior, true);
-                if (k.capital.army != null && k.capital.army.isAlive()) u.setArmy(k.capital.army);
-                created++;
-            }
-            return created;
+            return World.world.armies != null && city.status != null && actor.asset != null && !actor.asset.is_boat &&
+                actor.equipment != null && actor.isAdult() && !actor.isKing() &&
+                (city.army == null || !city.army.isAlive() || city.army.getCity() == city) &&
+                city.checkCanMakeWarrior(actor);
         }
 
-        private static void AdjustMandate(Kingdom k, int delta)
+        private static bool Enlist(City city, Actor actor)
         {
-            if (k == null || k.data == null || delta == 0) return;
-            int m;
-            k.data.get("ck3_mandate", out m, 65);
-            m = Mathf.Clamp(m + delta, 0, 100);
-            k.data.set("ck3_mandate", m);
-            KingdomInstitution info = CK3InstitutionSystem.GetInfo(k);
-            if (info != null) info.Mandate = m;
+            if (!city.tryToMakeWarrior(actor) || !actor.isWarrior()) return false;
+            Army army = city.army;
+            if (army == null || !army.isAlive()) army = World.world.armies.newArmy(actor, city);
+            else actor.setArmy(army);
+            if (army != null && army.isAlive() && actor.army == army && army.getCity() == city) return true;
+            actor.stopBeingWarrior();
+            return false;
+        }
+
+        private static int RecruitLocal(Kingdom k, City city, int limit)
+        {
+            if (!LiveCity(k, city) || city.status == null || city.units == null || CK3WarSystem.IsCityOccupied(city)) return 0;
+            int raised = 0;
+            int seats = Math.Min(limit, city.getMaxWarriors() - city.countWarriors());
+            for (int i = 0; i < city.units.Count && raised < seats && !city.isArmyFull(); i++)
+            {
+                Actor actor = city.units[i];
+                if (!LocalAdult(actor, city) || actor == city.leader || actor == k.king || actor.hasArmy() ||
+                    !actor.isProfession(UnitProfession.Unit) || IsActorAlreadyCaptive(actor.id) || !CanEnlist(city, actor)) continue;
+                if (Enlist(city, actor)) raised++;
+            }
+            return raised;
         }
 
         private static string San(string s)

@@ -643,17 +643,12 @@ namespace CK3TabletopMod
             WarUltimatum ult = CK3WarSystem.PendingPlayerUltimatum;
             if (ult != null && ult.TargetId == k.id)
             {
-                Kingdom sender = World.world != null && World.world.kingdoms != null ? World.world.kingdoms.get(ult.SenderId) : null;
                 items.Add(new HelmInboxItem
                 {
                     Urgency = 0,
                     Title = string.Format(CK3InstitutionSystem.L("战书：{0} 要求{1}", "Ultimatum: {0} demands {1}"), ult.SenderName, ult.DemandSummaryZh),
                     Consequence = CK3InstitutionSystem.L("拒则立刻爆发战争，允则让步换取 10 年和平", "Reject -> War immediately; Accept -> Concede for 10y truce"),
-                    Action = delegate
-                    {
-                        if (sender != null && sender.isAlive()) CK3DiplomacyNativeWindow.Open(k, sender);
-                        else CK3DiplomacyNativeWindow.OpenForKingdomWindow(k);
-                    }
+                    Action = delegate { CK3CourtWindow.Open(k); }
                 });
             }
 
@@ -666,7 +661,7 @@ namespace CK3TabletopMod
                     Urgency = 0,
                     Title = string.Format(CK3InstitutionSystem.L("派系通牒：{0}（军力比 {1:P0}）", "Faction Ultimatum: {0} ({1:P0})"), fUlt.FactionName, fUlt.PowerRatio),
                     Consequence = fUlt.DemandSummaryZh,
-                    Action = delegate { CK3GovernanceNativeWindow.Open(k); }
+                    Action = delegate { CK3CourtWindow.Open(k); }
                 });
             }
 
@@ -691,8 +686,8 @@ namespace CK3TabletopMod
                 {
                     Urgency = 0,
                     Title = string.Format(CK3InstitutionSystem.L("挟天子抉择：奉迎 {0} 天子「{1}」", "Hostage Emperor: Seize {0}'s {1}"), hChoice.PuppetKingdomName, hChoice.PuppetEmperorName),
-                    Consequence = CK3InstitutionSystem.L("奉迎可立得天命 +18 与傀儡朝贡，弃则照常灭国", "Accept -> +18 Mandate & puppet liege; Decline -> continue war"),
-                    Action = delegate { CK3InternalAffairsNativeWindow.Open(k); }
+                    Consequence = CK3InstitutionSystem.L("奉迎即停战，天命最多增加 18。放弃后按原战分继续。", "Accept for peace and up to 18 Mandate. Decline to resume normal warscore rules."),
+                    Action = delegate { CK3CourtWindow.Open(k); }
                 });
             }
 
@@ -704,8 +699,8 @@ namespace CK3TabletopMod
                 {
                     Urgency = 0,
                     Title = string.Format(CK3InstitutionSystem.L("朝局危机：权臣「{0}」图谋政变", "Court Crisis: {0} Plotting Coup"), cCrisis.PlotterName),
-                    Consequence = CK3InstitutionSystem.L("须决断封赏拉拢、削夺兵权或先下手处决", "Decide: Bribe, Strip Command, or Execute"),
-                    Action = delegate { CK3InternalAffairsNativeWindow.Open(k); }
+                    Consequence = CK3InstitutionSystem.L("须决断封赏拉拢、削夺兵权或先下手处决", "Choose a reward, dismissal or execution"),
+                    Action = delegate { CK3CourtWindow.Open(k); }
                 });
             }
 
@@ -739,6 +734,17 @@ namespace CK3TabletopMod
                     Action = delegate { CK3UprisingEventSystem.OpenEventWindow(); }
                 });
             }
+
+            int petitions = CK3InstitutionSystem.Ready && TabletopConfig.EnableInstitutions
+                ? CK3CourtDocket.PendingCount(k) : 0;
+            if (petitions > 0)
+                items.Add(new HelmInboxItem
+                {
+                    Urgency = 1,
+                    Title = CK3InstitutionSystem.L("听讼待批 " + petitions + " 件", petitions + " petitions"),
+                    Consequence = CK3InstitutionSystem.L("可查原委和期限，逾期将失信于民。", "Hear petitions before their deadlines."),
+                    Action = delegate { CK3CourtWindow.OpenPetitions(k); }
+                });
 
             // 3. [0/2] 可强制胜利或危急的战争
             foreach (War w in k.getWars())

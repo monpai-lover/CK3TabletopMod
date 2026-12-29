@@ -806,11 +806,14 @@ namespace CK3TabletopMod
         private void OnGUI()
         {
             if (!TabletopConfig.Enabled || CK3NativeEngine.IsActive || SmoothLoader.isLoading()) return;
-            if (ScrollWindow.isWindowActive() || CK3WanguoModalShell.IsOpen) return;
+            if (ScrollWindow.isWindowActive() || CK3WanguoModalShell.IsOpen || CK3GodPowers.Editing ||
+                CK3MapReplaySystem.IsReplaying) return;
 
             float y = 118f;
             CK3UprisingEventData ev = CK3UprisingEventSystem.PendingEvent;
-            if (ev != null && !CK3UprisingEventSystem.IsWindowOpen)
+            bool shownAtCourt = ev != null && TabletopConfig.EnableInstitutions && CK3InstitutionSystem.Ready &&
+                CK3LordPlaySystem.GetPlayerKingdom()?.id == ev.KingdomId;
+            if (ev != null && !shownAtCourt && !CK3UprisingEventSystem.IsWindowOpen)
             {
                 Rect r = new Rect(14f, y, 248f, 30f);
                 CK3WanguoTheme.DrawPennantBadge(r, string.Format("◆ {0}：{1}（点击处理）", ev.KingdomName, ev.KindTag), 0);

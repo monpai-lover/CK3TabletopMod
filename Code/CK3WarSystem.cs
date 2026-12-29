@@ -427,6 +427,11 @@ namespace CK3TabletopMod
             // Track occupation rather than permanent transfer mid-war!
             EnsureLoaded();
             ClearVanillaCaptureState(city);
+            // The native capture meter may fill again while a city remains
+            // occupied. Preserve liberation progress and the first court ruling.
+            if (IsOccupiedBy(city, capturer, war)) return false;
+            // Vanilla disbands the entire garrison and clears each profession.
+            Actor veteran = CK3CourtDramaSystem.FindDefendingWarrior(city);
             city.removeSoldiers();
             Occupations[city.id] = new CityOccupationRecord
             {
@@ -445,8 +450,46 @@ namespace CK3TabletopMod
             RetargetArmiesAwayFromOccupiedCity(city, capturer);
 
             // T3 Court Drama: Captive roll, Emperor Hostage check & Siege Milestone
-            CK3CourtDramaSystem.OnCityCaptured(city, capturer, war);
+            CK3CourtDramaSystem.OnCityCaptured(city, capturer, war, veteran);
 
+            // An AI may already have made peace here. A player's live choice
+            // takes priority even if this capture also reached 100% warscore.
+            if (war.isAlive() && !war.hasEnded() && !CK3CourtDramaSystem.AwaitsHostageDecision(war))
+                CheckOccupationResult(city, capturer, owner, war);
+            return false;
+        }
+
+        // Do not load records here. War and court saves restore in separate
+        // lifecycle steps. An occupation in a different war is never a match.
+        internal static bool IsOccupiedBy(City city, Kingdom occupier, War war)
+        {
+            CityOccupationRecord rec;
+            return city != null && city.data != null && occupier != null && war != null &&
+                Occupations.TryGetValue(city.id, out rec) && rec != null &&
+                rec.OccupierId == occupier.id && rec.WarId == war.id;
+        }
+
+        internal static void ResumeAfterHostageDecision(EmperorHostageChoice choice)
+        {
+            if (choice == null || World.world == null || World.world.wars == null ||
+                World.world.kingdoms == null || World.world.cities == null) return;
+            Kingdom holder = World.world.kingdoms.get(choice.HolderKingdomId);
+            Kingdom owner = World.world.kingdoms.get(choice.PuppetKingdomId);
+            War war = World.world.wars.get(choice.WarId);
+            if (!CK3CourtAuthority.Live(holder) || !CK3CourtAuthority.Live(owner) ||
+                war == null || !war.isAlive() || war.hasEnded() || !holder.isEnemy(owner) ||
+                CK3CourtDramaSystem.AwaitsHostageDecision(war)) return;
+
+            EnsureLoaded();
+            City city = owner.capital;
+            if (!IsOccupiedBy(city, holder, war) || !city.isAlive() || city.isRekt() ||
+                (choice.CityId > 0 && choice.CityId != city.id) || city.kingdom != owner ||
+                World.world.cities.get(city.id) != city) return;
+            CheckOccupationResult(city, holder, owner, war);
+        }
+
+        private static void CheckOccupationResult(City city, Kingdom capturer, Kingdom owner, War war)
+        {
             // If EVERY direct city of owner is now occupied, check Liege Survival by Borrowing Vassal Land!
             if (CountUnoccupiedCities(owner) == 0 && CK3TributarySystem.CountTributaries(owner) > 0)
             {
@@ -455,7 +498,7 @@ namespace CK3TabletopMod
                 {
                     if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(bMsg))
                         TabletopControlUI.Instance.ShowToast(bMsg);
-                    return false; // Liege survives on borrowed vassal land!
+                    return; // Liege survives on borrowed vassal land!
                 }
             }
 
@@ -479,7 +522,6 @@ namespace CK3TabletopMod
             {
                 SettleWar(war, WarWinner.Defenders);
             }
-            return false;
         }
 
         /// <summary>
@@ -567,9 +609,12 @@ namespace CK3TabletopMod
                         OccupationVersion++;
                         RefreshPaperHighlight();
                         RetargetArmiesAwayFromOccupiedCity(city, bestThird);
-                        CK3WarScoreBreakdown tws = ComputeWarscore(thirdWar);
-                        if (tws.Total >= 100) SettleWar(thirdWar, WarWinner.Attackers);
-                        else if (tws.Total <= -100) SettleWar(thirdWar, WarWinner.Defenders);
+                        if (!CK3CourtDramaSystem.AwaitsHostageDecision(thirdWar))
+                        {
+                            CK3WarScoreBreakdown tws = ComputeWarscore(thirdWar);
+                            if (tws.Total >= 100) SettleWar(thirdWar, WarWinner.Attackers);
+                            else if (tws.Total <= -100) SettleWar(thirdWar, WarWinner.Defenders);
+                        }
                     }
                 }
             }
@@ -1580,7 +1625,8 @@ namespace CK3TabletopMod
                 for (int wi = 0; wi < activeWars.Count; wi++)
                 {
                     War w = activeWars[wi];
-                    if (w == null || !w.isAlive() || w.hasEnded() || w.isTotalWar()) continue;
+                    if (w == null || !w.isAlive() || w.hasEnded() || w.isTotalWar() ||
+                        CK3CourtDramaSystem.AwaitsHostageDecision(w)) continue;
 
                     Kingdom atk = w.main_attacker;
                     Kingdom def = w.main_defender;

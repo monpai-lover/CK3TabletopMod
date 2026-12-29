@@ -178,13 +178,8 @@ namespace CK3TabletopMod
                     string.Format("👑 挟天子以令诸侯：奉迎「{0}」（每年威望 +3）", puppetEmpName),
                     6, CK3DeJureNativeWindow.ColGold, TextAnchor.MiddleLeft)
                     .gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-                CK3DeJureNativeWindow.CreateButton(pupRow, CK3InstitutionSystem.L("归政释放", "Release"), 42f, 15f, () =>
-                {
-                    string pm;
-                    CK3CourtDramaSystem.ReleasePuppetEmperor(k, out pm);
-                    Toast(pm);
-                    RebuildContent(false);
-                });
+                CK3DeJureNativeWindow.CreateButton(pupRow, CK3InstitutionSystem.L("入宫归政", "Review"), 42f, 15f,
+                    () => CK3CourtWindow.OpenCaptives(k));
             }
 
             if (curCities > capCities)
@@ -285,65 +280,13 @@ namespace CK3TabletopMod
                 CK3InstitutionSystem.L("春季大朝会 (每年限 1 次)", "Spring Court (1/yr)"),
                 canSpring ? CK3InstitutionSystem.L("待召开", "Ready") : CK3InstitutionSystem.L("今年已开", "Held"),
                 canSpring ? CK3DeJureNativeWindow.ColGreen : CK3DeJureNativeWindow.ColMuted, "iconCrown");
-            if (canSpring)
-            {
-                RectTransform scRow = CK3DeJureNativeWindow.CreateHRow(examBox, 2f);
-                CK3DeJureNativeWindow.CreateButton(scRow, CK3InstitutionSystem.L("户部·减税(-10动荡)", "Revenue(-10)"), 0f, 15f, () =>
-                {
-                    string sm; CK3CourtDramaSystem.TryHoldSpringCourt(k, 0, out sm);
-                    Toast(sm); RebuildContent(false);
-                }, flexibleWidth: true);
-                CK3DeJureNativeWindow.CreateButton(scRow, CK3InstitutionSystem.L("兵部·募卒(+4精兵)", "War(+4)"), 0f, 15f, () =>
-                {
-                    string sm; CK3CourtDramaSystem.TryHoldSpringCourt(k, 1, out sm);
-                    Toast(sm); RebuildContent(false);
-                }, flexibleWidth: true);
-                CK3DeJureNativeWindow.CreateButton(scRow, CK3InstitutionSystem.L("礼部·修史(+6天命)", "Rites(+6M)"), 0f, 15f, () =>
-                {
-                    string sm; CK3CourtDramaSystem.TryHoldSpringCourt(k, 2, out sm);
-                    Toast(sm); RebuildContent(false);
-                }, flexibleWidth: true);
-            }
-
-            CK3WanguoTheme.CreateFadingRule(examBox);
-
-            // Imperial Exam talent pool + manual open exam (-30g)
-            RectTransform exHdr = CK3DeJureNativeWindow.CreateHRow(examBox, 3f);
-            CK3DeJureNativeWindow.CreateText(exHdr,
-                string.Format("📜 殿试进士池（{0}/6 · 官僚/天朝每3年自动开科）", scholars.Count),
-                6, CK3DeJureNativeWindow.ColGold, TextAnchor.MiddleLeft)
-                .gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            CK3DeJureNativeWindow.CreateButton(exHdr, CK3InstitutionSystem.L("开科(-30金)", "Exam(-30g)"), 52f, 15f, () =>
-            {
-                string em; CK3CourtDramaSystem.TryHoldExamNow(k, out em);
-                Toast(em); RebuildContent(false);
-            });
-
-            if (scholars.Count == 0)
-            {
-                CK3DeJureNativeWindow.CreateText(examBox,
-                    CK3InstitutionSystem.L("人才池暂无待任进士，可点击「开科(-30金)」录取状元/榜眼/探花并委派治城。",
-                        "No scholars in pool. Hold an Imperial Exam (-30g) to recruit scholars."),
-                    6, CK3DeJureNativeWindow.ColMuted, TextAnchor.MiddleLeft);
-            }
-            else
-            {
-                for (int si = 0; si < scholars.Count; si++)
-                {
-                    ExamScholar sc = scholars[si];
-                    int sIdx = si;
-                    RectTransform sr = CK3DeJureNativeWindow.CreateHRow(examBox, 2f);
-                    CK3DeJureNativeWindow.CreateText(sr,
-                        string.Format("🎓 [{0}] {1} · 专长:{2} (第{3}年)", sc.RankTitle, sc.Name, sc.Specialty, sc.Year),
-                        6, CK3DeJureNativeWindow.ColCream, TextAnchor.MiddleLeft)
-                        .gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-                    CK3DeJureNativeWindow.CreateButton(sr, CK3InstitutionSystem.L("委派治城", "Appoint"), 44f, 14f, () =>
-                    {
-                        string am; CK3CourtDramaSystem.TryAppointScholarToCity(k, sIdx, null, out am);
-                        Toast(am); RebuildContent(false);
-                    });
-                }
-            }
+            CK3DeJureNativeWindow.CreateText(examBox,
+                CK3InstitutionSystem.L("开科需私库 30 金，每次至多 3 人。进士可分驻各城三年，协助城主办事。",
+                    "Exams cost 30 gold for up to three scholars. Each may serve a city for three years."),
+                6, CK3DeJureNativeWindow.ColMuted, TextAnchor.MiddleLeft);
+            CK3DeJureNativeWindow.CreateButton(examBox,
+                CK3InstitutionSystem.L("入宫议政 · 开科与派驻", "Hold court, examine and appoint"),
+                0f, 16f, () => CK3CourtWindow.OpenMinistries(k), flexibleWidth: true);
 
             // =================================================================
             // 1. 内部起义与治安 (Uprising Events, Active Revolts & Unrest Monitor)

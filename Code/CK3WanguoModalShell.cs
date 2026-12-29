@@ -3430,44 +3430,15 @@ namespace CK3TabletopMod
             CreateBtn(flBtns, "换分割", 0f, 24f, false, false, () => { string m; CK3NationalFlagSystem.TryCycleFlagDivision(k, out m); ShowToast(m); RebuildModal(); }, flexW: 1f);
             CreateBtn(flBtns, "换徽记", 0f, 24f, false, false, () => { string m; CK3NationalFlagSystem.TryCycleFlagEmblem(k, out m); ShowToast(m); RebuildModal(); }, flexW: 1f);
 
-            // Pending Uprising Event decision card (replaces legacy green-stone uprising ScrollWindow!)
-            CK3UprisingEventData upEv = CK3UprisingEventSystem.PendingEvent;
-            if (upEv != null && upEv.KingdomId == k.id)
-            {
-                RectTransform uc = CreateInnerCard(left, new Color(0.30f, 0.11f, 0.08f, 0.97f));
-                CreateText(uc, "■ 待裁决起义事件：" + upEv.TitleZh + "（" + upEv.KindTag + "）", 13, CK3WanguoTheme.ColGold, TextAnchor.MiddleLeft, bold: true);
-                CreateText(uc, string.Format("涉事城邑：{0} · 动荡首领：{1} · 动荡度：{2}", upEv.CityName, upEv.LeaderName, upEv.UnrestScore), 11, CK3WanguoTheme.ColWarn, TextAnchor.MiddleLeft);
-                CreateText(uc, upEv.BodyZh, 12, CK3WanguoTheme.ColFg, TextAnchor.UpperLeft);
-                RectTransform ur1 = CreateHRow(uc, 4f);
-                CreateBtn(ur1, "铁血镇压(+12天命)", 0f, 24f, false, true, () => { string m; CK3UprisingEventSystem.ResolveChoice(0, out m); ShowToast(m); RebuildModal(); }, flexW: 1f);
-                CreateBtn(ur1, "怀柔减税(-35金)", 0f, 24f, false, false, () => { string m; CK3UprisingEventSystem.ResolveChoice(1, out m); ShowToast(m); RebuildModal(); }, flexW: 1f);
-                RectTransform ur2 = CreateHRow(uc, 4f);
-                CreateBtn(ur2, "准许自治分封", 0f, 24f, false, false, () => { string m; CK3UprisingEventSystem.ResolveChoice(2, out m); ShowToast(m); RebuildModal(); }, flexW: 1f);
-                CreateBtn(ur2, "暗杀/收买首领", 0f, 24f, true, false, () => { string m; CK3UprisingEventSystem.ResolveChoice(3, out m); ShowToast(m); RebuildModal(); }, flexW: 1f);
-            }
-
-            // Pending Court Crisis / Hostage Emperor if active
-            CourtCrisisEvent crisis = CK3CourtDramaSystem.PendingPlayerCourtCrisis;
-            if (crisis != null && crisis.KingdomId == k.id)
-            {
-                RectTransform cc = CreateInnerCard(left, new Color(0.28f, 0.12f, 0.09f, 0.96f));
-                CreateText(cc, "朝局危机：权臣「" + crisis.PlotterName + "」图谋政变", 13, CK3WanguoTheme.ColGold, TextAnchor.MiddleLeft, bold: true);
-                CreateText(cc, crisis.SummaryZh, 12, CK3WanguoTheme.ColFg, TextAnchor.UpperLeft);
-                RectTransform cr = CreateHRow(cc, 4f);
-                CreateBtn(cr, "封赏拉拢(-40金)", 0f, 24f, false, false, () => { string m; CK3CourtDramaSystem.ResolvePlayerCourtCrisis(0, out m); ShowToast(m); RebuildModal(); }, flexW: 1f);
-                CreateBtn(cr, "削夺兵权", 0f, 24f, true, false, () => { string m; CK3CourtDramaSystem.ResolvePlayerCourtCrisis(1, out m); ShowToast(m); RebuildModal(); }, flexW: 1f);
-                CreateBtn(cr, "先下手处决", 0f, 24f, false, true, () => { string m; CK3CourtDramaSystem.ResolvePlayerCourtCrisis(2, out m); ShowToast(m); RebuildModal(); }, flexW: 1f);
-            }
-
-            string puppetName;
-            if (CK3CourtDramaSystem.IsHoldingPuppetEmperor(k, out puppetName))
-            {
-                RectTransform ph = CreateInnerCard(left, new Color(0.24f, 0.20f, 0.10f, 0.96f));
-                RectTransform pr = CreateHRow(ph, 6f);
-                CreateText(pr, "挟天子以令诸侯：奉迎「" + puppetName + "」（每年威望 +3）", 12, CK3WanguoTheme.ColGold, TextAnchor.MiddleLeft, bold: true)
-                    .gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-                CreateBtn(pr, "归政释放", 74f, 24f, false, false, () => { string m; CK3CourtDramaSystem.ReleasePuppetEmperor(k, out m); ShowToast(m); RebuildModal(); });
-            }
+            // Open the same validated case file as the ruler card and the native windows.
+            RectTransform hearing = CreateSectionPanel(left, "■ 宫廷");
+            RectTransform courtLinks = CreateHRow(hearing, 5f);
+            CreateBtn(courtLinks, CK3CourtWindow.ButtonLabel(k), 0f, 26f, true, false,
+                () => { Close(); CK3CourtWindow.Open(k); }, flexW: 1f);
+            CreateBtn(courtLinks, "朝会与选官", 0f, 26f, false, false,
+                () => { Close(); CK3CourtWindow.OpenMinistries(k); }, flexW: 1f);
+            CreateBtn(courtLinks, "天牢与归政", 0f, 26f, false, false,
+                () => { Close(); CK3CourtWindow.OpenCaptives(k); }, flexW: 1f);
 
             // 3-Slot Royal Decrees
             List<ActiveDecreeRecord> decs = CK3DecreeSystem.GetActiveDecrees(k);
@@ -3490,29 +3461,6 @@ namespace CK3TabletopMod
                 {
                     string m; CK3DecreeSystem.TryIssueDecree(k, capDt, out m); ShowToast(m); RebuildModal();
                 }, flexW: 1f);
-            }
-
-            // Spring Court & Imperial Exams
-            RectTransform exBox = CreateSectionPanel(left, "■ 春季朝会与科举人才池");
-            RectTransform scRow = CreateHRow(exBox, 5f);
-            bool canCourt = CK3CourtDramaSystem.CanHoldSpringCourtThisYear(k);
-            CreateBtn(scRow, "户部减税(-10动荡)", 0f, 26f, canCourt, false, () => { string m; CK3CourtDramaSystem.TryHoldSpringCourt(k, 0, out m); ShowToast(m); RebuildModal(); }, flexW: 1f);
-            CreateBtn(scRow, "兵部募精兵", 0f, 26f, canCourt, false, () => { string m; CK3CourtDramaSystem.TryHoldSpringCourt(k, 1, out m); ShowToast(m); RebuildModal(); }, flexW: 1f);
-            CreateBtn(scRow, "礼部修史(+6天命)", 0f, 26f, canCourt, false, () => { string m; CK3CourtDramaSystem.TryHoldSpringCourt(k, 2, out m); ShowToast(m); RebuildModal(); }, flexW: 1f);
-
-            List<ExamScholar> scholars = CK3CourtDramaSystem.GetExamScholars(k);
-            RectTransform exHdr = CreateHRow(exBox, 6f);
-            CreateText(exHdr, string.Format("科举进士池（{0}/6 人）", scholars.Count), 12, CK3WanguoTheme.ColMuted, TextAnchor.MiddleLeft)
-                .gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            CreateBtn(exHdr, "手动开科取士(-30金)", 136f, 24f, false, false, () => { string m; CK3CourtDramaSystem.TryHoldExamNow(k, out m); ShowToast(m); RebuildModal(); });
-            for (int i = 0; i < scholars.Count; i++)
-            {
-                int capIdx = i;
-                ExamScholar sc = scholars[i];
-                RectTransform sr = CreateTableRow(exBox, i);
-                CreateText(sr, string.Format("{0}「{1}」· {2}（第{3}年榜）", sc.RankTitle, sc.Name, sc.Specialty, sc.Year), 12, CK3WanguoTheme.ColFg, TextAnchor.MiddleLeft)
-                    .gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-                CreateBtn(sr, "外放安民", 68f, 22f, true, false, () => { string m; CK3CourtDramaSystem.TryAppointScholarToCity(k, capIdx, null, out m); ShowToast(m); RebuildModal(); });
             }
 
             // 3 Policing Laws

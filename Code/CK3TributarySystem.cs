@@ -543,6 +543,9 @@ namespace CK3TabletopMod
         private static void SetLiegeFields(Kingdom vassal, long liegeId, int kind, int obligation)
         {
             if (vassal == null || vassal.data == null) return;
+            // A new treaty can repeat the old parties and terms. Returning the
+            // emperor must release only the agreement created by his reception.
+            vassal.data.set("ck3_hostage_contract", false);
             vassal.data.set(KeyLiegeId, liegeId);
             if (liegeId > 0L)
             {
