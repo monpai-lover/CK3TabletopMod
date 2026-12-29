@@ -180,11 +180,32 @@ namespace CK3TabletopMod
             ConfirmShape(coast, step.Restore(take.After));
         }
 
+        private static void UncharteredSettlements()
+        {
+            var free = Map(5, 1, 1, 1, 0, 2, 2);
+            foreach (var tool in new[] { BorderTool.Extend, BorderTool.Found })
+            {
+                var claimed = Plan(free, tool, tool == BorderTool.Found ? -1 : 0, 2).After;
+                var undo = CK3BorderStep.Capture(free, claimed);
+                Check.True(undo.ClaimsFreeLand, "remember an unchartered city's prior name on " + tool);
+                var restored = undo.Restore(claimed);
+                Check.Equal((ushort)0, restored.County[2], "undo makes the city unchartered");
+                var redo = CK3BorderStep.Capture(claimed, restored);
+                Check.True(!redo.ClaimsFreeLand, "an assigned city can recover its name from the county");
+                Check.True(CK3BorderStep.Capture(restored, redo.Restore(restored)).ClaimsFreeLand,
+                    "redo can capture a newly arrived city's name for the next undo");
+            }
+            var split = Plan(free, BorderTool.Found, -1, 1).After;
+            Check.True(!CK3BorderStep.Capture(free, split).ClaimsFreeLand,
+                "a split between two counties leaves unrelated free settlements alone");
+        }
+
 
         internal static void Run()
         {
             Projection();
             EditHistory();
+            UncharteredSettlements();
             var virgin = Reload(Map(2, 1, 0, 0));
             Check.Equal(0, virgin.Titles[2].Count, "untouched ocean stays distinct from retired land");
             Check.Equal(6, Plan(virgin, BorderTool.Found, -1, 1).Created, "new island in a virgin ocean");

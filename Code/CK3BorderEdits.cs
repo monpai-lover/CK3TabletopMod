@@ -20,19 +20,70 @@ namespace CK3TabletopMod
             internal int Tier, Index;
         }
 
+        // An unchartered city has no county from which to reconstruct its old
+        // name. Weak identities also cover cities that die or are pooled in-year.
+        private struct FreeCityName
+        {
+            internal WeakReference<City> City;
+            internal WeakReference<CityData> Data;
+            internal long Id;
+            internal double Founded;
+            internal int Cell;
+            internal string Name;
+        }
+
         private sealed class BorderEdit
         {
             internal CK3BorderStep Step;
             internal readonly List<LostPrimary> Primaries = new List<LostPrimary>();
+            internal List<FreeCityName> FreeNames;
+            internal long NameBytes;
+            internal long EstimatedBytes => Step.EstimatedBytes + 16L * Primaries.Capacity + NameBytes;
         }
 
         private static readonly List<BorderEdit> Undos = new List<BorderEdit>();
         private static readonly List<BorderEdit> Redos = new List<BorderEdit>();
 
+        private static void CaptureFreeNames(BorderEdit edit, CK3DeJureRegister before, CK3DeJureRegister after)
+        {
+            if (!edit.Step.ClaimsFreeLand || World.world.cities == null || World.world.cities.list == null) return;
+            foreach (City city in World.world.cities.list)
+            {
+                if (city == null || !city.isAlive() || city.data == null || city.data.custom_name ||
+                    string.IsNullOrEmpty(city.name)) continue;
+                int cell = ZoneIndex(SettlementZone(city));
+                if (cell < 0 || before.County[cell] != 0 || after.County[cell] == 0) continue;
+                if (edit.FreeNames == null) edit.FreeNames = new List<FreeCityName>(1);
+                edit.FreeNames.Add(new FreeCityName
+                {
+                    City = new WeakReference<City>(city), Data = new WeakReference<CityData>(city.data),
+                    Id = city.id, Founded = city.data.created_time, Cell = cell, Name = city.name
+                });
+                // Include the list slots, weak handles and retained string in the history limit.
+                edit.NameBytes += 256L + 2L * city.name.Length;
+            }
+        }
+
+        private static void RestoreFreeNames(BorderEdit edit)
+        {
+            if (edit.FreeNames == null || World.world.cities == null) return;
+            foreach (FreeCityName saved in edit.FreeNames)
+            {
+                City city;
+                CityData data;
+                if (!saved.City.TryGetTarget(out city) || !saved.Data.TryGetTarget(out data) ||
+                    !ReferenceEquals(World.world.cities.get(saved.Id), city) || !ReferenceEquals(city.data, data) ||
+                    !city.isAlive() || city.id != saved.Id || data.created_time != saved.Founded || data.custom_name ||
+                    _zoneCounty[saved.Cell] != 0 || ZoneIndex(SettlementZone(city)) != saved.Cell) continue;
+                if (city.name != saved.Name) city.setName(saved.Name, pTrack: false);
+            }
+        }
+
         private static BorderEdit CaptureEdit(CK3DeJureRegister before, CK3DeJureRegister after)
         {
             var edit = new BorderEdit { Step = CK3BorderStep.Capture(before, after) };
             if (edit.Step == null) return null;
+            CaptureFreeNames(edit, before, after);
             // SlowTick unbinds a primary when it loses all land. Record the
             // binding for this transition only, never a copy of the whole realm.
             if (World.world.kingdoms == null) return edit;
@@ -112,8 +163,8 @@ namespace CK3TabletopMod
             _worldAfterEdit = World.world.map_stats;
             _editYear = Date.getCurrentYear();
             long bytes = 0;
-            foreach (var entry in Undos) bytes += entry.Step.EstimatedBytes;
-            foreach (var entry in Redos) bytes += entry.Step.EstimatedBytes;
+            foreach (var entry in Undos) bytes += entry.EstimatedBytes;
+            foreach (var entry in Redos) bytes += entry.EstimatedBytes;
             // Drop the most distant steps first. Always allow reversal of the
             // latest action, even if it erased an exceptionally large empire.
             while (Undos.Count + Redos.Count > HistoryLimit ||
@@ -122,7 +173,7 @@ namespace CK3TabletopMod
                 bool dropUndo = Undos.Count > Redos.Count ||
                     (Undos.Count == Redos.Count && destination == Redos);
                 var oldest = dropUndo ? Undos : Redos;
-                bytes -= oldest[0].Step.EstimatedBytes;
+                bytes -= oldest[0].EstimatedBytes;
                 oldest.RemoveAt(0);
             }
         }
@@ -179,6 +230,7 @@ namespace CK3TabletopMod
             _slowTickDirty = true;
             _lastNamingCityCount = _lastNamingCultureCount = _lastNamingYear = -1;
             StateVersion++;
+            if (restore != null) RestoreFreeNames(restore);
             RefreshToponyms();
             SlowTick();
             if (restore != null) RestorePrimaries(restore);

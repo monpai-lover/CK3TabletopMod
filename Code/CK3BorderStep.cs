@@ -23,6 +23,7 @@ namespace CK3TabletopMod
         private readonly List<TitleChange> titles = new List<TitleChange>();
         private readonly int width, height;
         internal long EstimatedBytes { get; private set; }
+        internal bool ClaimsFreeLand { get; private set; }
 
         private CK3BorderStep(int width, int height)
         {
@@ -40,8 +41,9 @@ namespace CK3TabletopMod
             for (int cell = 0; cell < before.County.Length; cell++)
             {
                 ushort prior = before.County[cell], next = after.County[cell];
-                if (prior != next)
-                    step.cells.Add(new CellChange { Cell = cell, Before = prior, After = next });
+                if (prior == next) continue;
+                if (prior == 0) step.ClaimsFreeLand = true;
+                step.cells.Add(new CellChange { Cell = cell, Before = prior, After = next });
             }
             for (int t = 0; t < CK3DeJureRegister.Tiers; t++)
             {
