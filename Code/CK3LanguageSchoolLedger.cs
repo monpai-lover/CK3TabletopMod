@@ -29,6 +29,9 @@ namespace CK3TabletopMod
 
         private readonly List<Lesson> lessons = new List<Lesson>();
         private readonly int[] gains = new int[Capacity];
+        // Native language assignments also run for every new unit. Keep an
+        // index only for people with an active, paused or completed course.
+        private readonly Dictionary<long, long> primaryByStudent = new Dictionary<long, long>();
         // Hot diplomacy queries only visit interpreters for the relevant languages.
         private readonly Dictionary<long, Dictionary<long, List<Lesson>>> interpreters =
             new Dictionary<long, Dictionary<long, List<Lesson>>>();
@@ -189,6 +192,7 @@ namespace CK3TabletopMod
         private void StartOne(long student, long native, long tutor, long target, int year, bool local)
         {
             Lesson course = Find(student, target);
+            bool changed = course != null && course.Native != native;
             if (course == null)
             {
                 course = new Lesson { Student = student, Target = target };
@@ -198,7 +202,8 @@ namespace CK3TabletopMod
             course.Tutor = tutor;
             course.LastYear = year;
             course.Local = local;
-            if (course.Score >= InterpreterLevel) Reindex();
+            if (changed) Reindex();
+            else RememberPrimary(course);
         }
 
         internal void Pause(Lesson course)
@@ -257,14 +262,17 @@ namespace CK3TabletopMod
         // language keeps its score, teacher and source-independent cooldowns.
         private bool ChangePrimary(Lesson course, long native, int year, Func<long, bool> languageAlive)
         {
-            long previous = course.Native;
-            course.Native = native;
             // At most one seat stands in for a learned language that is now
             // primary. If the next primary is unstudied, restore that learned
             // language in place of the temporary former native. If it was
             // studied, rotate its own seat and leave the temporary one alone.
-            if (course.Target != native && (!course.FormerNative || Find(course.Student, native) != null))
-                return true;
+            long previous = course.Native;
+            bool rotate = course.Target == native || (course.FormerNative && Find(course.Student, native) == null);
+            // Finish the native lookup before mutating the seat so an
+            // interrupted world update can be retried during the annual tick.
+            bool keep = !rotate || course.SponsorYear >= year || languageAlive(previous);
+            course.Native = native;
+            if (!rotate) return true;
             bool hasFormer = false;
             foreach (Lesson known in lessons)
             {
@@ -273,7 +281,7 @@ namespace CK3TabletopMod
                 hasFormer = true;
                 break;
             }
-            if (!languageAlive(previous) && course.SponsorYear < year) return false;
+            if (!keep) return false;
             Lesson retained = Find(course.Student, previous) ?? course;
             retained.Target = previous;
             retained.Tutor = 0;
@@ -283,20 +291,51 @@ namespace CK3TabletopMod
             return retained == course;
         }
 
-        // A player can enter the school in the interval between a change of
-        // primary language and the next yearly tick. Do not award time here.
+        private void RememberPrimary(Lesson row)
+        {
+            // Older saves may contain different primary languages for the
+            // same pupil. A zero marker makes the next observation repair all.
+            long existing;
+            primaryByStudent[row.Student] = primaryByStudent.TryGetValue(row.Student, out existing) &&
+                existing != row.Native ? 0 : row.Native;
+        }
+
+        internal bool NeedsPrimarySync(long student, long native)
+        {
+            long recorded;
+            return native > 0 && primaryByStudent.TryGetValue(student, out recorded) && recorded != native;
+        }
+
+        // Reconcile the native setter and any later UI observations without
+        // awarding time or consuming the year's exam or sponsorship.
         internal void SyncPrimary(long student, long native, int year, Func<long, bool> languageAlive)
         {
-            if (student <= 0 || native <= 0) return;
-            bool rebuild = false;
-            for (int i = lessons.Count - 1; i >= 0; --i)
+            if (!NeedsPrimarySync(student, native)) return;
+            // A city's resettlement can change many residents at once. Avoid
+            // rebuilding every other interpreter's records for each setter.
+            // Detach all of this person's entries first, since ChangePrimary
+            // can rotate or merge a second seat belonging to the same pupil.
+            foreach (Lesson row in lessons)
+                if (row.Student == student && row.Score >= InterpreterLevel) Unindex(row);
+            try
             {
-                Lesson row = lessons[i];
-                if (row.Student != student || row.Native == native) continue;
-                if (!ChangePrimary(row, native, year, languageAlive)) lessons.RemoveAt(i);
-                rebuild = true;
+                for (int i = lessons.Count - 1; i >= 0; --i)
+                {
+                    Lesson row = lessons[i];
+                    if (row.Student != student || row.Native == native) continue;
+                    if (!ChangePrimary(row, native, year, languageAlive)) lessons.RemoveAt(i);
+                }
             }
-            if (rebuild) Reindex();
+            finally
+            {
+                primaryByStudent.Remove(student);
+                foreach (Lesson row in lessons)
+                {
+                    if (row.Student != student) continue;
+                    RememberPrimary(row);
+                    if (row.Score >= InterpreterLevel) Index(row);
+                }
+            }
         }
 
         /// <summary>Clean up dead speakers and lost languages before awarding any progress.</summary>
@@ -402,12 +441,28 @@ namespace CK3TabletopMod
             people[course.Student] = course;
         }
 
+        private void Unindex(Lesson course)
+        {
+            Dictionary<long, List<Lesson>> destinations = interpreters[course.Native];
+            List<Lesson> list = destinations[course.Target];
+            list.Remove(course);
+            if (list.Count == 0) destinations.Remove(course.Target);
+            if (destinations.Count == 0) interpreters.Remove(course.Native);
+            Dictionary<long, Lesson> people = qualified[course.Target];
+            people.Remove(course.Student);
+            if (people.Count == 0) qualified.Remove(course.Target);
+        }
+
         private void Reindex()
         {
+            primaryByStudent.Clear();
             interpreters.Clear();
             qualified.Clear();
             foreach (Lesson row in lessons)
+            {
+                RememberPrimary(row);
                 if (row.Score >= InterpreterLevel) Index(row);
+            }
         }
 
         // Only numeric IDs and counters cross the save boundary. Names and

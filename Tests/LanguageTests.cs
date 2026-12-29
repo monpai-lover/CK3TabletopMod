@@ -18,6 +18,7 @@ namespace CK3TabletopMod
             TeacherReplacement();
             LanguageAdoption();
             RepeatedMigration();
+            PrimaryLanguageIndex();
             CivicRecruitment();
             EnrollmentLimits();
             SaveSafety();
@@ -362,6 +363,63 @@ namespace CK3TabletopMod
                 Check.True(ledger.Interpreters(50, 20)?.Count == 1 && ledger.Interpreters(50, 30)?.Count == 1,
                     "Repeated moves do not manufacture languages or erase trained skills");
             }
+        }
+
+        private static void PrimaryLanguageIndex()
+        {
+            var ledger = new Ledger();
+            ledger.Begin(1, 10, 2, 20, 8, false, false, out _);
+            Check.True(!ledger.NeedsPrimarySync(1, 0) && !ledger.NeedsPrimarySync(1, 10) &&
+                !ledger.NeedsPrimarySync(2, 30) && ledger.NeedsPrimarySync(1, 30),
+                "Ignore temporarily empty, unchanged and untracked assignments");
+            ledger.Practice(ledger.Current(1), 8, true);
+            ledger.Sponsor(ledger.Current(1), 8);
+            ledger.SyncPrimary(1, 30, 8, id => true);
+            string saved = ledger.Encode();
+            ledger.SyncPrimary(1, 30, 8, id => throw new InvalidOperationException("Unexpected second update"));
+            Check.True(saved == ledger.Encode() && !ledger.NeedsPrimarySync(1, 30) &&
+                ledger.Current(1).Score == 20 && !ledger.Sponsor(ledger.Current(1), 8),
+                "A repeated assignment preserves progress and the personal grant");
+            ledger.Pause(ledger.Current(1));
+            ledger = Ledger.Decode(ledger.Encode(), 8);
+            Check.True(ledger.NeedsPrimarySync(1, 20) && !ledger.NeedsPrimarySync(1, 30),
+                "The index includes paused pupils after a reload");
+            ledger.SyncPrimary(1, 20, 8, id => true);
+            Check.True(!ledger.NeedsPrimarySync(1, 20) && ledger.NeedsPrimarySync(1, 40) &&
+                ledger.Interpreters(20, 30)?[0].Student == 1,
+                "A former native is immediately available to interpret");
+            ledger.Advance(9, id => 0, id => true, row => 10, null);
+            ledger.Begin(3, 30, 4, 40, 9, true, false, out _);
+            Check.True(!ledger.NeedsPrimarySync(1, 40) && ledger.NeedsPrimarySync(3, 10) &&
+                ledger.NeedsPrimarySync(4, 10), "Death removes the old pupil and both new partners are tracked");
+
+            var mixed = Ledger.Decode("-1\n1|10|20|0|60|8|-1|8|0\n1|20|10|0|90|8|-1|-1|0\n5|50|60|0|95|8|-1|-1|0", 8);
+            Check.True(mixed.NeedsPrimarySync(1, 10) && mixed.NeedsPrimarySync(1, 20),
+                "Inconsistent older records trigger a repair regardless of their order");
+            var last = mixed.Lessons[2];
+            mixed.SyncPrimary(1, 20, 8, id => true);
+            Check.True(mixed.Lessons.Count == 2 && mixed.Lessons[1] == last && !mixed.NeedsPrimarySync(1, 20) &&
+                mixed.Find(1, 10).SponsorYear == 8 && mixed.Interpreters(20, 10).Count == 1,
+                "A merge updates lookup and grant even when the last record did not move");
+            mixed.SyncPrimary(1, 40, 8, id => true);
+            Check.True(mixed.Lessons.Count == 2 && mixed.Lessons[1] == last && !mixed.NeedsPrimarySync(1, 40) &&
+                mixed.NeedsPrimarySync(1, 20), "Same-length in-place migration refreshes the recorded primary");
+
+            var shared = Ledger.Decode("-1\n1|10|20|0|80|8|-1|-1|0\n2|10|20|0|60|8|-1|-1|0\n1|10|30|0|90|8|-1|-1|0", 8);
+            shared.SyncPrimary(1, 40, 8, id => true);
+            Check.True(shared.Interpreters(10, 20)?.Count == 1 && shared.Interpreters(10, 20)[0].Student == 2 &&
+                shared.Interpreters(10, 30) == null && shared.Interpreters(40, 20)?.Count == 1 &&
+                shared.Interpreters(40, 30)?.Count == 1 && shared.Qualified(20)?.Count == 2,
+                "Moving a polyglot updates both credentials without removing the other interpreter");
+            bool interrupted = false;
+            try { shared.SyncPrimary(2, 20, 8, id => throw new InvalidOperationException()); }
+            catch (InvalidOperationException) { interrupted = true; }
+            Check.True(interrupted && shared.NeedsPrimarySync(2, 20) && shared.Interpreters(10, 20)?.Count == 1 &&
+                shared.Qualified(20)?.Count == 2, "An interrupted lookup leaves the credential available for retry");
+            shared.SyncPrimary(2, 20, 8, id => false);
+            Check.True(!shared.NeedsPrimarySync(2, 40) && shared.Interpreters(10, 20) == null &&
+                shared.Qualified(20)?.Count == 1 && shared.Qualified(20)[1] == shared.Find(1, 20),
+                "Losing the last course removes the student and the empty language pair");
         }
 
         private static void CivicRecruitment()
