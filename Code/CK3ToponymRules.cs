@@ -95,7 +95,7 @@ namespace CK3TabletopMod
             "崖 崖 Cliff kremnos Jurf gake Yalcin bhrigu Vach",
             "峡 峡 Gorge farangi Madiq kyo Bogaz kandara Hep",
             "坡 坡 slope plagia Safh saka Yamach sanu Doc",
-            "涧 涧 burn revma Jadwal keikoku Irmak jhara Lach",
+            "涧 涧 burn revma Jadwal keikoku Akarsu jhara Lach",
             "台 台 mesa trapeza Hadaba dai Yayla pitha Dai",
             "田 田 meadow chorafi Haql ta Tarla bhumi Dien");
 
@@ -320,6 +320,14 @@ namespace CK3TabletopMod
             sites["Kraków"] = sites["Krakow"];
             sites["Chernigov"] = sites["Chernihiv"];
             return sites;
+        }
+
+        internal static bool HistoricalReading(string original, string rendered)
+        {
+            string[] readings;
+            return !string.IsNullOrEmpty(original) && !string.IsNullOrEmpty(rendered) &&
+                Sites.TryGetValue(original, out readings) &&
+                (original == rendered || Array.IndexOf(readings, rendered) >= 0);
         }
 
         internal static void AdoptSeat(DeJureTitle title, string seatName, bool custom)

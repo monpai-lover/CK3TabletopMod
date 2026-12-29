@@ -15,6 +15,8 @@ namespace CK3TabletopMod
             RoundTripLocations();
             FoundingOrder();
             BookmarkReadings();
+            HistoricalLocations();
+            HistoricalSaveBounds();
             Check.Equal(Unsettled, Anchor(Unsettled, 80), "Unknown culture cannot claim a name");
             Check.Equal(5, Anchor(91, 5), "Invalid old style falls back to a known tradition");
             Check.Equal("白泉", Local("白泉", Unsettled, Unsettled, false), "Bare land has a base name");
@@ -93,6 +95,122 @@ namespace CK3TabletopMod
                 for (int style = 0; style < StyleCount; style++)
                     Check.Equal(2400, readings[style].Count, $"Unique readings on {land} in style {style}");
             }
+        }
+
+        private static CK3DeJureRegister CountiesAt(params ushort[] cells)
+        {
+            var map = new CK3DeJureRegister(cells.Length, 1, cells);
+            foreach (ushort id in cells)
+                while (map.Titles[0].Count < id)
+                    map.Titles[0].Add(new DeJureTitle { Parent = 0 });
+            for (int t = 1; t < CK3DeJureRegister.Tiers; t++)
+                map.Titles[t].Add(new DeJureTitle { Parent = t == 5 ? -1 : 0 });
+            Check.True(map.Rebuild(), "historical sites have a valid hierarchy");
+            return map;
+        }
+
+        private static void HistoricalLocations()
+        {
+            Check.True(HistoricalReading("长安", "长安") && HistoricalReading("耶路撒冷", "Al-Quds") &&
+                !HistoricalReading("长安", "洛阳") && !HistoricalReading("自定地名", "自定地名"),
+                "old cities need both a known county and a matching reading");
+            Check.True(Local("赤涧", 0, 5, false) != Local("红河", 0, 5, false), "brook differs from the Red River");
+            var sites = new CK3ToponymSites(8, 1);
+            Check.True(sites.Add(3, "长安", 0), "remember the actual seat zone");
+            var old = CountiesAt(1,1,1,1,2,2,2,2);
+            sites.Apply(old);
+            old.Titles[0][0].HolderId = 12;
+            old.Titles[0][0].History.Add(new TitleHistoryEntry { Year = 894, RealmId = 12 });
+            old.Titles[0][1].HolderId = 17;
+            old.Titles[0][1].HoldYears = 34;
+            var next = CountiesAt(1,1,1,2,2,2,2,2);
+            var links = CK3DeJureContinuity.Match(old, next);
+            var before = next.Copy();
+            var restored = CK3ToponymSites.Read(8, 1, sites.Encode());
+            restored.Apply(next);
+            Check.True(links.NewIndex(0, 0) == 0 && links.NewIndex(0, 1) == 1, "both grants survived a small boundary change");
+            var a = next.Titles[0][0];
+            var b = next.Titles[0][1];
+            Check.True(!a.Named && a.Name == "" && a.ToponymStyle == Unsettled && a.HolderId == 12 &&
+                a.History.Count == 1 && a.History[0].Year == 894, "grant retained without duplicating the lost seat");
+            Check.True(b.Name == "长安" && b.ToponymStyle == 0 && b.HolderId == 17 && b.HoldYears == 34 &&
+                b.History.Count == 0, "the historical name does not carry the old title");
+            Check.True(!CK3DeJureForecast.SameDesign(before, next) && old.Titles[0][0].Name == "长安",
+                "the preview sees local names without rewriting the original");
+            AssignNames(next.Titles[0], 0, 317, t => Land.Plain);
+            Check.True(a.Name != b.Name && a.Named, "the other land gets its own new name");
+            var vacancy = CountiesAt(1,1,1,0,2,2,2,2);
+            CK3DeJureContinuity.Match(next, vacancy);
+            restored.Apply(vacancy);
+            Check.True(!vacancy.Titles[0].Exists(t => t.Name == "长安"), "a submerged seat cannot move inland");
+            var raised = CountiesAt(2,2,2,1,2,2,2,2);
+            restored.Apply(raised);
+            var recovered = raised.Titles[0][0];
+            Check.True(recovered.Name == "长安" && recovered.ToponymStyle == 0, "land raised again recovers its name");
+            UpdateLocal(recovered, Unsettled, false);
+            Check.Equal("长安", SettlementName(recovered, 0), "rebuild at a deserted site");
+            Check.Equal(Local("长安", 0, 1, false), SettlementName(recovered, 1), "rebuild under another culture");
+            recovered.Name = "凤都";
+            recovered.ToponymStyle = Locked;
+            restored.Apply(raised);
+            Check.True(recovered.Name == "凤都" && recovered.ToponymStyle == Locked, "a locked county wins at the seat");
+            Check.True(restored.SettlementAt(3, 0, recovered, out bool learned) == null && !learned,
+                "an exact historical anchor still defers to a player lock");
+            Check.Equal("长安", restored.SettlementAt(3, 0, null, out _), "unchartered island retains the old site");
+            Check.True(restored.SettlementAt(2, 0, null, out _) == null, "nearby free land cannot borrow a seat");
+            var conflict = CountiesAt(2,2,2,1,2,2,2,2);
+            conflict.Titles[0][1].Name = "长安";
+            conflict.Titles[0][1].ToponymStyle = Locked;
+            restored.Apply(conflict);
+            Check.True(!conflict.Titles[0][0].Named, "an existing lock cannot be duplicated at a historical seat");
+            Check.True(restored.Add(5, "洛阳", Unsettled), "second seat may lack a culture at foundation");
+            var merged = CountiesAt(1,1,1,1,1,1,1,1);
+            restored.Apply(merged);
+            Check.Equal("长安", merged.Titles[0][0].Name, "first recorded seat wins an otherwise unnamed merger");
+            var split = CountiesAt(2,2,2,2,1,1,1,1);
+            restored.Apply(split);
+            var second = split.Titles[0][0];
+            Check.True(second.Name == "洛阳" && split.Titles[0][1].Name == "长安", "both sites return after a split");
+            SettlementName(second, 3);
+            Check.True(restored.LearnStyles(split), "recognise a late founding culture");
+            UpdateLocal(second, 7, false);
+            Check.True(!restored.LearnStyles(split), "a new culture cannot replace the founding one");
+            var rebuilt = CountiesAt(1,1,1,1,2,2,2,2);
+            CK3ToponymSites.Read(8, 1, restored.Encode()).Apply(rebuilt);
+            Check.Equal(3, rebuilt.Titles[0][1].ToponymStyle, "late culture survives a reload and renumbering");
+            var secondSurvey = CK3ToponymSites.Read(8, 1, restored.Encode());
+            Check.Equal("洛阳", secondSurvey.SettlementAt(5, 3, merged.Titles[0][0], out _),
+                "rebuild on the second site within a merged county");
+            Check.Equal(Local("洛阳", 3, 7, false), secondSurvey.SettlementAt(5, 7, merged.Titles[0][0], out learned),
+                "secondary city follows its own founding language");
+            Check.True(!learned && merged.Titles[0][0].Name == "长安" && merged.Titles[0][0].ToponymStyle == 0,
+                "a secondary seat cannot overwrite the primary site's language");
+            var unknown = new CK3ToponymSites(8, 1);
+            unknown.Add(3, "长安", Unsettled);
+            Check.Equal(Local("长安", 0, 5, false), unknown.SettlementAt(3, 5, merged.Titles[0][0], out learned),
+                "recover an unknown founding culture from the original county");
+            Check.True(learned && unknown.SettlementAt(3, 0, null, out _) == "长安",
+                "the first known culture is recorded once");
+        }
+
+        private static void HistoricalSaveBounds()
+        {
+            var registry = new CK3ToponymSites(512, 1);
+            Check.True(!registry.Add(-1, "长安", 0) && !registry.Add(512, "长安", 0) && !registry.Add(4, "长安", Locked) &&
+                !registry.Add(4, "长安", 8) && !registry.Add(4, "魏|城", 2) && !registry.Add(4, new string('田', 33), 0),
+                "invalid cells, traditions, separators and oversized UTF-8 names rejected");
+            bool accepted = true;
+            for (int i = 0; i < CK3ToponymSites.MaxSites; i++)
+                accepted &= registry.Add(i, new string('城', 31) + i, i % 8);
+            Check.True(accepted && !registry.Add(300, "多余", 0), "registry has a fixed capacity");
+            string saved = registry.Encode();
+            Check.True(Encoding.UTF8.GetByteCount(saved) <= CK3ToponymSites.MaxBytes &&
+                CK3ToponymSites.Read(512, 1, saved).Encode() == saved, "bounded site data round trips");
+            Check.Equal(0, CK3ToponymSites.Read(256, 2, saved).Count, "equal area with different dimensions is a different world");
+            foreach (string corrupt in new[] { null, "", "bad", "8x1\n0|1|A\n1", "8x1\n0|1|A\n0|2|B",
+                "8x1\n0|1|A\n1|2|a", "8x1\n9|2|B", "8x1\n1|-2|B", "8x1\n1|3|B|more", "8x1\n2|7|\t",
+                new string('X', CK3ToponymSites.MaxBytes + 1), new string('山', CK3ToponymSites.MaxBytes / 2) })
+                Check.Equal(0, CK3ToponymSites.Read(8, 1, corrupt).Count, "discard malformed site data as a unit");
         }
 
         private static void BookmarkReadings()

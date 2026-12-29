@@ -17,6 +17,7 @@
     <Compile Include="../Code/CK3DeJureContinuity.cs" />
     <Compile Include="../Code/CK3DeJureForecast.cs" />
     <Compile Include="../Code/CK3ToponymRules.cs" />
+    <Compile Include="../Code/CK3ToponymSites.cs" />
     <Compile Include="../Code/CK3FaithRules.cs" />
     <Compile Include="../Code/CK3CavalryRules.cs" />
     <Compile Include="../Code/CK3RidingExercise.cs" />

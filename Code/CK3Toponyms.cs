@@ -8,6 +8,57 @@ namespace CK3TabletopMod
 {
     public static partial class CK3InstitutionSystem
     {
+        private const string HistoricalSitesKey = "ck3_historical_sites_v1";
+
+        // A new world can reuse a MapStats instance. Clear only after a fresh
+        // generation or complete historical import has been validated.
+        private static void ClearHistoricalSites()
+        {
+            var stats = World.world != null ? World.world.map_stats : null;
+            if (stats != null && stats.custom_data != null)
+                stats.custom_data.set(HistoricalSitesKey, string.Empty);
+        }
+
+        private static CK3ToponymSites ReadHistoricalSites()
+        {
+            var stats = World.world != null ? World.world.map_stats : null;
+            if (stats == null || stats.custom_data == null) return null;
+            string text;
+            try { stats.custom_data.get(HistoricalSitesKey, out text, null); }
+            catch (InvalidCastException) { return null; }
+            if (string.IsNullOrEmpty(text)) return null;
+            var sites = CK3ToponymSites.Read(_zw, _zh, text);
+            return sites.Count > 0 ? sites : null;
+        }
+
+        private static void SaveHistoricalSites(CK3ToponymSites sites)
+        {
+            var stats = World.world != null ? World.world.map_stats : null;
+            if (stats == null || sites.Count == 0) return;
+            if (stats.custom_data == null) stats.custom_data = new SaveCustomData();
+            stats.custom_data.set(HistoricalSitesKey, sites.Encode());
+        }
+
+        // Older saves did not record founding coordinates. Only recover a site
+        // if a surviving automatic city and its county attest the same place.
+        // A vacant old county has no reliable city location to infer.
+        private static CK3ToponymSites RecoverHistoricalSites(List<City> cities)
+        {
+            CK3ToponymSites sites = null;
+            if (cities == null) return null;
+            foreach (City city in cities)
+            {
+                if (city == null || !city.isAlive() || city.data == null || city.data.custom_name) continue;
+                TileZone zone = SettlementZone(city);
+                var county = GetDeJureCounty(CountyIndexOfZone(zone));
+                if (county == null || county.ToponymStyle == Locked || !HistoricalReading(county.Name, city.name)) continue;
+                if (sites == null) sites = new CK3ToponymSites(_zw, _zh);
+                sites.Add(ZoneIndex(zone), county.Name, county.ToponymStyle);
+            }
+            if (sites != null) SaveHistoricalSites(sites);
+            return sites;
+        }
+
         // One pass through the settlements supplies a seat for every tier. Abandonment
         // clears only the displayed form. Neither a change of ruler nor a new city ID
         // can replace a saved name or its founding culture.
@@ -57,10 +108,14 @@ namespace CK3TabletopMod
                     }
                 }
 
+                CK3ToponymSites sites = null;
                 // v5 stored no county names. Only recover automatic names at load.
                 // After a split those would duplicate the old county's name.
                 if (initialize)
                 {
+                    sites = ReadHistoricalSites();
+                    if (sites == null && recoverOldSeats) sites = RecoverHistoricalSites(cities);
+                    if (sites != null) sites.Apply(CurrentRegister());
                     foreach (DeJureTitle county in Counties)
                     {
                         City seat;
@@ -82,7 +137,8 @@ namespace CK3TabletopMod
                         changed |= UpdateLocal(title, ToponymStyleOf(seat), tier > TierCounty, initialize);
                     }
                 }
-                changed |= SyncSettlementNames();
+                changed |= SyncSettlementNames(sites: sites);
+                if (sites != null && sites.LearnStyles(CurrentRegister())) SaveHistoricalSites(sites);
             }
             finally
             {
@@ -153,32 +209,43 @@ namespace CK3TabletopMod
         }
 
         // Even the second settlement can have its own culture or a player-assigned name.
-        private static bool SyncSettlementNames(int onlyCounty = -1)
+        private static bool SyncSettlementNames(int onlyCounty = -1, CK3ToponymSites sites = null)
         {
             List<City> cities = World.world != null && World.world.cities != null ? World.world.cities.list : null;
+            if (sites == null && cities != null && cities.Count > 0) sites = ReadHistoricalSites();
             bool changed = false;
             for (int i = 0; cities != null && i < cities.Count; i++)
             {
                 City city = cities[i];
                 if (city == null || !city.isAlive()) continue;
-                int county = CountyIndexOfZone(SettlementZone(city));
-                if (onlyCounty < 0 || county == onlyCounty)
-                    changed |= ApplySettlementName(city, county);
+                TileZone zone = SettlementZone(city);
+                if (onlyCounty < 0 || CountyIndexOfZone(zone) == onlyCounty)
+                    changed |= ApplySettlementName(city, zone, sites);
             }
             return changed;
         }
 
-        private static string ResolveSettlementName(City city, int countyIndex)
+        private static string ResolveSettlementName(City city, TileZone zone, CK3ToponymSites sites)
         {
             if (!TabletopConfig.Enabled || !TabletopConfig.EnableInstitutions || city.data == null) return null;
-            DeJureTitle county = GetDeJureCounty(countyIndex);
+            if (city.data.custom_name) return city.name;
+            DeJureTitle county = GetDeJureCounty(CountyIndexOfZone(zone));
+            if (sites == null && county == null) return null;
+            int style = ToponymStyleOf(city);
+            if (sites != null)
+            {
+                bool learned;
+                string name = sites.SettlementAt(ZoneIndex(zone), style, county, out learned);
+                if (learned) SaveHistoricalSites(sites);
+                if (name != null) return name;
+            }
             if (county == null || county.ZoneCount <= 0 || !county.Named) return null;
-            return city.data.custom_name ? city.name : SettlementName(county, ToponymStyleOf(city));
+            return SettlementName(county, style);
         }
 
-        private static bool ApplySettlementName(City city, int countyIndex)
+        private static bool ApplySettlementName(City city, TileZone zone, CK3ToponymSites sites)
         {
-            string local = ResolveSettlementName(city, countyIndex);
+            string local = ResolveSettlementName(city, zone, sites);
             if (string.IsNullOrEmpty(local) || local == city.name) return false;
             city.setName(local, pTrack: false);
             return true;
@@ -207,21 +274,27 @@ namespace CK3TabletopMod
         }
 
         // Bookmarks create their cities *after* importing the legal map. The first
-        // named settlement supplies its county's history. Preserve a second, distinct
-        // site as a custom city instead of replacing the first site's name.
+        // named settlement supplies the county name. Each additional site can
+        // still change language independently without setting a player lock.
         internal static void RegisterHistoricalToponym(City city, HashSet<int> occupied)
         {
             if (city == null || city.data == null || string.IsNullOrWhiteSpace(city.name)) return;
-            int index = CountyIndexOfZone(SettlementZone(city));
+            TileZone zone = SettlementZone(city);
+            int index = CountyIndexOfZone(zone);
+            string name = SanitizeName(city.name);
+            int style = ToponymStyleOf(city);
+            var sites = ReadHistoricalSites() ?? new CK3ToponymSites(_zw, _zh);
+            bool added = sites.Add(ZoneIndex(zone), name, style);
+            if (added) SaveHistoricalSites(sites);
             DeJureTitle county = GetDeJureCounty(index);
             if (county == null || county.ZoneCount <= 0 || county.ToponymStyle == Locked || !occupied.Add(index))
             {
-                city.data.custom_name = true;
+                if (!added) city.data.custom_name = true;
                 return;
             }
-            county.Name = SanitizeName(city.name);
+            county.Name = name;
             county.Named = true;
-            county.ToponymStyle = county.LocalStyle = ToponymStyleOf(city);
+            county.ToponymStyle = county.LocalStyle = style;
             county.LocalStem = county.Name;
             county.Display = DisplayFor(county, TierCounty);
         }
@@ -270,7 +343,7 @@ namespace CK3TabletopMod
             private static void Postfix(City __result, TileZone __1)
             {
                 if (!_ready || __result == null || SmoothLoader.isLoading()) return;
-                ApplySettlementName(__result, CountyIndexOfZone(__1));
+                ApplySettlementName(__result, __1, ReadHistoricalSites());
                 InvalidateToponyms();
             }
         }
@@ -288,7 +361,7 @@ namespace CK3TabletopMod
                 if (string.IsNullOrWhiteSpace(local))
                 {
                     if (!_ready || SmoothLoader.isLoading()) return true;
-                    local = ResolveSettlementName(__instance, CountyIndexOfZone(SettlementZone(__instance)));
+                    local = ResolveSettlementName(__instance, SettlementZone(__instance), ReadHistoricalSites());
                 }
                 if (string.IsNullOrEmpty(local)) return true;
                 if (__instance.data.custom_name) return false;

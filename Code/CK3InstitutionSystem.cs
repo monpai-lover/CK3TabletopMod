@@ -421,6 +421,7 @@ namespace CK3TabletopMod
         {
             CK3DeJureRegister initial;
             if (!BuildRegister(zc, out initial)) return false;
+            ClearHistoricalSites();
             PublishRegister(initial);
             return true;
         }
@@ -906,6 +907,7 @@ namespace CK3TabletopMod
                 zoneDuchy, duchies, kingdoms, empires);
             if (next == null) throw new ArgumentException("Inconsistent historical title hierarchy.");
             ClearBorderHistory();
+            ClearHistoricalSites();
             PublishRegister(next);
             Infos.Clear();
             _slowTickDirty = true;

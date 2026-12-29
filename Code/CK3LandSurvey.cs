@@ -19,6 +19,14 @@ namespace CK3TabletopMod
                 Proposed = proposed;
                 LowerOnly = lowerOnly;
                 Matches = CK3DeJureContinuity.Match(old, proposed);
+                // A county's successor can exclude the actual historical seat.
+                // Resolve its geographic name on the detached preview as well.
+                var sites = ReadHistoricalSites();
+                if (sites != null)
+                {
+                    sites.LearnStyles(old);
+                    sites.Apply(proposed);
+                }
                 Forecast = new CK3DeJureForecast(old, proposed, Matches.NewIndex);
             }
 
