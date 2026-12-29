@@ -38,9 +38,51 @@ namespace CK3TabletopMod
             }
         }
 
+        private static void PolicyPreviews()
+        {
+            for (int combination = 0; combination < 128; combination++)
+            {
+                var factors = new Integration.Factors
+                {
+                    Occupied = (combination & 1) != 0, Phonetic = (combination & 2) != 0,
+                    Schools = (combination & 4) != 0, Literacy = (combination & 8) != 0 ? 59 : 60,
+                    SharedCircle = (combination & 16) != 0, Capital = (combination & 32) != 0,
+                    Lenient = (combination & 64) != 0
+                };
+                int baseline = factors.SharedCircle ? 3 : 7;
+                int adjustment = factors.Lenient ? 4 : 0;
+                var gentle = factors.Forecast(Integration.Integrate, 57, 60, 15, 20, true);
+                var stay = factors.Forecast(Integration.Autonomy, 57, 60, 15, 20, true);
+                var fast = factors.Forecast(Integration.Resettle, 57, 60, 15, 20, true);
+                var unknown = factors.Forecast(Integration.Resettle, 57, 60, 15, 20, false);
+                Check.Equal(System.Math.Max(0, baseline - adjustment), gentle.CulturalUnrest, "starting unrest");
+                Check.Equal(System.Math.Max(0, (factors.SharedCircle ? 1 : 2) - adjustment),
+                    stay.CulturalUnrest, "autonomy penalty falls before leniency");
+                Check.Equal(baseline + 5 - adjustment, fast.CulturalUnrest, "resettlement penalty");
+                Check.True(stay.Speed == 0 && stay.Years == 0 && stay.Residents == 0 && stay.Languages == 0,
+                    "autonomy pauses demographic change");
+                Check.True(unknown.Languages == 0 && unknown.Speed == fast.Speed && gentle.Languages == 0,
+                    "only a known official language under resettlement can affect speakers");
+                if (factors.Occupied)
+                {
+                    Check.True(gentle.Speed == 0 && fast.Years == 0 && fast.Residents == 0 &&
+                        fast.Languages == 0, "lost town shows no expected conversions");
+                    continue;
+                }
+                int speed = 6 + (factors.Phonetic ? 3 : 0) + (factors.Schools ? 3 : 0) +
+                    (factors.Literacy < 60 ? 0 : 2) + (factors.SharedCircle ? 4 : 0) + (factors.Capital ? 6 : 0);
+                Check.True(gentle.Speed == speed && fast.Speed == speed + 9, "pair of rates from one census");
+                Check.True(gentle.Years == 1 + 42 / speed && fast.Years == 1 + 42 / (speed + 9),
+                    "round up unfinished year");
+                Check.True(gentle.Residents == 27 && fast.Residents == 27 && fast.Languages == 22,
+                    "current members and speakers credited separately");
+            }
+        }
+
         internal static void Run()
         {
             CivicIntegration();
+            PolicyPreviews();
             var native = new[] { "丝路行商", "水利农耕" };
             var source = new Town { Id = long.MaxValue, Realm = 2, Culture = 12, Traditions = native, Merchant = true };
             var target = new Town { Id = 43, Realm = 1, Culture = 11, Traditions = new[] { "丝路行商" },

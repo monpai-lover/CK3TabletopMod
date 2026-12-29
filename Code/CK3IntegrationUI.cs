@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
 using UnityEngine.Events;
+using UnityEngine.UI;
 using Folio = CK3TabletopMod.CK3FolioUI;
 using Native = CK3TabletopMod.CK3DeJureNativeWindow;
 using Meta = CK3TabletopMod.CK3WanguoMetaSystem;
@@ -13,6 +14,37 @@ namespace CK3TabletopMod
     {
         private static long integrationSubject = -1, integrationTown = -1;
         private static bool leaving;
+
+        private static void ComparePolicies(Transform parent, Trend city, int total, int arrived, int speaking)
+        {
+            var row = Native.CreateHRow(parent, 3f);
+            for (int policy = 0; policy <= CK3IntegrationRules.Resettle; policy++)
+            {
+                var forecast = city.Factors.Forecast(policy, city.Progress, total, arrived, speaking, city.Official != null);
+                int studies = CK3CultureExchange.PolicyAdjustment(policy);
+                bool active = city.Policy == policy;
+                Color ink = policy == CK3IntegrationRules.Autonomy ? Folio.Language :
+                    policy == CK3IntegrationRules.Resettle ? Folio.Court : Folio.Culture;
+                var panel = Native.CreateNativeBox(row, 3, 2);
+                var width = panel.gameObject.AddComponent<LayoutElement>();
+                width.minWidth = width.preferredWidth = 0;
+                width.flexibleWidth = 1;
+                var heading = Folio.Body(panel, Meta.GetEthnicPolicyLabelZh(policy) + (active ? " · 现行" : ""), ink, 9);
+                heading.fontStyle = FontStyle.Bold;
+                string timing = city.Occupied ? "失守暂停" : forecast.Speed == 0 ? "保留进度" :
+                    "年 +" + forecast.Speed + "  约 " + forecast.Years + " 年";
+                Folio.Body(panel, timing, ink);
+                Native.CreateProgressBar(panel, (float)forecast.Speed / CK3IntegrationRules.MaxSpeed, ink);
+                Folio.Body(panel, "改习新俗  " + forecast.Residents + " 人");
+                string speech = policy != CK3IntegrationRules.Resettle || city.Occupied ? "保留母语" :
+                    city.Official == null ? "暂无官语" : "改母语  " + forecast.Languages + " 人";
+                Folio.Body(panel, speech, Folio.Language);
+                Folio.Body(panel, "异俗动荡  +" + forecast.CulturalUnrest, Folio.Script);
+                Folio.Body(panel, "传习修正  " + (studies > 0 ? "+" : "") + studies);
+            }
+            Folio.Body(parent, "按当前人口估算完成时的变化。异俗动荡仅计文化差异，传习修正仅用于开放的技艺路线。",
+                CK3WanguoTheme.ColMuted, 7);
+        }
 
         private static void RenderCityIntegration(RectTransform root, ScrollWindow sw, Culture subject, UnityAction refresh)
         {
@@ -71,7 +103,8 @@ namespace CK3TabletopMod
             {
                 return CK3CulturalIntegration.Observe(city, out Trend active) && active.Realm == realm &&
                     city.id == id && active.From == selected.From && active.To == selected.To &&
-                    active.Policy == selected.Policy;
+                    active.Policy == selected.Policy && active.Occupied == selected.Occupied &&
+                    active.Progress == selected.Progress && active.Official == selected.Official;
             }
             var nav = Native.CreateHRow(intro, 3f);
             void Move(int offset)
@@ -123,12 +156,18 @@ namespace CK3TabletopMod
 
             var laws = Folio.Panel(root, Folio.Court, Folio.Short(realm.name) + "  ·  " + Meta.GetEthnicPolicyLabelZh(selected.Policy),
                 Meta.GetEthnicPolicyEffectZh(selected.Policy));
+            ComparePolicies(laws, selected, total, arrived, speaking);
             if (!Meta.CanSetEthnicPolicy(realm))
             {
                 Folio.Body(laws, "仅本国领主可更改此处国策。", CK3WanguoTheme.ColMuted);
                 return;
             }
-            Folio.Body(laws, "变更将施行于该国全部城邑。", Folio.Court, 7);
+            int affected = 0;
+            // On the outgoing tab the selected kingdom can also govern other
+            // local cultures that are absent from both lists above.
+            for (int i = 0; realm.cities != null && i < realm.cities.Count; i++)
+                if (CK3CulturalIntegration.Observe(realm.cities[i], out Trend item) && item.Realm == realm) affected++;
+            Folio.Body(laws, "选定即施行于全国。当前有 " + affected + " 座异文化城邑。", Folio.Court, 7);
             var choices = Native.CreateHRow(laws, 3f);
             for (int j = 0; j <= 2; j++)
             {

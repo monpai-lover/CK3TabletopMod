@@ -17,6 +17,8 @@ namespace CK3TabletopMod
             return Math.Max(0, Math.Min(100, saved));
         }
 
+        internal static readonly int MaxSpeed = Annual(Resettle, false, true, true, 100, true, true).Total;
+
         internal struct Rate
         {
             internal int Basis, Script, Academy, Literacy, Affinity, Capital;
@@ -26,6 +28,47 @@ namespace CK3TabletopMod
             {
                 return Total == 0 ? 0 : Math.Max(1, (100 - progress + Total - 1) / Total);
             }
+        }
+
+        // Same-city comparison uses a single observation. Re-evaluate only
+        // the proposed policy, including when the current one is autonomy.
+        internal struct Factors
+        {
+            internal bool Occupied, Phonetic, Schools, SharedCircle, Capital, Lenient;
+            internal int Literacy;
+
+            internal Rate Under(int policy)
+            {
+                return Annual(policy, Occupied, Phonetic, Schools, Literacy, SharedCircle, Capital);
+            }
+
+            internal Projection Forecast(int policy, int progress, int residents, int members, int speakers, bool official)
+            {
+                Rate rate = Under(policy);
+                return new Projection
+                {
+                    Speed = rate.Total,
+                    Years = rate.YearsLeft(progress),
+                    CulturalUnrest = ForeignUnrest(policy, SharedCircle, Lenient),
+                    Residents = rate.Total > 0 ? Needed(residents, members) : 0,
+                    Languages = rate.Total > 0 && policy == Resettle && official ? Needed(residents, speakers) : 0
+                };
+            }
+        }
+
+        internal struct Projection
+        {
+            internal int Speed, Years, CulturalUnrest, Residents, Languages;
+        }
+
+        // This is the cultural difference component of annual unrest. It is
+        // independent of occupation, public order, religion and food supply.
+        internal static int ForeignUnrest(int policy, bool sharedCircle, bool lenient)
+        {
+            int penalty = sharedCircle ? 3 : 7;
+            if (policy == Autonomy) penalty = Math.Max(1, penalty / 2 - 1);
+            else if (policy == Resettle) penalty += 5;
+            return lenient ? Math.Max(0, penalty - 4) : penalty;
         }
 
         internal static Rate Annual(int policy, bool occupied, bool phonetic, bool schools,

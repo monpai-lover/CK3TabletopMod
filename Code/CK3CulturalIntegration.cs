@@ -21,8 +21,9 @@ namespace CK3TabletopMod
             internal Culture From, To;
             internal Language Official;
             internal int Progress, Policy;
-            internal bool Occupied;
-            internal Rules.Rate Rate;
+            internal Rules.Factors Factors;
+            internal bool Occupied { get { return Factors.Occupied; } }
+            internal Rules.Rate Rate { get { return Town == null ? default(Rules.Rate) : Factors.Under(Policy); } }
         }
 
         private static bool Current(Culture culture)
@@ -86,14 +87,18 @@ namespace CK3TabletopMod
             trend = new Trend
             {
                 Town = town, Realm = realm, From = local, To = target, Official = official,
-                Policy = policy, Progress = GetProgress(town), Occupied = occupied,
-                Rate = Rules.Annual(policy, occupied,
-                    script != null && (script.ScriptTypeKey == "syllabary" || script.ScriptTypeKey == "abugida"),
-                    culture != null && Meta.HasCultureTradition(culture, "书院兴学"),
-                    culture != null ? culture.LiteracyPct : 0,
-                    CK3DynastySystem.GetOrAssignCultureNamingStyle(local, realm) ==
+                Policy = policy, Progress = GetProgress(town),
+                Factors = new Rules.Factors
+                {
+                    Occupied = occupied,
+                    Phonetic = script != null && (script.ScriptTypeKey == "syllabary" || script.ScriptTypeKey == "abugida"),
+                    Schools = culture != null && Meta.HasCultureTradition(culture, "书院兴学"),
+                    Literacy = culture != null ? culture.LiteracyPct : 0,
+                    SharedCircle = CK3DynastySystem.GetOrAssignCultureNamingStyle(local, realm) ==
                         CK3DynastySystem.GetOrAssignCultureNamingStyle(target, realm),
-                    town.isCapitalCity())
+                    Capital = town.isCapitalCity(),
+                    Lenient = culture != null && Meta.HasCultureTradition(culture, "羁縻怀柔")
+                }
             };
             return true;
         }

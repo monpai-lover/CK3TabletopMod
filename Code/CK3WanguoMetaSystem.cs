@@ -1298,7 +1298,7 @@ namespace CK3TabletopMod
         {
             switch (policy)
             {
-                case EthnicPolicyAutonomy:   return "暂停同化 · 降低异族动荡和异圈隔阂 · 贡税 −8%";
+                case EthnicPolicyAutonomy:   return "暂停同化 · 降低异族动荡和异圈隔阂 · 贡税倍率 −0.08";
                 case EthnicPolicyForceAssim: return "每年基础 +15 · 满 100 时推行本国文化和语言 · 异族城动荡 +5";
                 default:                     return "每年基础 +6 · 满 100 时融入本国文化，保留母语，可跨城互教";
             }
@@ -1485,11 +1485,8 @@ namespace CK3TabletopMod
                 {
                     int kSt = CK3DynastySystem.GetOrAssignCultureNamingStyle(kCult, k);
                     int cSt = CK3DynastySystem.GetOrAssignCultureNamingStyle(cCult, k);
-                    int foreignPen = (kSt == cSt) ? 3 : 7;
-                    if (policy == EthnicPolicyAutonomy) foreignPen = Math.Max(1, foreignPen / 2 - 1);
-                    else if (policy == EthnicPolicyForceAssim) foreignPen += 5;
-                    if (kCRec != null && HasCultureTradition(kCRec, "羁縻怀柔")) foreignPen = Math.Max(0, foreignPen - 4);
-                    delta += foreignPen;
+                    delta += CK3IntegrationRules.ForeignUnrest(policy, kSt == cSt,
+                        kCRec != null && HasCultureTradition(kCRec, "羁縻怀柔"));
                 }
             }
 

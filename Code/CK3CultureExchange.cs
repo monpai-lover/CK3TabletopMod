@@ -114,6 +114,12 @@ namespace CK3TabletopMod
             return true;
         }
 
+        internal static int PolicyAdjustment(int policy)
+        {
+            return policy == CK3WanguoMetaSystem.EthnicPolicyAutonomy ? 2 :
+                policy == CK3WanguoMetaSystem.EthnicPolicyForceAssim ? -2 : 0;
+        }
+
         // Evaluate real borders, the capital, and local residents once per town.
         // Reuse the yearly graph's buffers, never its observations.
         private sealed class Network
@@ -154,8 +160,7 @@ namespace CK3TabletopMod
                     Merchant = record.EthosIdx == 2 || Array.IndexOf(record.Traditions, "丝路行商") >= 0,
                     Academy = Array.IndexOf(record.Traditions, "书院兴学") >= 0 || Array.IndexOf(record.Traditions, "万国译馆") >= 0,
                     Restless = CK3UprisingEventSystem.GetCityUnrest(city) >= 50,
-                    PolicyBonus = policy == CK3WanguoMetaSystem.EthnicPolicyAutonomy ? 2 :
-                        policy == CK3WanguoMetaSystem.EthnicPolicyForceAssim ? -2 : 0
+                    PolicyBonus = PolicyAdjustment(policy)
                 };
                 towns[city.id] = town;
                 return true;
