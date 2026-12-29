@@ -251,7 +251,7 @@ namespace CK3TabletopMod
             page.Choice(people, guide == 0 ? "主礼人虚席" : "主礼人  " + Folio.Short(town.Guide.getName()),
                 Folio.Faith, page.Inspect(town.Guide), enabled: guide > 0);
 
-            ShowResidents(box, town.City, religion);
+            ShowResidents(box, town, religion);
             Folio.Body(box, "成年信徒  " + town.Adults + "     动荡  " +
                 CK3UprisingEventSystem.GetCityUnrest(town.City) + " / 100     宽容  " + rec.ToleranceScore +
                 "     热忱  " + rec.ZealScore);
@@ -285,16 +285,19 @@ namespace CK3TabletopMod
                 page.Choice(rites, RiteName(item) + "   " + census.Customs.Cost(item) + " 香火", Folio.Faith,
                     () => { selected = item; page.Refresh(); }, rite == item);
             }
-            Folio.Body(box, Preview(rite, census, plan, town), Native.ColGold);
-            if (plan.Block == null) ShowParticipants(box, page, rite, census.Customs, plan);
-
             string blocked = !CanDirect(town.City, religion) ? "领主模式下仅可为本国国教在本国城邑行礼。" :
                 plan.Block;
-            if (blocked == null && !fund.CanSpend(year, plan.Cost))
-                blocked = "尚缺 " + Math.Max(0, plan.Cost - fund.Incense) + " 点香火，待来年供灯或由宫廷赞助。";
             if (blocked != null)
             {
                 Folio.Body(box, blocked, Native.ColAmber);
+                return;
+            }
+            Folio.Body(box, Preview(rite, census, plan, town), Native.ColGold);
+            ShowParticipants(box, page, rite, census.Customs, plan);
+            if (!fund.CanSpend(year, plan.Cost))
+            {
+                Folio.Body(box, "尚缺 " + Math.Max(0, plan.Cost - fund.Incense) +
+                    " 点香火，待来年供灯或由宫廷赞助。", Native.ColAmber);
                 return;
             }
             var proposal = new Proposal(religion, rec, census, town, rite, year, fund, plan);
@@ -360,16 +363,19 @@ namespace CK3TabletopMod
                 }, enabled: preview.Available);
         }
 
-        private static void ShowResidents(Transform parent, City city, Religion faith)
+        private static void ShowResidents(Transform parent, Parish town, Religion faith)
         {
-            int local = 0, other = 0, unaffiliated = 0;
+            // The city list can also lag a move. Use the same resident count as
+            // the guide, the parish selector and the sermon receipt.
+            City city = town.City;
+            int local = town.Members, other = 0, unaffiliated = 0;
             if (city.units != null)
             {
                 foreach (Actor person in city.units)
                 {
                     if (!Live(person) || person.city != city || person.kingdom != city.kingdom) continue;
-                    if (person.religion == faith) local++;
-                    else if (person.religion != null) other++;
+                    if (person.religion == faith) continue;
+                    if (person.religion != null) other++;
                     else unaffiliated++;
                 }
             }

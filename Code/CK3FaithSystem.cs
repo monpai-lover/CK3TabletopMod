@@ -9,15 +9,11 @@ namespace CK3TabletopMod
         private const string SaveKey = "ck3_faith_v1";
         private static MapStats loaded;
         private static Ledger ledger;
-        // Native conversion marks religion.units dirty. A paused world can keep the
-        // old list until the next update. Keep only the latest listeners' IDs per faith.
-        private static readonly Dictionary<long, List<long>> NewMembers = new Dictionary<long, List<long>>();
 
         internal static void OnWorldCleared()
         {
             loaded = null;
             ledger = null;
-            NewMembers.Clear();
             ResetView();
         }
 
@@ -97,6 +93,28 @@ namespace CK3TabletopMod
             internal int Members, Adults;
         }
 
+        // setReligion updates the actor immediately, but the religion's unit list
+        // can stay stale while paused. Read the registry without forcing an engine
+        // update. A visible page asks for one faith, an annual tick shares one pass.
+        private static Dictionary<Religion, List<Actor>> DirtyMembers(Religion only)
+        {
+            var groups = new Dictionary<Religion, List<Actor>>();
+            foreach (Actor person in World.world.units)
+            {
+                Religion faith = person?.religion;
+                if (faith == null || (only == null ? !faith.isDirtyUnits() : faith != only) || !person.isAlive())
+                    continue;
+                List<Actor> members;
+                if (!groups.TryGetValue(faith, out members))
+                {
+                    members = new List<Actor>((faith.units?.Count ?? 0) + 4);
+                    groups.Add(faith, members);
+                }
+                members.Add(person);
+            }
+            return groups;
+        }
+
         // The engine's list of religion.cities only contains dominant faiths.
         // Group living people by residence so that minorities have their own congregations too.
         private sealed class Census
@@ -108,25 +126,20 @@ namespace CK3TabletopMod
             internal readonly Actor Head, Celebrant;
             internal int Members, FreeAdults;
 
-            internal Census(Religion religion, WanguoReligionRecord rec, int year)
+            internal Census(Religion religion, WanguoReligionRecord rec, int year,
+                Dictionary<Religion, List<Actor>> dirty = null)
             {
                 Holy = rec.HolyCityId > 0 ? World.world.cities.get(rec.HolyCityId) : null;
-                int count = religion.units == null ? 0 : religion.units.Count;
-                List<long> recent;
-                if (NewMembers.TryGetValue(religion.id, out recent) && !religion.isDirtyUnits())
-                {
-                    NewMembers.Remove(religion.id);
-                    recent = null;
-                }
-                int total = count + (recent == null ? 0 : recent.Count);
+                List<Actor> people = religion.units;
+                if (religion.isDirtyUnits())
+                    (dirty ?? DirtyMembers(religion)).TryGetValue(religion, out people);
+                int count = people == null ? 0 : people.Count;
                 // Rotate the lead worshipper without sorting or drawing from WorldBox's RNG.
                 int start = count == 0 ? 0 : (int)((religion.id % count + (long)year) % count);
-                for (int i = 0; i < total; i++)
+                for (int i = 0; i < count; i++)
                 {
-                    Actor person = i < count ? religion.units[(start + i) % count] :
-                        CK3DynastySystem.TryFindLiveActor(recent[i - count]);
+                    Actor person = people[(start + i) % count];
                     if (!Live(person) || person.religion != religion) continue;
-                    if (i >= count && count > 0 && religion.units.Contains(person)) continue;
                     Members++;
                     if (person.id == rec.HeadActorId && person.isAdult()) Head = person;
                     City city = person.city;
@@ -171,6 +184,7 @@ namespace CK3TabletopMod
         internal static void YearlyTick(int year)
         {
             if (year < 0 || !Ready()) return;
+            Dictionary<Religion, List<Actor>> dirty = null;
             foreach (Religion religion in World.world.religions.list)
             {
                 if (!Live(religion)) continue;
@@ -178,7 +192,8 @@ namespace CK3TabletopMod
                 if (year <= fund.LastYear) continue;
                 WanguoReligionRecord rec = CK3WanguoMetaSystem.GetOrCreateReligion(religion);
                 if (rec == null) continue;
-                var census = new Census(religion, rec, year);
+                if (dirty == null && religion.isDirtyUnits()) dirty = DirtyMembers(null);
+                var census = new Census(religion, rec, year, dirty);
                 long seat = Live(census.Holy) ? census.Holy.id : 0;
                 bool changed = fund.LastYear >= 0 && (seat != fund.HolyCity || fund.State != census.State);
                 Actor singer = census.Celebrant;
@@ -197,11 +212,7 @@ namespace CK3TabletopMod
             var retired = new List<long>();
             foreach (long id in ledger.Accounts.Keys)
                 if (!Live(World.world.religions.get(id))) retired.Add(id);
-            foreach (long id in retired)
-            {
-                ledger.Accounts.Remove(id);
-                NewMembers.Remove(id);
-            }
+            foreach (long id in retired) ledger.Accounts.Remove(id);
             retired.Clear();
             foreach (var pair in ledger.Patrons)
                 if (pair.Value < year) retired.Add(pair.Key);
@@ -269,7 +280,8 @@ namespace CK3TabletopMod
                 if (rite == Rite.Alms && Unrest == 0 && People.Count == 0)
                     Block = "城中安定，也没有需要救治的人。";
                 if (rite == Rite.Sermon && People.Count == 0)
-                    Block = "暂无可入教的同物种成年平民。须有高级记忆、文化允许入教，且未信教、未被收藏。";
+                    Block = "暂无可入教的同物种成年平民。须有高级记忆、文化允许入教，且未信教、未被收藏。" +
+                        (customs.KinOnly ? " 唯限本族，仅限与讲者同文化者。" : "");
             }
         }
 
@@ -434,15 +446,12 @@ namespace CK3TabletopMod
 
             bool taught = CanLearn(town.Guide);
             if (taught) town.Guide.addExperience(PreacherXp);
-            var joined = new List<long>(plan.People.Count);
             foreach (Actor p in plan.People)
             {
                 if (p.religion != null || !p.tryToConvertToReligion(religion) || p.religion != religion) continue;
-                joined.Add(p.id);
                 names.Add(Folio.Short(p.getName(), 7));
             }
-            int converts = joined.Count;
-            if (converts > 0) NewMembers[religion.id] = joined;
+            int converts = names.Count;
             int afterTalk = customs.UnrestAfter(rite, plan.Unrest, converts);
             CK3UprisingEventSystem.AdjustCityUnrest(town.City, afterTalk - plan.Unrest);
             return origin + "有 " + plan.People.Count + " 人听讲，" +
