@@ -149,6 +149,8 @@ namespace CK3TabletopMod
             ActiveCrisis = null;
             Blocs.Clear();
             SilkNodes.Clear();
+            silkMap = null;
+            silkStore = null;
             Hostages.Clear();
             WonderCityCapBonusByKingdom.Clear();
             WonderNameByCityId.Clear();
@@ -243,31 +245,7 @@ namespace CK3TabletopMod
             }
 
             // 3. Silk Road Nodes
-            string rawSr;
-            cd.get(KeySilkRoad, out rawSr, string.Empty);
-            if (!string.IsNullOrEmpty(rawSr))
-            {
-                string[] parts = rawSr.Split(';');
-                for (int i = 0; i < parts.Length; i++)
-                {
-                    if (string.IsNullOrEmpty(parts[i])) continue;
-                    string[] f = parts[i].Split('|');
-                    if (f.Length < 5) continue;
-                    int idx, pros, dis;
-                    long cityId;
-                    if (!int.TryParse(f[0], out idx) || !long.TryParse(f[2], out cityId)) continue;
-                    int.TryParse(f[3], out pros);
-                    int.TryParse(f[4], out dis);
-                    SilkNodes.Add(new SilkRoadNode
-                    {
-                        Index = idx,
-                        NameZh = f[1],
-                        CityId = cityId,
-                        Prosperity = Mathf.Clamp(pros, 0, 100),
-                        Disrupted = dis != 0
-                    });
-                }
-            }
+            BindSilkRoad(World.world.map_stats);
 
             // 4. Hostages
             string rawHo;
@@ -340,23 +318,7 @@ namespace CK3TabletopMod
             }
 
             // 3. Silk Road
-            if (SilkNodes.Count == 0) cd.set(KeySilkRoad, string.Empty);
-            else
-            {
-                StringBuilder sb = new StringBuilder(192);
-                for (int i = 0; i < SilkNodes.Count; i++)
-                {
-                    SilkRoadNode n = SilkNodes[i];
-                    if (n == null) continue;
-                    if (sb.Length > 0) sb.Append(';');
-                    sb.Append(n.Index).Append('|')
-                      .Append(San(n.NameZh)).Append('|')
-                      .Append(n.CityId).Append('|')
-                      .Append(n.Prosperity).Append('|')
-                      .Append(n.Disrupted ? 1 : 0);
-                }
-                cd.set(KeySilkRoad, sb.ToString());
-            }
+            SaveSilkRoad(World.world.map_stats);
 
             // 4. Hostages
             if (Hostages.Count == 0) cd.set(KeyHostages, string.Empty);
@@ -1021,8 +983,78 @@ namespace CK3TabletopMod
         // 4. Eurasia Silk Road Trade Nodes (欧亚丝路商道)
         // =====================================================================
 
+        private static MapStats silkMap;
+        private static SaveCustomData silkStore;
+
+        // Loading can replace custom_data on the same MapStats object. Keep
+        // newly generated hubs when a blank world's first store is allocated.
+        private static void BindSilkRoad(MapStats map)
+        {
+            SaveCustomData cd = map.custom_data;
+            if (ReferenceEquals(silkMap, map) && ReferenceEquals(silkStore, cd)) return;
+            string rawSr = string.Empty;
+            if (cd != null) cd.get(KeySilkRoad, out rawSr, string.Empty);
+            bool firstStore = ReferenceEquals(silkMap, map) && silkStore == null && string.IsNullOrEmpty(rawSr);
+            silkMap = map;
+            silkStore = cd;
+            if (firstStore) return;
+            SilkNodes.Clear();
+            SilkNodeByCityId.Clear();
+            if (!string.IsNullOrEmpty(rawSr))
+            {
+                string[] parts = rawSr.Split(';');
+                for (int i = 0; i < parts.Length; i++)
+                {
+                    if (string.IsNullOrEmpty(parts[i])) continue;
+                    string[] f = parts[i].Split('|');
+                    if (f.Length < 5) continue;
+                    int idx, pros, dis;
+                    long cityId;
+                    if (!int.TryParse(f[0], out idx) || !long.TryParse(f[2], out cityId) || cityId <= 0 ||
+                        SilkNodes.Exists(n => n.CityId == cityId)) continue;
+                    int.TryParse(f[3], out pros);
+                    int.TryParse(f[4], out dis);
+                    SilkNodes.Add(new SilkRoadNode
+                    {
+                        Index = idx,
+                        NameZh = f[1],
+                        CityId = cityId,
+                        Prosperity = Mathf.Clamp(pros, 0, 100),
+                        Disrupted = dis != 0
+                    });
+                }
+            }
+        }
+
+        private static void SaveSilkRoad(MapStats map)
+        {
+            if (!ReferenceEquals(silkMap, map) || (silkStore != null && !ReferenceEquals(silkStore, map.custom_data))) return;
+            if (map.custom_data == null) map.custom_data = new SaveCustomData();
+            BindSilkRoad(map);
+            SaveCustomData cd = silkStore;
+            if (SilkNodes.Count == 0) cd.set(KeySilkRoad, string.Empty);
+            else
+            {
+                StringBuilder sb = new StringBuilder(192);
+                for (int i = 0; i < SilkNodes.Count; i++)
+                {
+                    SilkRoadNode n = SilkNodes[i];
+                    if (n == null) continue;
+                    if (sb.Length > 0) sb.Append(';');
+                    sb.Append(n.Index).Append('|')
+                      .Append(San(n.NameZh)).Append('|')
+                      .Append(n.CityId).Append('|')
+                      .Append(n.Prosperity).Append('|')
+                      .Append(n.Disrupted ? 1 : 0);
+                }
+                cd.set(KeySilkRoad, sb.ToString());
+            }
+        }
+
         public static List<SilkRoadNode> GetSilkRoadNodes()
         {
+            if (SmoothLoader.isLoading() || World.world == null || World.world.map_stats == null)
+                return new List<SilkRoadNode>();
             EnsureLoaded();
             // Refresh controller, war status and hub positions without rebuilding
             // the unrelated wonder cache on every culture or court preview.
@@ -1030,44 +1062,146 @@ namespace CK3TabletopMod
             return new List<SilkRoadNode>(SilkNodes);
         }
 
+        private static bool SilkReady()
+        {
+            return TabletopConfig.Enabled && TabletopConfig.EnableInstitutions && CK3InstitutionSystem.Ready &&
+                !SmoothLoader.isLoading() && !CK3MapReplaySystem.IsReplaying && World.world != null &&
+                World.world.map_stats != null && World.world.cities != null && World.world.cities.list != null;
+        }
+
+        // Both windows quote the same purse, station and pre-investment prosperity.
+        // A UI callback cannot transfer its order to a successor or another map.
+        internal sealed class SilkInvestment
+        {
+            private const int Cost = 25;
+            private readonly Kingdom realm;
+            private readonly Actor ruler;
+            private readonly City city;
+            private readonly SilkRoadNode node;
+            private readonly MapStats map;
+            private readonly SaveCustomData store;
+            private readonly ActorData purse;
+            private readonly int year, before, after;
+            private readonly long signerId, realmId, cityId;
+            private readonly bool lord;
+            private bool used;
+            internal readonly bool CanInvest;
+            internal readonly string Label, Preview;
+
+            internal SilkInvestment(Kingdom focus, SilkRoadNode station)
+            {
+                realm = focus;
+                node = station;
+                lord = CK3LordPlaySystem.IsActive;
+                if (SilkReady() && node != null && CK3CourtAuthority.Live(realm))
+                {
+                    map = World.world.map_stats;
+                    store = map.custom_data;
+                    year = Date.getCurrentYear();
+                    realmId = realm.id;
+                    ruler = CK3CourtAuthority.Ruler(realm);
+                    signerId = ruler != null ? ruler.id : 0;
+                    purse = ruler?.data;
+                    cityId = node.CityId;
+                    city = World.world.cities.get(cityId);
+                    before = node.Prosperity;
+                    after = Math.Min(100, before + 22);
+                }
+                string reason = Blocked(false);
+                CanInvest = reason == null;
+                Label = reason ?? string.Format(CK3InstitutionSystem.L("护商 −{0}金", "Invest −{0}g"), Cost);
+                Preview = reason ?? string.Format(CK3InstitutionSystem.L(
+                    "繁荣 {0}% → {1}%    和平次年收入 {2} → {3} 金", "Prosperity {0}% → {1}%   Next peaceful year {2} → {3}g"),
+                    before, after, CalcSilkGold(NextSilkProsperity(before, false), false),
+                    CalcSilkGold(NextSilkProsperity(after, false), false));
+            }
+
+            private string Blocked(bool paid)
+            {
+                if (map == null || !SilkReady() || !ReferenceEquals(map, World.world.map_stats) ||
+                    !ReferenceEquals(store, map.custom_data) || !ReferenceEquals(map, silkMap) ||
+                    !ReferenceEquals(store, silkStore) || year != Date.getCurrentYear() ||
+                    lord != CK3LordPlaySystem.IsActive || !CK3CourtAuthority.Live(realm) || realm.id != realmId ||
+                    !SilkNodeByCityId.TryGetValue(cityId, out SilkRoadNode active) || active != node ||
+                    node.CityId != cityId || node.Prosperity != before || !LiveSilkCity(city) || city.id != cityId)
+                    return CK3InstitutionSystem.L("请重查驿站", "Refresh hub");
+                if (city.kingdom != realm || node.ControllerKingdomId != realmId)
+                    return CK3InstitutionSystem.L("非本国驿站", "Foreign hub");
+                if (ruler == null || CK3CourtAuthority.Ruler(realm) != ruler || ruler.id != signerId || ruler.data != purse ||
+                    !CK3CourtAuthority.CanSign(realm, ruler))
+                    return CK3InstitutionSystem.L("须本国君主", "Ruler only");
+                if (node.Disrupted || realm.hasEnemies() || CK3WarSystem.IsCityOccupied(city))
+                    return CK3InstitutionSystem.L("战乱停运", "War closure");
+                if (before >= 100) return CK3InstitutionSystem.L("繁荣已满", "At maximum");
+                if (!paid && ruler.money < Cost) return string.Format(CK3InstitutionSystem.L("需 {0} 金", "Need {0}g"), Cost);
+                if (ruler.current_tile?.zone == null) return CK3InstitutionSystem.L("君主暂离", "Ruler away");
+                return null;
+            }
+
+            internal bool TryCommit(out string msg)
+            {
+                msg = CK3InstitutionSystem.L("驿站或君主已变，未扣款。", "Order changed. No charge.");
+                if (used) return false;
+                used = true;
+                string reason = CanInvest ? Blocked(false) : Label;
+                if (reason != null) { msg = reason; return false; }
+                if (!CK3CourtFunds.Settle(ruler, -Cost, () =>
+                {
+                    // Native spending runs money effects. Recheck the live route
+                    // before accepting the debit, including a newly declared war.
+                    if (Blocked(true) != null) return false;
+                    node.Prosperity = after;
+                    node.GoldPerYear = CalcSilkGold(after, false);
+                    return true;
+                })) return false;
+                SaveSilkRoad(map);
+                CK3InstitutionSystem.NotifyExternalStateChanged();
+                msg = string.Format(CK3InstitutionSystem.L("「{0}」修驿耗资 {1} 金。{2}", "Invested {1}g at {0}. {2}"),
+                    node.CityName, Cost, Preview);
+                return true;
+            }
+        }
+
         public static bool TryInvestSilkRoadNode(Kingdom k, long cityId, out string msg)
         {
-            msg = string.Empty;
-            if (k == null || !k.isAlive()) { msg = CK3InstitutionSystem.L("国家无效。", "Invalid kingdom."); return false; }
+            msg = CK3InstitutionSystem.L("未找到可用的丝路驿站。", "No available Silk Road hub.");
+            if (!SilkReady() || !CK3CourtAuthority.Live(k)) return false;
             EnsureLoaded();
-            RefreshWonderAndSilkCaches();
+            EnsureSilkRoadNodesPopulated();
+            return SilkNodeByCityId.TryGetValue(cityId, out SilkRoadNode node) &&
+                new SilkInvestment(k, node).TryCommit(out msg);
+        }
 
-            SilkRoadNode target = null;
-            for (int i = 0; i < SilkNodes.Count; i++)
+        private static bool LiveSilkCity(City city)
+        {
+            return city != null && city.data != null && city.id > 0 && city.isAlive() && !city.isRekt() &&
+                World.world.cities.get(city.id) == city;
+        }
+
+        private static int NextSilkProsperity(int prosperity, bool disrupted)
+        {
+            return Mathf.Clamp(prosperity + (disrupted ? -18 : 8), 0, 100);
+        }
+
+        private static void ApplySilkRoadIncome()
+        {
+            if (!SilkReady()) return;
+            foreach (SilkRoadNode node in SilkNodes)
             {
-                if (SilkNodes[i] != null && SilkNodes[i].CityId == cityId) { target = SilkNodes[i]; break; }
+                if (node == null) continue;
+                City city = World.world.cities.get(node.CityId);
+                if (!LiveSilkCity(city)) continue;
+                Kingdom owner = city.kingdom;
+                node.Disrupted = !CK3CourtAuthority.Live(owner) || owner.hasEnemies() || CK3WarSystem.IsCityOccupied(city);
+                node.Prosperity = NextSilkProsperity(node.Prosperity, node.Disrupted);
+                node.GoldPerYear = CalcSilkGold(node.Prosperity, node.Disrupted);
+                if (node.Disrupted) continue;
+                // Regular trade is credited to every registered monarch, including
+                // AI realms, without triggering native money effects across the map.
+                Actor ruler = CK3CourtAuthority.Ruler(owner);
+                if (ruler != null && ruler.money >= 0 && ruler.money < 99999)
+                    ruler.data.money = Math.Min(99999, ruler.money + node.GoldPerYear);
             }
-            if (target == null) { msg = CK3InstitutionSystem.L("未找到对应丝路商道重镇。", "Silk Road node not found."); return false; }
-            if (target.ControllerKingdomId != k.id)
-            {
-                msg = CK3InstitutionSystem.L("仅可对本国实控的丝路重镇兴修驿站护商。", "You must control this Silk Road node to invest.");
-                return false;
-            }
-
-            const int cost = 25;
-            Actor ruler = k.hasKing() && k.king != null && k.king.isAlive() ? k.king : null;
-            if (ruler != null && ruler.money < cost)
-            {
-                msg = string.Format(CK3InstitutionSystem.L("君主私库不足（兴修驿站护商需 {0} 金，现有 {1} 金）。", "Need {0}g to invest in Silk Road (have {1}g)."), cost, ruler.money);
-                return false;
-            }
-            if (ruler != null) ruler.addLoot(-cost);
-
-            target.Prosperity = Math.Min(100, target.Prosperity + 22);
-            target.Disrupted = false;
-            target.GoldPerYear = CalcSilkGold(target.Prosperity, false);
-            FlushToMapStats();
-            CK3InstitutionSystem.NotifyExternalStateChanged();
-
-            msg = string.Format(CK3InstitutionSystem.L("🐫 兴修驿站护商（-25 金）：「{0}」繁荣度跃升至 {1}%（年岁入 +{2} 金）！",
-                "Invested in Silk Road hub {0} (-25g): Prosperity {1}% (+{2}g/yr)!"),
-                target.CityName, target.Prosperity, target.GoldPerYear);
-            return true;
         }
 
         private static int CalcSilkGold(int prosperity, bool disrupted)
@@ -1078,13 +1212,15 @@ namespace CK3TabletopMod
 
         private static void EnsureSilkRoadNodesPopulated()
         {
-            if (World.world == null || World.world.cities == null || World.world.cities.list == null) return;
+            if (SmoothLoader.isLoading() || World.world == null || World.world.map_stats == null ||
+                World.world.cities == null || World.world.cities.list == null) return;
+            BindSilkRoad(World.world.map_stats);
             // Prune dead cities from existing SilkNodes
             for (int i = SilkNodes.Count - 1; i >= 0; i--)
             {
                 SilkRoadNode n = SilkNodes[i];
                 City c = n != null ? World.world.cities.get(n.CityId) : null;
-                if (n == null || c == null || !c.isAlive()) SilkNodes.RemoveAt(i);
+                if (!LiveSilkCity(c) || c.id != n.CityId) SilkNodes.RemoveAt(i);
             }
 
             // Auto-select 6..8 geographically distributed hub cities across East-West axis if empty or depleted
@@ -1095,7 +1231,7 @@ namespace CK3TabletopMod
                 for (int i = 0; i < all.Count; i++)
                 {
                     City c = all[i];
-                    if (c == null || !c.isAlive() || c.kingdom == null || !c.kingdom.isCiv() || c.kingdom.wild) continue;
+                    if (!LiveSilkCity(c) || !CK3CourtAuthority.Live(c.kingdom)) continue;
                     civCities.Add(c);
                 }
                 if (civCities.Count > 0)
@@ -1132,12 +1268,12 @@ namespace CK3TabletopMod
             {
                 SilkRoadNode n = SilkNodes[i];
                 City c = World.world.cities.get(n.CityId);
-                if (c == null || !c.isAlive()) continue;
+                if (!LiveSilkCity(c)) continue;
                 n.Index = i;
                 n.CityName = c.name ?? n.NameZh;
                 n.WorldX = c.city_center.x;
                 n.WorldY = c.city_center.y;
-                if (c.kingdom != null && c.kingdom.isAlive())
+                if (CK3CourtAuthority.Live(c.kingdom))
                 {
                     n.ControllerKingdomId = c.kingdom.id;
                     n.ControllerName = c.kingdom.name ?? string.Empty;
@@ -1499,25 +1635,7 @@ namespace CK3TabletopMod
             ApplyYearlyWonderBonuses();
 
             // 2. Silk Road yearly prosperity & gold income
-            for (int i = 0; i < SilkNodes.Count; i++)
-            {
-                SilkRoadNode n = SilkNodes[i];
-                if (n == null) continue;
-                if (n.Disrupted)
-                {
-                    n.Prosperity = Math.Max(0, n.Prosperity - 18);
-                }
-                else
-                {
-                    n.Prosperity = Math.Min(100, n.Prosperity + 8);
-                    n.GoldPerYear = CalcSilkGold(n.Prosperity, false);
-                    Kingdom ctrl = World.world.kingdoms.get(n.ControllerKingdomId);
-                    if (ctrl != null && ctrl.isAlive() && ctrl.hasKing() && ctrl.king != null && ctrl.king.isAlive())
-                    {
-                        ctrl.king.addLoot(n.GoldPerYear);
-                    }
-                }
-            }
+            ApplySilkRoadIncome();
 
             // 3. Diplomatic Crisis escalation / deadline resolution / natural low-chance spark
             if (ActiveCrisis != null)

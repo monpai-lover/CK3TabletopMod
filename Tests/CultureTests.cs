@@ -7,6 +7,25 @@ namespace CK3TabletopMod
 {
     internal static class CultureTests
     {
+        private static void SilkStations()
+        {
+            foreach (int a in new[] { -1, 0, 18, 39, 40, 41, 60, 79, 80, 81, 99, 100, 101 })
+            foreach (int b in new[] { 0, 39, 40, 72, 79, 80, 100 })
+            {
+                int rate = SilkRate(System.Math.Min(a, b));
+                int next = SilkGoal(a, b);
+                Check.Equal(a >= 80 && b >= 80 ? 8 : a >= 40 && b >= 40 ? 7 : 6, rate,
+                    "Both trading stations need to qualify");
+                Check.Equal(next, SilkGoal(b, a), "Either city may be the weaker endpoint");
+                if (next == 0) Check.Equal(8, rate, "Only maximum prosperity skips the target");
+                else
+                {
+                    Check.Equal(rate, SilkRate(next - 1), "No gain before the displayed threshold");
+                    Check.Equal(rate + 1, SilkRate(next), "Endpoint prompt matches annual simulation");
+                }
+            }
+        }
+
         private static void CivicIntegration()
         {
             var basic = Integration.Annual(Integration.Integrate, false, false, false, 59, false, false);
@@ -121,6 +140,7 @@ namespace CK3TabletopMod
         {
             CivicIntegration();
             MarriageDecree();
+            SilkStations();
             PolicyPreviews();
             var native = new[] { "丝路行商", "水利农耕" };
             var source = new Town { Id = long.MaxValue, Realm = 2, Culture = 12, Traditions = native, Merchant = true };

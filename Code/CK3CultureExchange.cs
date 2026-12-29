@@ -133,6 +133,13 @@ namespace CK3TabletopMod
 
             internal Network() { Refresh(); }
 
+            internal int StationProsperity(long city)
+            {
+                foreach (SilkRoadNode stop in silk)
+                    if (stop.CityId == city && !stop.Disrupted) return Math.Min(100, Math.Max(0, stop.Prosperity));
+                return -1;
+            }
+
             internal void Refresh()
             {
                 towns.Clear();

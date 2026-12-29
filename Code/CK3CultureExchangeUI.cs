@@ -172,7 +172,7 @@ namespace CK3TabletopMod
 
             City target = World.world.cities.get(selectedTown);
             if (!ValidCity(target)) return;
-            ShowRoute(parent, shown, target, index + 1, routes.Count, view);
+            ShowRoute(parent, shown, target, index + 1, routes.Count, view, network);
             if (outgoing)
             {
                 var links = Native.CreateHRow(parent, 3f);
@@ -368,7 +368,36 @@ namespace CK3TabletopMod
             return note.ToString();
         }
 
-        private static void ShowRoute(Transform parent, Route route, City target, int index, int count, View view)
+        private static void ShowStations(Transform parent, Lesson lesson, View view, Network network)
+        {
+            int source = network.StationProsperity(lesson.Teacher);
+            int destination = network.StationProsperity(lesson.Town);
+            if (source < 0 || destination < 0) return;
+            int threshold = SilkGoal(source, destination);
+            Folio.Body(parent, threshold == 0 ? "两站繁荣均达 80%，丝路传习已获最高加成。" :
+                "两站繁荣均达 " + threshold + "% 时，商队每年可多传 1 点。点站名查看护商费用。", Native.ColGold);
+            var row = Native.CreateHRow(parent, 5f);
+            void Station(long id, int prosperity)
+            {
+                City city = World.world.cities.get(id);
+                if (!ValidCity(city)) return;
+                Kingdom realm = city.kingdom;
+                long realmId = realm.id;
+                int deficit = threshold - prosperity;
+                Color ink = deficit > 0 ? Native.ColAmber : Folio.Culture;
+                string gap = deficit > 0 ? "  差 " + deficit : "";
+                Folio.Choice(row, CityName(id, 6) + "驿  " + prosperity + "%" + gap + "  →", ink, view.Bind(() =>
+                {
+                    if (ValidCity(city) && city.id == id && city.kingdom == realm && realm.id == realmId)
+                        CK3GrandStrategyNativeWindow.Open(realm, CK3GrandStrategyNativeWindow.TabSilkRoad);
+                    else Folio.Toast("驿站归属已变，请重看传习路线。");
+                }));
+            }
+            Station(lesson.Teacher, source);
+            Station(lesson.Town, destination);
+        }
+
+        private static void ShowRoute(Transform parent, Route route, City target, int index, int count, View view, Network network)
         {
             Lesson s = route.Study;
             Color accent = route.Occupied || (!route.Open && !s.Learned) ? Native.ColAmber : Folio.Culture;
@@ -405,6 +434,7 @@ namespace CK3TabletopMod
                 Folio.Body(box, "每年 +" + route.Annual + " 点    预计 " +
                     ((100 - s.Progress + route.Annual - 1) / route.Annual) + " 年立坊", accent, 9);
                 Folio.Body(box, Breakdown(route));
+                if (s.Road == Road.Silk) ShowStations(box, s, view, network);
                 Actor interpreter = route.Interpreter > 0 ? CK3DynastySystem.TryFindLiveActor(route.Interpreter) : null;
                 if (interpreter != null)
                 {

@@ -3878,13 +3878,20 @@ namespace CK3TabletopMod
                     n.NameZh, n.CityName, n.ControllerName, n.GoldPerYear, n.Disrupted ? "<color=#E59A86>[战乱中断]</color>" : "<color=#94C49A>[通畅]</color>"),
                     12, CK3WanguoTheme.ColFg, TextAnchor.MiddleLeft).gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
                 float wx = n.WorldX, wy = n.WorldY;
-                long cityId = n.CityId;
                 if (focus != null && n.ControllerKingdomId == focus.id)
                 {
-                    CreateBtn(nh, "护商(-25金)", 84f, 24f, true, false, () =>
+                    var quote = new CK3GrandStrategyExtras.SilkInvestment(focus, n);
+                    CreateBtn(nh, quote.Label, 100f, 24f, quote.CanInvest, false, () =>
                     {
-                        string m; CK3GrandStrategyExtras.TryInvestSilkRoadNode(focus, cityId, out m); ShowToast(m); RebuildModal();
-                    });
+                        if (!IsOpen || _module != ModGrandStrategy || _subTab != 3 || focus.data == null ||
+                            _focusRealmId != focus.id ||
+                            nh == null || !nh.gameObject.activeInHierarchy) return;
+                        quote.TryCommit(out string message);
+                        ShowToast(message);
+                        RebuildModal();
+                    }).interactable = quote.CanInvest;
+                    if (quote.CanInvest)
+                        CreateText(nc, quote.Preview, 12, CK3WanguoTheme.ColGold, TextAnchor.MiddleLeft);
                 }
                 if (n.ControllerKingdomId > 0L)
                 {

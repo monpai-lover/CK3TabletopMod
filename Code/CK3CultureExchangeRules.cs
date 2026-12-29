@@ -15,6 +15,19 @@ namespace CK3TabletopMod
         internal enum Road { Border, Capital, Silk, Residents }
         internal enum Gift { Wheat, Bread, Peace, Coin, School, Drill, Interpreter }
 
+        // Only the weaker station determines the learning pace. The same cutoffs
+        // drive the annual simulation and the two endpoints shown on the route.
+        internal static int SilkRate(int prosperity)
+        {
+            return prosperity < 40 ? 6 : prosperity < 80 ? 7 : 8;
+        }
+
+        internal static int SilkGoal(int first, int second)
+        {
+            int rate = SilkRate(Math.Min(first, second));
+            return rate == 8 ? 0 : rate == 7 ? 80 : 40;
+        }
+
         internal static Gift LocalGift(string tradition)
         {
             switch (tradition)
@@ -221,7 +234,7 @@ namespace CK3TabletopMod
                 {
                     TeacherRealm = teacher.Realm, TeacherCulture = teacher.Culture,
                     Interpreter = interpreter, Comprehension = comprehension, Channel = channel,
-                    Base = road == Road.Capital ? 4 : road == Road.Silk ? 6 + Math.Min(2, Math.Max(0, prosperity / 40)) : 5,
+                    Base = road == Road.Capital ? 4 : road == Road.Silk ? SilkRate(prosperity) : 5,
                     Speech = comprehension >= 65 ? 2 : comprehension >= 35 ? 1 : 0,
                     Merchant = teacher.Merchant, Academy = target.Academy, Unrest = target.Restless,
                     Focused = Current.Focused, Policy = target.PolicyBonus,

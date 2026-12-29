@@ -761,8 +761,11 @@ namespace CK3TabletopMod
         // 页签 3：丝路商道 + 地图模式快捷切换
         // =========================================================================
 
+        private static int _silkRevision;
+
         private static void BuildSilkRoadTab(Kingdom focus)
         {
+            int revision = ++_silkRevision;
             // 顶部地图模式快捷切换栏
             RectTransform mapModeBox = CK3WanguoTheme.CreateWanguoBox(_contentRoot, 5, 3f);
             CreateSectionHeading(mapModeBox, CK3InstitutionSystem.L("■ 战略地图图层一键切换", "■ Strategic Map Overlays"));
@@ -802,7 +805,7 @@ namespace CK3TabletopMod
             CK3WanguoTheme.CreateWanguoScrollBanner(
                 box,
                 string.Format("欧亚丝路 · 商道重镇（{0} 站）", nodes != null ? nodes.Count : 0),
-                CK3InstitutionSystem.L("和平年增繁荣创收 · 战火阻断收益 · 可耗 25 金兴修驿站护商", "Peace grows trade; war disrupts nodes"));
+                CK3InstitutionSystem.L("战时停运 · 相邻两站繁荣均达 40% 或 80%，传习每年多 1 或 2 点", "War closes hubs. Both neighbors at 40% / 80% grant +1 / +2 study"));
             CK3WanguoTheme.CreateFadingRule(box);
 
             if (nodes == null || nodes.Count == 0)
@@ -816,7 +819,7 @@ namespace CK3TabletopMod
                 return;
             }
 
-            Kingdom capturedFocus = focus;
+            Kingdom capturedFocus = CK3CourtAuthority.Live(focus) ? focus : null;
             for (int i = 0; i < nodes.Count; i++)
             {
                 SilkRoadNode n = nodes[i];
@@ -858,25 +861,21 @@ namespace CK3TabletopMod
                     Mathf.Clamp01(n.Prosperity / 100f),
                     barCol);
 
-                if (capturedFocus != null && n.CityId > 0L)
+                if (ownedByFocus)
                 {
-                    long cityId = n.CityId;
-                    string investLabel = ownedByFocus
-                        ? CK3InstitutionSystem.L("🐪 护商修驿 (-25金 · 繁荣+22)", "Invest Trade (-25g)")
-                        : CK3InstitutionSystem.L("🐪 资助护商 (-25金 · 繁荣+22)", "Fund Caravan (-25g)");
-                    CK3DeJureNativeWindow.CreateButton(
-                        card,
-                        investLabel,
-                        0f,
-                        14f,
-                        () =>
-                        {
-                            string msg;
-                            CK3GrandStrategyExtras.TryInvestSilkRoadNode(capturedFocus, cityId, out msg);
-                            ShowToast(msg);
-                            OpenAndRefresh(false);
-                        },
-                        true);
+                    var quote = new CK3GrandStrategyExtras.SilkInvestment(capturedFocus, n);
+                    string label = quote.CanInvest ? quote.Label + "  ·  " + quote.Preview : quote.Label;
+                    Button invest = CK3DeJureNativeWindow.CreateButton(card, label, 0f, 16f, () =>
+                    {
+                        if (!quote.CanInvest || !IsOpen || SmoothLoader.isLoading() || CK3MapReplaySystem.IsReplaying ||
+                            _activeTab != TabSilkRoad || revision != _silkRevision ||
+                            card == null || !card.gameObject.activeInHierarchy || ResolveFocusKingdom() != capturedFocus) return;
+                        quote.TryCommit(out string msg);
+                        if (!IsOpen || revision != _silkRevision || ResolveFocusKingdom() != capturedFocus) return;
+                        ShowToast(msg);
+                        OpenAndRefresh(false);
+                    }, true);
+                    invest.interactable = quote.CanInvest;
                 }
             }
         }
