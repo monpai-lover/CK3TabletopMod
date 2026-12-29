@@ -1,0 +1,126 @@
+using System;
+using System.Collections.Generic;
+using CK3HandleTests;
+using Entry = CK3HandleTests.ResidentWorld.Resident;
+using Town = CK3HandleTests.ResidentWorld.Town;
+
+namespace CK3HandleTests
+{
+    internal sealed class ActorData { internal int Tag; }
+    internal static partial class ResidentWorld
+    {
+        internal sealed class Town {}
+        internal sealed class Trip {}
+    }
+    public static class HandleCheck
+    {
+        public static string Check()
+        {
+            var a=new Town();
+            var b=new Town();
+            var full=new ActorData{Tag=47};
+            var street=new ResidentWorld.Trip();
+            const int n=1048576;
+            var rows=new Entry[n];
+            Entry.ResetPages();
+            long before=GC.GetAllocatedBytesForCurrentThread();
+            for(int i=0;i<n;i++)
+            {
+                var v=Entry.Create(a,i,full,i%5==0,i%7==0);
+                v.Full=null;
+                if(i>0)
+                {
+                    v.PrevAt=rows[i-1];
+                    rows[i-1].NextAt=v;
+                }
+                rows[i]=v;
+            }
+            long allocated=GC.GetAllocatedBytesForCurrentThread()-before;
+            if(allocated>n*42L)
+                throw new Exception("Exceeded compact storage: "+allocated+" B for "+n+" residents");
+            if(!typeof(Entry).IsValueType || System.Runtime.CompilerServices.RuntimeHelpers.IsReferenceOrContainsReferences<Entry>())
+                throw new Exception("Resident handles must not hold references");
+            for(int i=0;i<n;i++)
+            {
+                var v=rows[i];
+                if(v.Index!=i || v.Full!=null || v.Home!=a || v.Child!=(i%5==0) || v.Hungry!=(i%7==0) ||
+                   v.PlaceId!=-2 || v.Journey!=null || v.FireAfter!=0) throw new Exception("Bad import "+i);
+                if(i>0 && v.PrevAt!=rows[i-1] || i<n-1 && v.NextAt!=rows[i+1])
+                    throw new Exception("Broken chain "+i);
+                if(i%3==0)v.Home=b;
+                if(i%113==0)v.Journey=street;
+                if(i%39==0)v.FireAfter=73.5;
+                if(i%51==0)v.Full=full;
+            }
+            for(int i=0;i<n;i++)
+            {
+                var v=rows[i];
+                var walking=v.Follows(street,out var home,out bool young);
+                if(walking!=(i%113==0) || (walking && (home!=v.Home || young!=v.Child)) ||
+                    (!walking && (home!=null || young)))throw new Exception("Trip association or migration");
+                if(v.Home!=(i%3==0 ? b : a) || v.Journey!=(i%113==0 ? street : null) ||
+                    v.FireAfter!=(i%39==0 ? 73.5 : 0) || v.Full!=(i%51==0 ? full : null))
+                    throw new Exception("Crossed record boundary "+i);
+                if(i%2==0)
+                {
+                    v.NextHere=rows[i+1];
+                    v.Retire();
+                    if(v.Follows(street,out _,out _)) throw new Exception("Removed resident is still walking");
+                    if(v.Index!=-1 || v.Journey!=null || v.NextHere!=rows[i+1]) throw new Exception("Lost same-tick victim");
+                }
+            }
+            Entry.Advance();
+            var next=Entry.Create(b,5,full,false,true);
+            if(rows[0].Full!=full || rows[0].NextHere!=rows[1] || next==rows[0])throw new Exception("Handoff invalidated early");
+            Entry.Advance();
+            int high=Entry.Allocated;
+            for(int i=0;i<n;i+=2)
+            {
+                var v=Entry.Create(b,i,null,false,false);
+                if(!v.NextAt.Empty || !v.PrevAt.Empty || v.Journey!=null || v.FireAfter!=0 ||
+                    !v.NextHere.Empty || v.Index!=i || v.Home!=b || v.Full!=null)
+                    throw new Exception("Recycled state leak");
+                v.Journey=street;
+                if(!v.Follows(street,out Town moved,out bool child) || moved!=b || child)
+                    throw new Exception("New occupant has lost the street");
+                if(rows[(n-2)-i].Follows(street,out _,out _))throw new Exception("Stale walk after reuse");
+                v.Journey=null;
+            }
+            if(Entry.Allocated!=high)throw new Exception("Retired slots not reused");
+            // A sparsely materialized page may later become densely populated.
+            // Replacing or releasing a neighbour must not touch the first record.
+            for(int page=0;page<n;page+=1024)
+            {
+                int start=page+1;
+                var left=rows[start];
+                var right=rows[start+2];
+                var first=new ActorData{Tag=page};
+                var second=new ActorData{Tag=-page-1};
+                left.Full=first;
+                right.Full=second;
+                left.Full=null;
+                if(right.Full!=second || left.Full!=null)throw new Exception("Neighbour cleared");
+                left.Full=first;
+                if(left.Full!=first || right.Full!=second)throw new Exception("Neighbour overwritten");
+            }
+            int rejected=0;
+            for(int i=0;i<n;i+=2)
+            {
+                if(rows[i].Index!=-1 || rows[i].Journey!=null || rows[i+1].Index!=i+1)
+                    throw new Exception("Stale pedestrian saw replacement");
+                if(i%4096==0)
+                {
+                    try{rows[i].Child=true;}
+                    catch(InvalidOperationException){rejected++;}
+                }
+            }
+            if(rejected!=n/4096)throw new Exception("Stale write changed a replacement");
+            Entry.ResetPages();
+            if(next.Index!=-1 || next.Journey!=null || Entry.Allocated!=0)throw new Exception("World unload retained records");
+            var fresh=Entry.Create(a,0,null,false,false);
+            if(fresh==rows[0] || rows[0].Index!=-1)throw new Exception("Handle escaped a previous save");
+            Entry.ResetPages();
+            return "PASS "+n+" handles, migration, held links, 524288 renewals, stale access; "+allocated+" bytes";
+        }
+    }
+}

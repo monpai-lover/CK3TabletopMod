@@ -1,0 +1,1376 @@
+// Tiny model of the fields accessed by ResidentStorage. The integration
+// test also compares the game's real ActorData against its own JSON.
+using System;
+using System.Collections.Generic;
+using CK3TabletopMod;
+#pragma warning disable CS0649
+namespace CK3TabletopMod
+{
+    enum UnitProfession { Unit, King }
+    enum ActorSex { Male, Female }
+    sealed class ActorBag
+    {
+        internal Dictionary<string, ResourceContainer> dict;
+        internal string last_item_to_render;
+    }
+    struct ResourceContainer
+    {
+        public readonly string id;
+        public int amount;
+        public ResourceContainer(string item,int n) { id=item; amount=n; }
+    }
+    sealed class CustomDataContainer<T>
+    {
+        internal Dictionary<string,T> dict = new Dictionary<string,T>();
+    }
+    sealed class ActorData
+    {
+        internal string asset_id="human",name, favorite_food="";
+        internal ActorSex sex;
+        internal UnitProfession profession;
+        internal int x,y,age_overgrowth,health,nutrition,mana,happiness,stamina,food_consumed,
+            head,phenotype_index,phenotype_shade,births,experience,kills,renown,pollen,loot,money,
+            generation=1,level=1;
+        internal long id,cityID,civ_kingdom_id,subspecies,culture,language,religion,lover=-1,
+            name_culture_id=-1,family=-1,parent_id_1=-1,parent_id_2=-1,ancestor_family=-1,
+            best_friend_id=-1,army=-1,plot=-1,clan=-1,transportID=-1,homeBuildingID=-1;
+        internal double created_time,died_time;
+        internal bool from_db,custom_name,favorite;
+        internal List<string> saved_traits;
+        internal ActorBag inventory;
+        internal List<long> saved_items;
+        internal object past_names,custom_data_flags;
+        internal CustomDataContainer<int> custom_data_int;
+        internal CustomDataContainer<long> custom_data_long;
+        internal CustomDataContainer<float> custom_data_float;
+        internal CustomDataContainer<bool> custom_data_bool;
+        internal CustomDataContainer<string> custom_data_string;
+    }
+    sealed class World
+    {
+        internal static World world;
+        internal World subspecies;
+        internal Subspecies get(long id) { return null; }
+    }
+    class FoodStub
+    {
+        internal bool food;
+        internal int restore_nutrition;
+    }
+    class ResourceStub
+    {
+        internal FoodStub meal=new FoodStub();
+        internal int calls;
+        internal FoodStub get(string name) { calls++; return name=="bread"?meal:null; }
+    }
+    static class AssetManager {internal static ResourceStub resources=new ResourceStub();}
+    sealed class Subspecies
+    {
+        internal HashSet<string> diet=new HashSet<string>();
+        internal HashSet<string> getAllowedFoodByDiet(){return diet;}
+        internal float age_adult,nutrition_max;
+        internal bool needs_food;
+        internal Dictionary<string,float> base_stats_meta,base_stats;
+        internal int getMetabolicRate() { return 0; }
+        internal Subspecies getActorAsset() { return this; }
+    }
+    class SimGlobals
+    {
+        internal static SimGlobals m;
+        internal float nutrition_level_hungry,starvation_damage_multiplier;
+    }
+    class WorldTile
+    {
+        internal WorldTile status {get {return this;}}
+        internal int housing_total;
+        internal WorldTile pos;
+        internal int x,y;
+        internal long id;
+    }
+
+    internal static partial class ResidentWorld
+    {
+        internal static long Meals,BagMeals;
+        internal static bool plainCensus=true;
+        internal static readonly List<int> transfers=new List<int>();
+        internal static int simulationEpoch;
+        internal static bool TryQuiet(Town town, ref Vitals body, bool meal, bool annual, bool hunger, int index=-1)
+        {
+            var choice=default(MealChoice);
+            return TryQuiet(town,ref body,meal,annual,hunger,index,ref choice);
+        }
+        internal static bool ageLaw;
+        internal static int settlementMonth;
+        internal static uint Mix(long n) { return (uint)n; }
+        internal sealed partial class Town
+        {
+            internal List<Resident> Members = new List<Resident>();
+            internal WorldTile City = new WorldTile {id=2};
+            internal int Hungry;
+            internal bool Unsettled;
+            internal long Realm=4;
+        }
+        internal sealed class Trip {}
+        internal readonly partial struct Resident
+        {
+            internal void Address() {}
+        }
+    }
+}
+
+public static class StorageTests
+{
+    static ResidentWorld.Resident Add(ResidentWorld.Town home,ActorData a)
+    {
+        var p=ResidentWorld.Resident.Create(home,home.Members.Count,a,false,false);
+        home.Members.Add(p);
+        home.ReserveConditions();
+        p.Pack();
+        return p;
+    }
+
+    static ActorData NewCitizen(int id)
+    {
+        return new ActorData { id=id, cityID=2, civ_kingdom_id=4, name="居民"+id, health=85,
+            experience=12, money=21, loot=3, favorite_food="bread", lover=4,
+            saved_traits=new List<string>{"honest","wise","fire_proof"} };
+    }
+
+    static void CheckReusableRows()
+    {
+        const int count=1048597;
+        var reserve=new ResidentWorld.SavedVitals.Arena(count);
+        var source=new ResidentWorld.Vitals[count+13];
+        for(int i=0;i<source.Length;i++)source[i]=new ResidentWorld.Vitals {
+            Health=-i, Nutrition=int.MaxValue-i, Meals=i*234, StockCount=~i};
+        if(reserve.TryRent(count+1) || reserve.TryRent(-1) || !reserve.TryRent(count) ||
+            reserve.TryRent(1))throw new Exception("vital reservation collision");
+        var buffer=reserve.Data;
+        const int stripes=181;
+        System.Threading.Tasks.Parallel.For(0,stripes,k=>
+        {
+            int a=k*count/stripes,b=(k+1)*count/stripes;
+            ResidentWorld.SavedVitals.Copy(source,a+13,b-a,buffer,a);
+            if(reserve.TryRent(1))throw new Exception("snapshot while rented");
+        });
+        Array.Clear(source,0,source.Length);
+        for(int j=0;j<count;j++)
+        {
+            var v=buffer[j].Expand();
+            int i=j+13;
+            if(v.Health!=-i || v.Nutrition!=int.MaxValue-i || v.Meals!=i*234 || v.StockCount!=~i)
+                throw new Exception("interleaved resident "+i);
+        }
+        reserve.Return();
+        int shorter=count-123;
+        if(!reserve.TryRent(shorter) || !Object.ReferenceEquals(buffer,reserve.Data))
+            throw new Exception("Could not recycle");
+        long start=GC.GetAllocatedBytesForCurrentThread();
+        for(int step=0;step<20;step++)
+        {
+            ResidentWorld.SavedVitals.Copy(source,13,shorter,reserve.Data,0);
+            reserve.Return();
+            if(!reserve.TryRent(shorter))throw new Exception("Lost staging array");
+        }
+        if(GC.GetAllocatedBytesForCurrentThread()-start!=0)throw new Exception("Allocated in warm vital copy");
+        for(int j=0;j<shorter;j++)
+        {
+            var v=buffer[j].Expand();
+            if(v.Health!=0 || v.Nutrition!=0 || v.Meals!=0 || v.StockCount!=0)
+                throw new Exception("reused stale values");
+        }
+        if(buffer[shorter].Expand().Health!=-shorter-13)throw new Exception("overran short lease");
+        reserve.Return();
+        if(!reserve.TryRent(count))throw new Exception("Busy reserve");
+        var kept=reserve.Store(source,13,shorter,47,out int head);
+        var overflow=reserve.Store(source,0,shorter,4096,out int tail);
+        var end=reserve.Store(source,0,22,int.MaxValue,out int zero);
+        if(!Object.ReferenceEquals(kept,buffer) || head!=47 ||
+            Object.ReferenceEquals(overflow,buffer) || overflow.Length!=shorter || tail!=0 ||
+            Object.ReferenceEquals(end,buffer) || end.Length!=22 || zero!=0)
+            throw new Exception("Additional residents must have separate rows");
+        reserve.Return();
+        Console.WriteLine("PASS reusable prefix, independent growth and integer overflow");
+        Console.WriteLine("PASS {0} reusable rows, 181 stripes, 20 shorter snapshots without allocations",count);
+    }
+
+    static void CheckSavedVitals()
+    {
+        const int count=1048579;
+        var src=new ResidentWorld.Vitals[count+31];
+        for(int i=0;i<src.Length;i++)src[i]=new ResidentWorld.Vitals {
+            Health=unchecked(int.MinValue+i),Nutrition=-i,Meals=int.MaxValue-i,StockCount=i^234567,
+            Through=i,BirthMonth=7,ExtraYears=5,Annual=4,Cycle=3,FastFlags=255,Slot=2};
+        var snap=ResidentWorld.SavedVitals.Capture(src,17,count);
+        Array.Clear(src,0,src.Length);
+        if(snap.Length!=count || System.Runtime.InteropServices.Marshal.SizeOf(typeof(ResidentWorld.SavedVitals))!=16)
+            throw new Exception("Unexpected snapshot size");
+        for(int j=0;j<count;j++)
+        {
+            int i=j+17;
+            var restored=snap[j].Expand();
+            if(restored.Health!=int.MinValue+i || restored.Nutrition!=-i || restored.Meals!=int.MaxValue-i ||
+                restored.StockCount!=(i^234567) || restored.Through!=0 || restored.FastFlags!=0)
+                throw new Exception("Save crossed live conditions "+i);
+        }
+        if(ResidentWorld.SavedVitals.Capture(src,src.Length,0).Length!=0)throw new Exception("Empty tail");
+        Console.WriteLine("PASS {0} detached vital rows, 16 bytes, nonzero offset and immutable after source reset",count);
+    }
+
+    static void CheckTableRows()
+    {
+        const int count=8192;
+        var a=new ActorData {
+            custom_data_int=new CustomDataContainer<int>(),
+            custom_data_long=new CustomDataContainer<long>(),
+            custom_data_float=new CustomDataContainer<float>(),
+            custom_data_bool=new CustomDataContainer<bool>(),
+            custom_data_string=new CustomDataContainer<string>()
+        };
+        var rows=new ResidentWorld.Notes[count];
+        for (int i=0;i<7;i++) a.custom_data_int.dict.Add("数"+i,i);
+        a.custom_data_float.dict["q"]=0.125f;
+        a.custom_data_bool.dict.Add("yes",false);
+        a.custom_data_long.dict.Add("owner",1);
+        a.custom_data_string.dict.Add("name",null);
+        ResidentWorld.Notes.Capture(a);
+        long mark=GC.GetAllocatedBytesForCurrentThread();
+        for (int i=0;i<count;i++)
+        {
+            a.custom_data_int.dict["数4"]=-i;
+            a.custom_data_long.dict["owner"]=long.MaxValue-i;
+            a.custom_data_float.dict["q"]=i/16f;
+            a.custom_data_bool.dict["yes"]=(i%3)==2;
+            a.custom_data_string.dict["name"]=i%3==1 ? null : "玉";
+            rows[i]=ResidentWorld.Notes.Capture(a);
+        }
+        long perRecord=(GC.GetAllocatedBytesForCurrentThread()-mark)/count;
+        // Family queries need just one role flag in an extension table.
+        // This is also used when an ancestor dies in a crowded town.
+        rows[0].ReadInt("数4");
+        var beginLookup=GC.GetAllocatedBytesForCurrentThread();
+        for(int i=0;i<count;i++)
+        {
+            if(rows[i].ReadInt("数4")!=-i || rows[i].ReadInt("missing")!=0)
+                throw new Exception("Wrong read-only role value "+i);
+        }
+        long flagAlloc=GC.GetAllocatedBytesForCurrentThread()-beginLookup;
+        if(flagAlloc>256)throw new Exception("Materialized lineage metadata bytes="+flagAlloc);
+        Console.WriteLine("PASS "+(count*2)+" direct role reads, allocated="+flagAlloc);
+        var odd=new ActorData { custom_data_int=new CustomDataContainer<int>() };
+        var extra=new ResidentWorld.Notes[700];
+        for (int j=0;j<extra.Length;j++)
+        {
+            odd.custom_data_int.dict.Clear();
+            odd.custom_data_int.dict.Add("v"+j,j);
+            extra[j]=ResidentWorld.Notes.Capture(odd);
+        }
+        var order=new ActorData { custom_data_int=new CustomDataContainer<int>() };
+        for(int i=6;i>=0;i--) order.custom_data_int.dict.Add("数"+i,i+20);
+        var reversed=ResidentWorld.Notes.Capture(order);
+        ResidentWorld.Notes.Reset();
+        var tmp=new ResidentWorld.Notes.Scratch();
+        for (int i=count-1;i>=0;i--)
+        {
+            ResidentWorld.Notes.Fill(a,rows[i],tmp);
+            if(a.custom_data_int.dict["数4"]!=-i || a.custom_data_long.dict["owner"]!=long.MaxValue-i ||
+               a.custom_data_float.dict["q"]!=i/16f || a.custom_data_bool.dict["yes"]!=((i%3)==2) ||
+               a.custom_data_string.dict["name"]!=(i%3==1 ? null : "玉"))throw new Exception("Row alias at "+i);
+            a.custom_data_int.dict.Clear();
+        }
+        for(int j=0;j<extra.Length;j++)
+        {
+            ResidentWorld.Notes.Fill(a,extra[j],tmp);
+            if(a.custom_data_int.dict["v"+j]!=j || a.custom_data_long!=null || a.custom_data_string!=null)
+                throw new Exception("Extension layout fallback");
+        }
+        ResidentWorld.Notes.Fill(a,reversed,null);
+        var sequence=string.Join(",",a.custom_data_int.dict.Keys);
+        if(sequence!="数6,数5,数4,数3,数2,数1,数0")throw new Exception("Wrong dictionary order "+sequence);
+        ResidentWorld.Notes.Fill(a,null,tmp);
+        if(a.custom_data_int!=null)throw new Exception("Stale scratch table");
+        if(perRecord>180)throw new Exception("Retained record creation cost "+perRecord+" bytes");
+        Console.WriteLine("PASS extension tables, "+count+" independent rows, 700 layouts, "+perRecord+" B/row");
+    }
+
+    static void CheckWideLinks()
+    {
+        long[] ids={long.MinValue,(long)int.MinValue-1,int.MinValue,int.MinValue+1,-1,0,1,
+            int.MaxValue,(long)int.MaxValue+1,long.MaxValue};
+        var town=new ResidentWorld.Town();
+        int count=0;
+        foreach(long id in ids)
+        foreach(long partner in ids)
+        foreach(long friend in ids)
+        foreach(long house in ids)
+        {
+            var data=NewCitizen(990000+count++);
+            data.id=id;
+            data.lover=partner;
+            data.best_friend_id=friend;
+            data.homeBuildingID=house;
+            data.mana=int.MaxValue;
+            data.name="支系"+count;
+            var r=Add(town,data);
+            if(r.Full!=null || r.Seed!=ResidentWorld.Mix(id))
+                throw new Exception("Unpacked link "+count);
+            var row=r.Packed;
+            var original=row;
+            row.Id=long.MaxValue-count;
+            row.Lover=long.MinValue+count;
+            row.Friend=4294967297L;
+            row.House=-1;
+            row.Name="改名";
+            row.More=original.More;
+            row.Group=original.Group;
+            if(row.Id!=long.MaxValue-count || row.Lover!=long.MinValue+count ||
+                row.Friend!=4294967297L || row.House!=-1 || row.Name!="改名" || row.Restore(town,r.Body).mana!=int.MaxValue)
+                throw new Exception("Overwritten detached links "+count);
+            var a=r.Export();
+            if(a.id!=id || a.lover!=partner || a.best_friend_id!=friend || a.homeBuildingID!=house ||
+               a.name!=data.name || a.mana!=int.MaxValue || original.Id!=id || original.Lover!=partner)
+                throw new Exception("Shared immutable identity mutated "+count);
+            row.Lover=-1;
+            row.Id=91;
+            row.Friend=0;
+            row.House=long.MaxValue;
+            if(row.Id!=91 || row.Lover!=-1 || row.Friend!=0 || row.House!=long.MaxValue)
+                throw new Exception("Reused extended link "+count);
+        }
+        Console.WriteLine("PASS "+count+" signed link combinations including immutable copy, updated family, name, home and seed");
+    }
+
+    static void CheckIdentityFields()
+    {
+        int[] edge={0,1,2,3,4,254,255,256,-1,-2,-129,-128,127,128,-32768,32767,-32769,32768,65535,65536,int.MinValue,int.MaxValue};
+        var home=new ResidentWorld.Town();
+        int cases=0;
+        for(int field=0;field<10;field++)
+        for(int j=0;j<edge.Length;j++)
+        for(int variant=0;variant<16;variant++)
+        {
+            int v=edge[j];
+            var data=NewCitizen(200100+cases++);
+            data.name=variant%2==0 ? "小人甲" : "角色\n乙";
+            data.saved_traits=variant%4<2 ? null : new List<string>();
+            if((variant&4)!=0)
+                data.inventory=new ActorBag {dict=new Dictionary<string,ResourceContainer>{
+                    {"bread",new ResourceContainer("bread",3)}}};
+            data.best_friend_id=(variant&8)!=0 ? long.MaxValue-cases : -1;
+            data.mana=field==0 ? v : 120;
+            data.stamina=field==1 ? v : 88;
+            data.happiness=field==2 ? v : -29;
+            data.age_overgrowth=field==3 ? v : -3;
+            data.head=field==4 ? v : -1;
+            data.phenotype_index=field==5 ? v : 6;
+            data.phenotype_shade=field==6 ? v : 15;
+            data.sex=field==7 ? (ActorSex)v : (ActorSex)(variant%3);
+            data.x=field==8 || variant==15 ? v : 331;
+            data.y=field==9 || variant==15 ? v : -128;
+            if((variant&8)!=0)data.lover=long.MinValue+cases;
+            var p=Add(home,data);
+            if(p.Full!=null || p.Seed!=ResidentWorld.Mix(data.id))
+                throw new Exception("Unpacked appearance or seed "+cases);
+            var x=p.Export();
+            if(x.x!=data.x || x.y!=data.y || x.lover!=data.lover ||
+                x.mana!=data.mana || x.stamina!=data.stamina || x.happiness!=data.happiness ||
+                x.age_overgrowth!=data.age_overgrowth || x.head!=data.head || x.phenotype_index!=data.phenotype_index ||
+                x.phenotype_shade!=data.phenotype_shade || x.sex!=data.sex || x.name!=data.name ||
+                x.best_friend_id!=data.best_friend_id || (x.inventory==null)!=(data.inventory==null) ||
+                x.inventory!=null && x.inventory.dict["bread"].amount!=3 ||
+                (x.saved_traits==null)!=(data.saved_traits==null))
+                throw new Exception("Truncated attribute "+field+" value="+v+" case="+cases);
+            var row=p.Packed;
+            var copy=row;
+            row.Name="名"+cases;
+            row.X=v;
+            row.Y=int.MinValue;
+            row.Id=long.MaxValue;
+            row.Friend=long.MinValue;
+            row.House=long.MinValue+8;
+            if(copy.X!=data.x || copy.Y!=data.y || copy.Name!=data.name ||
+                row.Name!="名"+cases || row.X!=v || row.Y!=int.MinValue || row.Id!=long.MaxValue ||
+                row.Friend!=long.MinValue || row.House!=long.MinValue+8 || row.Sex!=data.sex ||
+                row.Lover!=data.lover || row.EmptyTraits!=(data.saved_traits!=null) ||
+                row.HasBag!=(data.inventory!=null))throw new Exception("Packed metadata changed "+cases);
+            row.X=17;row.Y=65534;row.Name="name\n";
+            if(row.X!=17 || row.Y!=65534 || row.Sex!=data.sex || row.Id!=long.MaxValue ||
+                row.Friend!=long.MinValue || row.House!=long.MinValue+8 || row.Head!=data.head ||
+                row.Name!="name\n")throw new Exception("Coordinates changed links "+cases);
+        }
+        Console.WriteLine("PASS "+cases+" attribute, age, sex, inventory, friend and name edge cases");
+    }
+
+    static void CheckPageSize()
+    {
+        // Calling an ordinary struct method on 'ref readonly' generates a
+        // defensive copy for every access. Keep the hot readers readonly.
+        int inspected=0;
+        foreach(var method in typeof(ResidentWorld.Compact).GetMethods(
+            System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic))
+        {
+            if(!(method.Name.StartsWith("get_",StringComparison.Ordinal) ||
+                method.Name=="Restore" || method.Name=="Fill")) continue;
+            if(!method.IsDefined(typeof(System.Runtime.CompilerServices.IsReadOnlyAttribute),false))
+                throw new Exception("Defensive copy in "+method.Name);
+            inspected++;
+        }
+        if(inspected<18)throw new Exception("Expected the compact record readers");
+        Console.WriteLine("PASS "+inspected+" readonly record readers");
+        int stride=System.Runtime.CompilerServices.Unsafe.SizeOf<ResidentWorld.Compact>();
+        int bytes=32+stride*ResidentWorld.RegisterBook.Size;
+        Console.WriteLine("Identity stride="+stride+" 64-bit page estimate="+bytes);
+        if(stride>48)throw new Exception("Identity stride "+stride+" exceeds 48");
+        int references=0;
+        foreach(var field in typeof(ResidentWorld.Compact).GetFields(
+            System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Public))
+            if(!field.FieldType.IsValueType)references++;
+        if(references!=1)throw new Exception("Expected one immutable reference in Compact");
+        if(bytes>4096 || ResidentWorld.RegisterBook.Size!=32)
+            throw new Exception("32 identity records no longer fit in a single memory page");
+    }
+
+    static void CheckNameRanges()
+    {
+        var samples=new string[]{null,""," ","纪念","C:\\a\\b","😺♡","A\nB","\"姓名\"","Ω·星",
+            "\u0085","\u2028","\u2029","\ud800N","𠮷野家","a\0b",new string('广',512),new string('罗',513)};
+        const int n=50003;
+        var rows=new ResidentWorld.Compact[n];
+        var expected=new string[n];
+        var pages=new HashSet<char[]>();
+        int ranged=0;
+        for(int i=0;i<n;i++)
+        {
+            string value=i%2==0?samples[(i/2)%samples.Length]:"Az中文Ω#"+i;
+            expected[i]=value;
+            rows[i].Name=value;
+            if(rows[i].NameLength!=(value==null?0:value.Length))throw new Exception("Name length changed");
+            var data=rows[i].Label;
+            if(data.Chars!=null)
+            {
+                pages.Add(data.Chars);ranged++;
+                if(value!=new string(data.Chars,data.Offset,data.Length) ||
+                    value.IndexOfAny(new char[]{'\\','"',(char)0,'\n','\u0085','\u2028','\u2029'})>=0)
+                    throw new Exception("Unsafe unescaped name");
+                foreach(char c in value)if(char.IsSurrogate(c))throw new Exception("Unsafe surrogate");
+            }
+        }
+        var frozen=(ResidentWorld.Compact[])rows.Clone();
+        for(int i=0;i<n;i+=3)rows[i].Name="other"+i;
+        ResidentWorld.Details.Reset();
+        for(int i=0;i<n;i++)
+            if(frozen[i].Name!=expected[i] || rows[i].Name!=(i%3==0?"other"+i:expected[i]))
+                throw new Exception("Replaced a name still held by an older page "+i);
+        if(ranged<30000 || pages.Count>450)throw new Exception("Names were not grouped "+pages.Count+" "+ranged);
+        Console.WriteLine("PASS "+n+" short, long, null, Unicode and escaped names, ranges="+ranged+" pages="+pages.Count);
+    }
+
+    static void CheckPackedMeals()
+    {
+        var home=new ResidentWorld.Town();
+        var data=NewCitizen(988);
+        data.inventory=new ActorBag {dict=new Dictionary<string,ResourceContainer>{
+            {"bread",new ResourceContainer("bread",24)}}};
+        var r=Add(home,data);
+        var g=home.Origins[r.Packed.Group.Slot];
+        g.Species=new Subspecies{needs_food=true};
+        var food=AssetManager.resources.meal;
+        var rng=new Random(2216);
+        int fast=0;
+        for(int i=0;i<64000;i++)
+        {
+            var s=g.Species;
+            g.Epoch=++ResidentWorld.simulationEpoch;
+            s.diet.Clear();
+            bool allowed=i%5!=0;
+            if(allowed)s.diet.Add("bread");
+            food.food=i%7!=0;
+            int size=food.restore_nutrition=i%11==0?0:rng.Next(1,110);
+            g.Metabolism=rng.Next(1,22);
+            g.HungryAt=rng.Next(5,60)+.01f;
+            g.Capacity=100;
+            ref var b=ref r.Body;
+            int nutrition=b.Nutrition=rng.Next(0,(int)g.HungryAt+1);
+            int count=b.StockCount=rng.Next(1,11);
+            int health=b.Health=rng.Next(1,100);
+            bool before=r.Hungry=i%3==0;
+            home.Hungry=before?1:0;
+            b.FastFlags=(byte)(16+(before?1:0));
+            bool eat=allowed && food.food && size>0;
+            int after=eat ? Math.Min(100,Math.Max(0,nutrition-g.Metabolism)+size) : nutrition;
+            bool hungry=eat?after<=g.HungryAt:before;
+            bool result=ResidentWorld.TryQuiet(home,ref b,true,false,true,r.Index);
+            if(eat)fast++;
+            if(result!=eat || b.Nutrition!=after || b.Health!=health || b.Meals!=fast ||
+                b.StockCount!=count-(eat?1:0) || (b.StockCount==0)!=((b.FastFlags&16)==0) ||
+                hungry!=r.Hungry || hungry!=((b.FastFlags&1)!=0) || home.Hungry!=(hungry?1:0) ||
+                ResidentWorld.BagMeals!=fast || ResidentWorld.Meals!=fast || r.Full!=null)
+                throw new Exception("Meal changed the wrong state #"+i);
+        }
+        if(fast<36000)throw new Exception("Packed meal path insufficiently exercised");
+        Console.WriteLine("PASS 64000 carried meal and diet checks, consumed="+fast);
+    }
+
+    static void CheckMealLookup()
+    {
+        long meals=ResidentWorld.Meals,bagMeals=ResidentWorld.BagMeals;
+        var t=new ResidentWorld.Town();
+        var data=NewCitizen(717);
+        data.inventory=new ActorBag {dict=new Dictionary<string,ResourceContainer>{
+            {"bread",new ResourceContainer("bread",9)}}};
+        var person=Add(t,data);
+        var g=t.Origins[person.Packed.Group.Slot];
+        var s=g.Species=new Subspecies {needs_food=true};
+        s.diet.Add("bread");
+        g.Epoch=++ResidentWorld.simulationEpoch;
+        g.HungryAt=100;
+        g.Capacity=100;
+        g.Metabolism=5;
+        AssetManager.resources.calls=0;
+        var food=AssetManager.resources.meal;
+        food.food=true;
+        food.restore_nutrition=6;
+        var choice=new ResidentWorld.MealChoice();
+        ResidentWorld.plainMeals=true;
+        for(int i=0;i<8192;i++)
+        {
+            ref var b=ref person.Body;
+            b.Nutrition=9;
+            b.StockCount=9;
+            b.FastFlags|=16;
+            if(!ResidentWorld.TryQuiet(t,ref b,true,false,true,person.Index,ref choice) ||
+                b.Nutrition!=10 || b.StockCount!=8)throw new Exception("Bad meal "+i);
+        }
+        if(AssetManager.resources.calls!=1)throw new Exception("Repeated lookup "+AssetManager.resources.calls);
+        s.diet.Clear();
+        choice=default(ResidentWorld.MealChoice);
+        if(ResidentWorld.TryQuiet(t,ref person.Body,true,false,true,0,ref choice))throw new Exception("Removed from diet");
+        s.diet.Add("bread");
+        food.restore_nutrition=13;
+        if(!ResidentWorld.TryQuiet(t,ref person.Body,true,false,true,0,ref choice) ||
+            person.Body.Nutrition!=18 || person.Body.StockCount!=7)throw new Exception("Changed recipe");
+        ResidentWorld.plainMeals=false;
+        food.food=false;
+        if(ResidentWorld.TryQuiet(t,ref person.Body,true,false,true,0,ref choice))
+            throw new Exception("Lookup not bypassed for a custom library");
+        ResidentWorld.Meals=meals;
+        ResidentWorld.BagMeals=bagMeals;
+        Console.WriteLine("PASS 8192 sequential meal lookups, diet and resource transitions");
+    }
+
+    static void CheckHungerChanges()
+    {
+        var t=new ResidentWorld.Town();
+        var a=NewCitizen(8136);
+        a.favorite_food=string.Empty;
+        var person=Add(t,a);
+        if(person.Full!=null)throw new Exception("Transition test needs a packed record");
+        var g=t.Origins[person.Packed.Group.Slot];
+        g.Species=new Subspecies {needs_food=true};
+        g.Epoch=ResidentWorld.simulationEpoch;
+        g.Capacity=100;
+        int old=ResidentWorld.simulationEpoch;
+        var random=new Random(439003);
+        int changes=0,events=0;
+        for(int i=0;i<64000;i++)
+        {
+            bool hungry=random.Next(2)==0, favorite=random.Next(2)==0;
+            bool law=random.Next(2)==0;
+            t.Unsettled=random.Next(4)==0;
+            g.EmptyAt=random.Next(2)==0 ? t : null;
+            g.HungryAt=random.Next(15,46)+.75f;
+            g.Metabolism=random.Next(0,40);
+            g.Damage=random.Next(1,25);
+            int nutrition=random.Next(0,75),health=random.Next(1,32);
+            t.Hungry=23+(hungry?1:0);
+            person.Hungry=hungry;
+            ref var b=ref person.Body;
+            b.Nutrition=nutrition;
+            b.Health=health;
+            b.FastFlags=(byte)((hungry?1:0)|(favorite?2:0)|104);
+            int next=Math.Max(0,nutrition-g.Metabolism);
+            int hp=health-(law && next==0 ? g.Damage : 0);
+            bool after=next<=g.HungryAt;
+            bool wait=hp<=0 || (after && !t.Unsettled && (g.EmptyAt!=t || favorite));
+            bool updated=ResidentWorld.TryQuiet(t,ref b,true,false,law,person.Index);
+            bool expected=wait?hungry:after;
+            if (updated==wait || b.Nutrition!=(wait?nutrition:next) || b.Health!=(wait?health:hp) ||
+                t.Hungry!=23+(expected?1:0) || person.Hungry!=expected ||
+                b.FastFlags!=((expected?1:0)|(favorite?2:0)|104))
+                throw new Exception("Incorrect hunger transition #"+i+" updated="+updated+" wait="+wait);
+            if (wait)events++;
+            else if (hungry!=expected)changes++;
+        }
+        if (changes<8000 || events<8000 || old!=ResidentWorld.simulationEpoch)
+            throw new Exception("Hunger transition coverage");
+        Console.WriteLine("PASS 64000 meals, "+changes+" changes, "+events+" unresolved food/death events");
+    }
+
+    static void CheckMetabolism()
+    {
+        CheckHungerChanges();
+        var home=new ResidentWorld.Town();
+        var data=NewCitizen(105);
+        data.nutrition=47;
+        var r=Add(home,data);
+        if (r.Body.Slot!=0 || r.Body.Annual!=105%12 || r.Body.FastFlags!=2)
+            throw new Exception("Stale metabolic flags");
+        var g=home.Origins[r.Packed.Group.Slot];
+        g.Species=new Subspecies{needs_food=true};
+        g.Epoch=ResidentWorld.simulationEpoch;
+        g.Capacity=75;
+        var rng=new Random(35265);
+        int fast=0,slow=0;
+        for(int i=0;i<120000;i++)
+        {
+            bool hungry=rng.Next(2)!=0, favorite=rng.Next(2)!=0, hungerLaw=rng.Next(2)!=0;
+            home.Unsettled=rng.Next(2)!=0;
+            g.EmptyAt=rng.Next(2)!=0 ? home : null;
+            g.HungryAt=rng.Next(1,49)+.25f;
+            g.Metabolism=rng.Next(0,30);
+            g.Damage=rng.Next(1,40);
+            int health=rng.Next(1,100), start=rng.Next(0,100);
+            ref var b=ref r.Body;
+            b.Health=health;
+            b.Nutrition=start;
+            b.FastFlags=(byte)((hungry?1:0)|(favorite?2:0));
+            int next=Math.Max(0,start-g.Metabolism);
+            bool needsFood=!home.Unsettled && next<=g.HungryAt && (g.EmptyAt!=home || favorite);
+            int hp=health-(next==0 && hungerLaw ? g.Damage : 0);
+            bool eventDue=needsFood || hungry!=(next<=g.HungryAt) || hp<=0;
+            bool applied=ResidentWorld.TryQuiet(home,ref b,true,false,hungerLaw);
+            if (eventDue==applied || b.Nutrition!=(applied?next:start) || b.Health!=(applied?hp:health))
+                throw new Exception("Metabolism divergence #"+i);
+            if (applied) fast++; else slow++;
+        }
+        g.EmptyAt=null;
+        g.Adult=18;
+        g.Life=74;
+        g.Species.needs_food=false;
+        ResidentWorld.ageLaw=true;
+        // Exercise the actual month containing a birthday as well as
+        // both sides of dates crossing the calendar origin.
+        for(int i=0;i<24000;i++)
+        {
+            var near=NewCitizen(120000+i);
+            near.age_overgrowth=15+i%7;
+            near.created_time=((i%237)-123)*5d + (i%3==0?0:(i%117)*.035);
+            double now=near.created_time+(18-near.age_overgrowth)*60d+(i%169-84)*.35;
+            int actual=(int)((now-near.created_time)/60d)+near.age_overgrowth;
+            var under=ResidentWorld.Resident.Create(home,0,near,true,false);
+            under.Pack();
+            ResidentWorld.settlementMonth=(int)Math.Floor(now/5d);
+            bool lazy=ResidentWorld.TryQuiet(home,ref under.Body,false,false,false);
+            if(lazy && actual>=18)throw new Exception("Skipped adult boundary at "+i);
+            if(!lazy && actual<18 && near.age_overgrowth<=17 &&
+                now-near.created_time < (18-near.age_overgrowth)*60d-10.01)
+                throw new Exception("Early child fallback more than two months ahead, case "+i);
+        }
+        Console.WriteLine("PASS 24000 child checks across the birthday, including negative dates");
+        // A resident well past the lifespan whose exact, seeded roll is
+        // above the maximum possible hazard needs no expansion. Test both
+        // sides of the cutoff. The stub's Mix returns the low 32 bits.
+        int eligible=0, rapid=0;
+        for(int i=0;i<12000;i++)
+        {
+            var observed=NewCitizen(75100+i);
+            observed.age_overgrowth=i%5;
+            observed.created_time=310.5;
+            observed.sex=ActorSex.Male;
+            var check=ResidentWorld.Resident.Create(home,0,observed,false,false);
+            check.Pack();
+            int m=12*90-(int)(observed.id%12);
+            check.Body.Through=m;
+            ResidentWorld.settlementMonth=m;
+            int age=(int)((m*5d-observed.created_time)/60d)+observed.age_overgrowth;
+            double hazard=Math.Min(9000,10000/(1+Math.Exp(-5.0*((age-74f)/74f-.5))));
+            bool loss=(uint)(observed.id+991L*m)%10000<hazard;
+            bool quietTick=ResidentWorld.TryQuiet(home,ref check.Body,true,true,true,0);
+            if(loss && quietTick)throw new Exception("Skipped seeded ageing event "+i);
+            if(!loss)eligible++;
+            if(quietTick)rapid++;
+        }
+        if(rapid<eligible*.94)throw new Exception("Unnecessary slow age checks "+rapid+"/"+eligible);
+        Console.WriteLine("PASS compact annual rolls "+rapid+"/"+eligible);
+        int quiet=0, awake=0;
+        for(int i=0;i<100000;i++)
+        {
+            var person=NewCitizen(200+i);
+            person.created_time=(rng.Next(7000)-2500)*60d+rng.NextDouble()*60d;
+            person.age_overgrowth=rng.Next(0,32);
+            person.sex=(i%5==0)?ActorSex.Female:ActorSex.Male;
+            double clock=person.created_time+rng.NextDouble()*60d*90;
+            int age=(int)((clock-person.created_time)/60d)+person.age_overgrowth;
+            ResidentWorld.settlementMonth=(int)Math.Floor(clock/5d);
+            bool child=age<18 || i%12==0;
+            var entry=ResidentWorld.Resident.Create(home,0,person,child,false);
+            entry.Pack();
+            bool annual=i%4!=0;
+            bool monthly=i%3!=0 || annual;
+            int step=96-(200+i)%12 + 12*rng.Next(8) + (annual?0:1);
+            entry.Body.Through=step;
+            bool family=(step+person.id)%96==0 && person.sex==ActorSex.Female;
+            bool eventNow=child && age>=18 || annual && age>74 || family;
+            if(entry.Body.Cycle==0 || ((entry.Body.FastFlags&4)!=0)!=child)
+                throw new Exception("Inactive cycle");
+            bool taken=ResidentWorld.TryQuiet(home,ref entry.Body,monthly,annual,true);
+            if (taken && eventNow)throw new Exception("Skipped ageing or family event #"+i);
+            if(!taken && annual && !child && age<70 && !family)
+                throw new Exception("Woke a couple outside the 96-month cycle #"+i);
+            if(taken) quiet++;
+            else awake++;
+        }
+        for(int i=0;i<192;i++)
+        {
+            var person=NewCitizen(10000+i);
+            person.sex=ActorSex.Female;
+            if(i>=96)person.lover=-1;
+            var entry=ResidentWorld.Resident.Create(home,0,person,false,false);
+            entry.Pack();
+            ResidentWorld.ageLaw=false;
+            for(int m=1;m<=192;m++)
+            {
+                entry.Body.Through=m;
+                bool annual=(m+person.id)%12==0;
+                bool family=(m+person.id)%96==0 && person.lover>=0;
+                bool fastPath=ResidentWorld.TryQuiet(home,ref entry.Body,(m+person.id)%3==0,annual,true);
+                if(fastPath==family)throw new Exception("Partner schedule mismatch "+i+" at "+m);
+            }
+        }
+        ResidentWorld.ageLaw=true;
+        // Keep the slow path whenever a current or pending vacancy could
+        // admit a newborn. Filling the town must not skip a death either.
+        int closed=0,open=0;
+        for(int i=1;i<=192;i++)
+        {
+            var person=NewCitizen(13000+i);
+            person.sex=ActorSex.Female;
+            person.age_overgrowth=25;
+            var row=ResidentWorld.Resident.Create(home,0,person,false,false);
+            row.Pack();
+            row.Body.Through=96-(int)(person.id%96);
+            ResidentWorld.ageLaw=false;
+            ResidentWorld.settlementMonth=row.Body.Through;
+            for(int handed=0;handed<=2;handed++)
+            {
+                ResidentWorld.transfers.Clear();
+                for(int k=0;k<handed;k++)ResidentWorld.transfers.Add(k);
+                for(int bed=-3;bed<=2;bed++)
+                {
+                    home.City.status.housing_total=home.Members.Count+bed;
+                    bool quick=ResidentWorld.TryQuiet(home,ref row.Body,true,true,true,0);
+                    if(quick!=(bed<=-handed))throw new Exception("Incorrect pending-family bound "+handed+" "+bed);
+                    if(quick)closed++;else open++;
+                }
+            }
+            ResidentWorld.transfers.Clear();
+            home.City.status.housing_total=home.Members.Count+2;
+            home.Unsettled=true;
+            if(!ResidentWorld.TryQuiet(home,ref row.Body,true,true,true,0))
+                throw new Exception("Camp tried to use city housing");
+            home.Unsettled=false;
+            home.City.status.housing_total=0;
+            ResidentWorld.plainCensus=false;
+            if(ResidentWorld.TryQuiet(home,ref row.Body,true,true,true,0))
+                throw new Exception("Custom census overruled");
+            ResidentWorld.plainCensus=true;
+        }
+        ResidentWorld.ageLaw=true;
+        Console.WriteLine("PASS pending housing, with="+open+" without="+closed);
+        if(quiet<30000 || awake<12000)throw new Exception("Age bound not exercised");
+        Console.WriteLine("PASS 100000 age checks, skipped events=0, compact="+quiet);
+        r.Body.Slot=byte.MaxValue;
+        if (ResidentWorld.TryQuiet(home,ref r.Body,true,false,false) || fast<20000 || slow<20000)
+            throw new Exception("Invalid migration slot or unexercised path");
+        r.House=42;
+        if (r.Body.Cycle!=0) throw new Exception("Missed housing change");
+        Console.WriteLine("PASS 120000 metabolic checks, compact="+fast+", events="+slow);
+    }
+
+    static void CheckBusyReaders()
+    {
+        int size=ResidentWorld.RegisterBook.Size;
+        foreach(int capacity in new[]{0,1,3,17,67,4096,65000})
+        {
+            int limit=Math.Min(capacity,4096),n=limit+37;
+            ResidentWorld.RegisterBook.ConfigureReserve(capacity);
+            var book=new ResidentWorld.RegisterBook();
+            book.Reserve(n*size);
+            for(int i=0;i<n;i++)book.Set(i*size,new ResidentWorld.Compact{Id=4000+i});
+            var reader=new ResidentWorld.ReadLease();
+            var copy=book.Share(reader,n*size);
+            for(int i=0;i<n;i++)book.Touch(i*size).Id=8000+i;
+            ResidentWorld.RegisterBook.Reclaim();
+            if(ResidentWorld.RegisterBook.PendingPages!=limit||ResidentWorld.RegisterBook.AvailablePages!=0)
+                throw new Exception("Saturated queue admitted a busy page");
+            for(int i=0;i<n;i++)if(copy[i][0].Id!=4000+i || book.Read(i*size).Id!=8000+i)
+                throw new Exception("Overwritten while saturated");
+            reader.Close();
+            for(int left=limit;left>0;left-=32)
+            {
+                ResidentWorld.RegisterBook.Reclaim();
+                int remain=Math.Max(0,left-32);
+                if(ResidentWorld.RegisterBook.PendingPages!=remain ||
+                    ResidentWorld.RegisterBook.AvailablePages!=limit-remain)
+                    throw new Exception("Wrong reclaim budget");
+            }
+            var second=new ResidentWorld.ReadLease();
+            var previous=book.Share(second,n*size);
+            for(int i=0;i<n;i++)book.Touch(i*size).Id=12000+i;
+            if(ResidentWorld.RegisterBook.Reused!=limit)throw new Exception("Reserve size");
+            ResidentWorld.RegisterBook.ConfigureReserve(0);
+            ResidentWorld.RegisterBook.Reclaim();
+            if(ResidentWorld.RegisterBook.PendingPages!=0||ResidentWorld.RegisterBook.AvailablePages!=0)
+                throw new Exception("Low memory did not release pool");
+            for(int i=0;i<n;i++)if(previous[i][0].Id!=8000+i||book.Read(i*size).Id!=12000+i)
+                throw new Exception("Low memory corrupted snapshot");
+            second.Close();
+        }
+        Console.WriteLine("PASS saturated copy-on-write queues, 0–4096 pages, bounded drain and low memory reset");
+    }
+
+    static void CheckFinishedReaders()
+    {
+        int size=ResidentWorld.RegisterBook.Size;
+        ResidentWorld.RegisterBook.ConfigureReserve(3);
+        var book=new ResidentWorld.RegisterBook();
+        book.Reserve(size*5);
+        for(int i=0;i<size*5;i++)book.Set(i,new ResidentWorld.Compact {Id=3000+i});
+        var slow=new ResidentWorld.ReadLease();
+        var fast=new ResidentWorld.ReadLease();
+        var first=book.Share(slow,size);
+        var second=book.Share(fast,size,size);
+        var independent=new ResidentWorld.ReadLease();
+        var nested=book.Share(independent,size*2);
+        book.Touch(0).Id=100;
+        book.Touch(size).Id=101;
+        if(first[0][0].Id!=3000 || second[0][0].Id!=3000+size ||
+           ResidentWorld.RegisterBook.Reused!=0)throw new Exception("Reused an active snapshot");
+        var worker=new System.Threading.Thread(fast.Close);
+        worker.Start(); worker.Join();
+        var next=new ResidentWorld.ReadLease();
+        var original=book.Share(next,size,size*2);
+        book.Touch(size*2).Id=102;
+        var check=new ResidentWorld.ReadLease();
+        var third=book.Share(check,size,size*2);
+        if(!ReferenceEquals(third[0],second[0]))
+            throw new Exception("Completed reader cannot supply a replacement page");
+        if(original[0][0].Id!=3000+size*2 || first[0][0].Id!=3000 || third[0][0].Id!=102 ||
+           nested[0][0].Id!=3000 || nested[1][0].Id!=3000+size)
+            throw new Exception("Snapshot mutated during out-of-order recycling");
+        // Flush the world with several readers still alive. The old pool
+        // must never feed a later world, even when those readers now finish.
+        ResidentWorld.RegisterBook.ConfigureReserve(0);
+        slow.Close(); check.Close(); next.Close(); independent.Close();
+        ResidentWorld.RegisterBook.ConfigureReserve(3);
+        var final=new ResidentWorld.ReadLease();
+        var end=book.Share(final,size,3*size);
+        book.Touch(3*size).Id=103;
+        if(end[0][0].Id!=3000+size*3 || ResidentWorld.RegisterBook.Reused!=0)
+            throw new Exception("Late close crossed worlds");
+        final.Close();
+        ResidentWorld.RegisterBook.ConfigureReserve(0);
+        Console.WriteLine("PASS out-of-order reader release, pending lease and world isolation");
+    }
+
+    static void CheckReclaimedPages()
+    {
+        const int limit=3;
+        int size=ResidentWorld.RegisterBook.Size, count=size*9;
+        ResidentWorld.RegisterBook.ConfigureReserve(limit);
+        var empty=new ResidentWorld.RegisterBook();
+        empty.Reserve(count);
+        for(int i=0;i<count;i++)empty.Set(i,new ResidentWorld.Compact {Id=i+99000L});
+        var reader=new ResidentWorld.ReadLease();
+        var retired=empty.Share(reader,count);
+        reader.Close();
+        for(int i=count-1;i>=0;i--)empty.RemoveLast(i);
+        // Even after all nine pages retire, the arena has a hard cap.
+        var live=new ResidentWorld.RegisterBook();
+        live.Reserve(count);
+        for(int i=0;i<count;i++)live.Set(i,new ResidentWorld.Compact {Id=i+33000L});
+        var save=new ResidentWorld.ReadLease();
+        var frozen=live.Share(save,count);
+        for(int i=0;i<count;i+=size)live.Touch(i).Id=50000L+i;
+        var other=new ResidentWorld.ReadLease();
+        var second=live.Share(other,count);
+        int reused=0;
+        foreach(var page in second)
+            if(Array.IndexOf(retired,page)>=0)reused++;
+        if(reused!=limit)throw new Exception("Expected exactly three recycled pages, got "+reused);
+        // Concurrent saved views remain immutable across a removal and refill.
+        for(int i=count-1;i>=0;i--)live.RemoveLast(i);
+        live.Reserve(count);
+        for(int i=0;i<count;i++)
+        {
+            if(live.Read(i).Id!=0 || frozen[i/size][i%size].Id!=33000L+i ||
+               second[i/size][i%size].Id!=(i%size==0?50000L:33000L)+i)
+                throw new Exception("Leaked an old identity at "+i);
+        }
+        save.Close();
+        other.Close();
+        ResidentWorld.RegisterBook.ConfigureReserve(0);
+        if(ResidentWorld.RegisterBook.Reused!=0 || ResidentWorld.RegisterBook.AvailablePages!=0)
+            throw new Exception("Reserve crossed worlds");
+        Console.WriteLine("PASS bounded identity reuse, "+limit+" recovered pages and two concurrent snapshots");
+    }
+
+    static void CheckSwaps()
+    {
+        var book=new ResidentWorld.RegisterBook();
+        const int n=8193;
+        int size=ResidentWorld.RegisterBook.Size;
+        var expected=new int[n];
+        var plain=new bool[n];
+        var origin=new ResidentWorld.Identity(new ResidentWorld.Origin { Asset="human" });
+        var rng=new Random(5322);
+        book.Reserve(n);
+        for(int i=0;i<n;i++)
+        {
+            expected[i]=i+1;
+            var row=new ResidentWorld.Compact {Id=expected[i],Group=i%7==0 ? null : origin};
+            book.Set(i,row);
+            if(i%13==0)book.Edit(i).Lover=-1;
+            plain[i]=i%7!=0 && i%13!=0;
+        }
+        var reader=new ResidentWorld.ReadLease();
+        var initial=book.Share(reader,n);
+        for(int last=n-1;last>=0;last--)
+        {
+            int at=last%19==0 ? last : last%23==0 ? 0 : rng.Next(0,last+1);
+            book.ReplaceWithLast(at,last);
+            if(at!=last)
+            {
+                expected[at]=expected[last];
+                plain[at]=plain[last];
+                var saved=book.Read(at);
+                bool normal=(book.PlainMask(at/size)&(1u<<(at%size)))!=0;
+                if(saved.Id!=expected[at] || normal!=plain[at])throw new Exception("Lost flags or ID at "+at);
+            }
+            if(last>0 && (book.Read(last).Id!=0 || (book.PlainMask(last/size)&(1u<<(last%size)))!=0))
+                throw new Exception("Inactive tail retained "+last);
+        }
+        for(int i=0;i<n;i++)
+            if(initial[i/size][i%size].Id!=i+1)throw new Exception("Changed saved swap "+i);
+        reader.Close();
+        if(book.OpenPages!=0)throw new Exception("Released rows retained after swaps");
+        Console.WriteLine("PASS "+n+" swaps with native exceptions, conservative masks and a frozen save");
+    }
+
+    static void CheckRetiredPages()
+    {
+        var book=new ResidentWorld.RegisterBook();
+        int size=ResidentWorld.RegisterBook.Size;
+        const int people=1048576;
+        book.Reserve(people);
+        for(int i=0;i<people;i++)
+            book.Set(i,new ResidentWorld.Compact { Id=1L+i });
+        var first=new ResidentWorld.ReadLease();
+        var saved=book.Share(first,people);
+        int dropped=0;
+        for(int i=people-1;i>=0;i--)
+        {
+            if(book.Read(i).Id!=i+1)throw new Exception("Trimmed a live resident");
+            book.RemoveLast(i);
+            if(i%size!=0)continue;
+            if(book.OpenPages>1+i/size || book.OpenPages<i/size)
+                throw new Exception("Pages not released at "+i);
+            int expected=i/size;
+            if(i%2048==0 && i>0)
+            {
+                int retained=book.OpenPages;
+                book.Reserve(i+2);
+                if(book.OpenPages!=retained || book.Read(i).Id!=0)throw new Exception("Page churn");
+                book.Set(i,new ResidentWorld.Compact { Id=i+70000000 });
+                book.RemoveLast(i);
+            }
+            dropped=people/size-book.OpenPages;
+        }
+        if(dropped<people/size-1)throw new Exception("Resident pages retained");
+        var second=new ResidentWorld.ReadLease();
+        for(int i=0;i<people;i++)
+        {
+            if(i%size==0)book.Reserve(i+1);
+            if(book.Read(i).Id!=0 || book.PlainMask(i/size)!=0)throw new Exception("Stale row after growth");
+            book.Set(i,new ResidentWorld.Compact {Id=i+50000000L});
+        }
+        var next=book.Share(second,people);
+        for(int i=0;i<people;i++)
+        {
+            if(saved[i/size][i%size].Id!=1L+i || next[i/size][i%size].Id!=i+50000000L)
+                throw new Exception("Released a frozen page");
+        }
+        first.Close();
+        second.Close();
+        book.Reset();
+        if(book.OpenPages!=0) throw new Exception("Page count survived reset");
+        book.Reserve(1);
+        if(book.OpenPages!=1 || book.Read(0).Id!=0)throw new Exception("Bad fresh book");
+        Console.WriteLine("PASS "+dropped+" released pages and 2 independent snapshots of "+people+" rows");
+    }
+
+    static void CheckFrozenRows()
+    {
+        var home=new ResidentWorld.Town();
+        var people=home.Members;
+        const int count=32779;
+        for(int i=0;i<count;i++)
+        {
+            var entry=Add(home,NewCitizen(1000000+i));
+            if(entry.Full!=null || ReferenceEquals(entry.Packed.Group,home.Origins[0]))
+                throw new Exception("Snapshot retained live account");
+        }
+        int shared=0;
+        for(int i=1;i<count;i++)
+        {
+            ref readonly var p=ref home.Book.Read(i);
+            if(ReferenceEquals(p.More,home.Book.Read(i-1).More))shared++;
+            if(p.Name!="居民"+(1000000+i))throw new Exception("Name offset leaked into metadata");
+        }
+        if(shared<count*99/100)throw new Exception("Unshared identity pages "+shared);
+        var edited=home.Book.Read(1);
+        var saved=edited.More;
+        edited.Name="甲";
+        if(edited.Name!="甲" || home.Book.Read(1).Name=="甲" ||
+            !ReferenceEquals(saved,home.Book.Read(1).More) || ReferenceEquals(edited.More,saved))
+            throw new Exception("Name metadata did not detach on local edit");
+        Console.WriteLine("PASS shared consecutive metadata "+shared+" of "+count);
+        for(int i=0;i<count/32;i++)
+            if(home.Book.PlainMask(i)!=uint.MaxValue) throw new Exception("Not all ordinary "+i);
+        if(home.Book.PlainMask(count/32)!=2047u) throw new Exception("Partial page");
+        for(int i=32;i<65;i++)
+        {
+            var row=home.Book.Read(i);
+            var odd=row;
+            odd.Name=new string('h',513);
+            home.Book.Set(i,odd);
+            if((home.Book.PlainMask(i/32)&(1U<<(i%32)))!=0)throw new Exception("Long names need fallback");
+            home.Book.Set(i,default(ResidentWorld.Compact));
+            if((home.Book.PlainMask(i/32)&(1U<<(i%32)))!=0)throw new Exception("Unpacked row marked ordinary");
+            home.Book.Set(i,row);
+            if(home.Book.PlainMask(i/32)!=uint.MaxValue)throw new Exception("Lost slot after return");
+            var changing=people[i];
+            changing.House=123;
+            if(home.Book.PlainMask(i/32)!=uint.MaxValue)throw new Exception("Changing house invalidated page");
+        }
+        Console.WriteLine("PASS 32779 actor row masks with changes across page boundaries");
+        var lease=new ResidentWorld.ReadLease();
+        var first=home.Book.Share(lease,count);
+        var current=new long[count];
+        for(int i=0;i<count;i++) current[i]=people[i].Id;
+        for(int i=11;i<count;i+=77)
+        {
+            people[i].Edit().Lover=i;
+            var changing=people[i];
+            changing.House=400+i;
+        }
+        for(int i=77;i<count;i+=69)
+        {
+            int source=i/3;
+            home.Book.Edit(i)=home.Book.Read(source);
+            current[i]=current[source];
+        }
+        int copied=home.Book.Copies;
+        var latest=home.Book.Share(lease,count);
+        var original=first[0][0];
+        var reserve=home.Book.Edit(0);
+        home.Book.Edit(0).Id=-111;
+        if(latest[0][0].Id!=original.Id || first[0][0].Id!=original.Id || home.Book.Copies!=copied+1)
+            throw new Exception("Repeated snapshots are not isolated");
+        for(int i=0;i<count;i++)
+        {
+            ref readonly var r=ref first[i/ResidentWorld.RegisterBook.Size][i%ResidentWorld.RegisterBook.Size];
+            ref readonly var q=ref latest[i/ResidentWorld.RegisterBook.Size][i%ResidentWorld.RegisterBook.Size];
+            if(r.Id!=1000000+i || r.Lover!=4 || q.Id!=current[i])
+                throw new Exception("Shared row changed at "+i);
+        }
+        lease.Close();
+        home.Book.Edit(0)=reserve;
+        for(int i=0;i<count;i++)home.Book.Edit(i).Friend=i+5000;
+        if(home.Book.Copies!=copied+1)throw new Exception("Copies after writer stopped");
+        var earlier=new ResidentWorld.ReadLease();
+        var later=new ResidentWorld.ReadLease();
+        int size=ResidentWorld.RegisterBook.Size;
+        var pre=home.Book.Share(earlier,8192);
+        var post=home.Book.Share(later,8192,8192);
+        var nested=new ResidentWorld.ReadLease();
+        var inner=home.Book.Share(nested,8192,8192);
+        if(ReferenceEquals(post[0],inner[0]))throw new Exception("Nested save borrowed a page");
+        nested.Close();
+        earlier.Close();
+        int stamp=home.Book.Copies;
+        long prior=post[0][0].Id;
+        for(int j=0;j<8192;j+=size)home.Book.Edit(j).Id=j;
+        if(home.Book.Copies!=stamp)throw new Exception("Completed save range still protected");
+        for(int j=8192;j<16384;j+=size)home.Book.Edit(j).Id=j;
+        if(home.Book.Copies-stamp!=8192/size || post[0][0].Id!=prior || inner[0][0].Id!=prior)
+            throw new Exception("Early release affected pending range");
+        later.Close();
+        if(8192%size!=0)throw new Exception("Page straddles a snapshot batch");
+        Console.WriteLine("PASS independent writer ranges and overlapping snapshots, page capacity="+size);
+        Console.WriteLine("PASS read-only pages, 32779 actors, repeated writes, growth and shared snapshot release");
+    }
+
+    static void CheckFamilySharing()
+    {
+        var entry=NewCitizen(78021);
+        entry.family=long.MaxValue;entry.parent_id_1=0;entry.parent_id_2=11;
+        entry.ancestor_family=42949672953;entry.births=0;entry.generation=4;
+        var origin=new ResidentWorld.Identity(new ResidentWorld.Origin{Asset="human",Subspecies=3});
+        var page=new char[4096];
+        ResidentWorld.PersonalData Row(){return ResidentWorld.PersonalData.Capture(null,entry,origin,page,null);}
+        var original=Row();
+        entry.id++;
+        if(original!=Row())throw new Exception("Equal sibling metadata allocated twice");
+        for(int i=0;i<6;i++)
+        {
+            var copy=new ActorData();
+            original.Kin.CopyTo(copy);
+            entry.family=copy.family+(i==0?-1L:0L);
+            entry.parent_id_1=copy.parent_id_1+(i==1?1L:0L);
+            entry.parent_id_2=copy.parent_id_2+(i==2?1L:0L);
+            entry.ancestor_family=copy.ancestor_family+(i==3?1L:0L);
+            entry.births=copy.births+(i==4?1:0);
+            entry.generation=copy.generation+(i==5?1:0);
+            var changed=Row();
+            if(changed==original || changed.Kin==original.Kin)throw new Exception("False family match "+i);
+            changed.Kin.CopyTo(copy);
+            if(copy.family!=entry.family || copy.parent_id_1!=entry.parent_id_1 ||
+                copy.parent_id_2!=entry.parent_id_2 || copy.ancestor_family!=entry.ancestor_family ||
+                copy.births!=entry.births || copy.generation!=entry.generation)throw new Exception("Wrong lineage "+i);
+        }
+        original.Kin.CopyTo(entry);
+        entry.saved_items=new List<long>{1};
+        var armed=Row();
+        if(armed==original || armed.Gear[0]!=1 || armed.Kin!=Row().Kin)
+            throw new Exception("Personal gear");
+        entry.saved_items=null;
+        var frozen=Row();
+        ResidentWorld.Details.Reset();
+        var after=Row();
+        if(after==frozen || frozen.Kin==after.Kin)throw new Exception("Family survived world reset");
+        var before=GC.GetAllocatedBytesForCurrentThread();
+        for(int j=0;j<16384;j++)
+        {
+            entry.id++;
+            if(after!=Row())throw new Exception("Repeated kin mismatch");
+        }
+        var allocated=GC.GetAllocatedBytesForCurrentThread()-before;
+        if(allocated!=0)throw new Exception("Repeated family metadata allocation "+allocated);
+        Console.WriteLine("PASS exact family sharing, zero bytes for 16384 captures, distinct gear, all six fields and reset");
+    }
+
+    public static string Check()
+    {
+        CheckFamilySharing();
+        CheckFrozenRows();
+        CheckRetiredPages();
+        CheckSwaps();
+        CheckReclaimedPages();
+        CheckFinishedReaders();
+        CheckBusyReaders();
+        CheckMetabolism();
+        CheckMealLookup();
+        CheckPackedMeals();
+        CheckNameRanges();
+        CheckIdentityFields();
+        CheckWideLinks();
+        CheckPageSize();
+        var t=new ResidentWorld.Town();
+        var first=NewCitizen(1);
+        var a=Add(t,first);
+        var b=Add(t,NewCitizen(2));
+        var third=NewCitizen(3);
+        third.saved_traits.Reverse();
+        third.money++;
+        var c=Add(t,third);
+        if(a.Full!=null || b.Full!=null || c.Full!=null)throw new Exception("Detailed commoners stay uncompressed");
+        first.saved_traits.Clear();
+        a.Export().saved_traits.RemoveAt(0);
+        a.Data.saved_traits.Clear();
+        var y=b.Export();
+        var z=c.Export();
+        if(y.saved_traits.Count!=3 || y.saved_traits[0]!="honest" || z.saved_traits[0]!="fire_proof" ||
+            y.saved_traits[2]!="fire_proof" || y.experience!=12 || y.loot!=3 || y.money!=21 ||
+            z.money!=22 || y.favorite_food!="bread" || y.name!="居民2" || y.health!=85 || y.id!=2 ||
+            y.lover!=4 || b.Full!=null || c.Full!=null)throw new Exception("Shared mutable state or lost fields");
+        var d=NewCitizen(4);
+        d.saved_items=new List<long>{812,long.MaxValue,0,579};
+        var gear=Add(t,d);
+        if(gear.Full!=null)throw new Exception("Equipment was not packed");
+        d.saved_items.Clear();
+        var loadout=gear.Export().saved_items;
+        if(loadout.Count!=4 || loadout[1]!=long.MaxValue || loadout[2]!=0 || loadout[3]!=579)
+            throw new Exception("Packed item order or IDs");
+        loadout[0]=0;
+        if(gear.Export().saved_items[0]!=812)throw new Exception("Mutable equipment shared on export");
+        var noGear=NewCitizen(20013);
+        noGear.saved_items=new List<long>();
+        var unarmed=Add(t,noGear);
+        if(unarmed.Full!=null || unarmed.Export().saved_items.Count!=0 || a.Export().saved_items!=null)
+            throw new Exception("Empty and absent equipment differ");
+        var unusual=NewCitizen(20014);
+        unusual.saved_items=new List<long>(new long[17]);
+        if(Add(t,unusual).Full!=unusual)throw new Exception("Oversized equipment must keep full data");
+        var e=NewCitizen(5);
+        e.saved_traits=null;
+        var f=NewCitizen(6);
+        f.saved_traits.Clear();
+        if(Add(t,e).Export().saved_traits!=null || Add(t,f).Export().saved_traits.Count!=0)
+            throw new Exception("Empty and absent traits differ");
+        var g0=NewCitizen(20008);
+        g0.family=long.MaxValue;
+        g0.parent_id_1=15000000002;
+        g0.parent_id_2=15000000003;
+        g0.ancestor_family=34000000004;
+        g0.generation=5;
+        g0.births=9;
+        var relative=Add(t,g0);
+        g0.family=-1;
+        g0.parent_id_1=-1;
+        var copy=relative.Export();
+        if (relative.Full!=null || copy.family!=long.MaxValue || copy.parent_id_1!=15000000002 ||
+            copy.parent_id_2!=15000000003 || copy.ancestor_family!=34000000004 ||
+            copy.generation!=5 || copy.births!=9) throw new Exception("Packed family record missing");
+        copy.births++;
+        if (relative.Data.births!=9 || relative.Data.family!=long.MaxValue)
+            throw new Exception("Packed family aliases a mutable record");
+        var friend=NewCitizen(20009);
+        friend.best_friend_id=long.MaxValue-5;
+        friend.inventory=new ActorBag{dict=new Dictionary<string,ResourceContainer>()};
+        var stored=Add(t,friend);
+        if(stored.Full!=null) throw new Exception("Simple friend with an empty bag was not compressed");
+        friend.inventory.dict["wood"]=new ResourceContainer();
+        friend.best_friend_id=-1;
+        var fresh=stored.Export();
+        if(fresh.best_friend_id!=long.MaxValue-5 || fresh.inventory==null || fresh.inventory.dict.Count!=0)
+            throw new Exception("Incomplete friend or shared bag");
+        fresh.inventory.dict.Add("wood",new ResourceContainer());
+        fresh.best_friend_id=23;
+        if(stored.Export().inventory.dict.Count!=0 || stored.Export().best_friend_id!=long.MaxValue-5)
+            throw new Exception("Shared expanded inventory");
+        var provisioned=NewCitizen(20356);
+        provisioned.inventory=new ActorBag{dict=new Dictionary<string,ResourceContainer>()};
+        provisioned.inventory.dict.Add("bread",new ResourceContainer("bread",4));
+        var carrier=Add(t,provisioned);
+        if(carrier.Full!=null || carrier.Body.StockCount!=4 || carrier.Packed.StockId!="bread" || (carrier.Body.FastFlags & 16)==0)
+            throw new Exception("Simple resource stack not packed");
+        provisioned.inventory.dict.Clear();
+        var firstProvision=carrier.Export();
+        if(firstProvision.inventory.dict["bread"].amount!=4)throw new Exception("Borrowed live inventory");
+        firstProvision.inventory.dict.Clear();
+        if(carrier.Export().inventory.dict["bread"].amount!=4)throw new Exception("Shared expanded stack");
+        var scratch=ResidentWorld.Compact.NewBag();
+        var sample=new ActorData();
+        carrier.Packed.Fill(sample,2,3,carrier.Body,null,scratch);
+        if(sample.inventory.dict["bread"].amount!=4)throw new Exception("Missing scratch entry");
+        stored.Packed.Fill(sample,2,3,stored.Body,null,scratch);
+        if(sample.inventory.dict.Count!=0)throw new Exception("Previous resources carried into empty bag");
+        var bagLease=new ResidentWorld.ReadLease();
+        var table=t.Book.Share(bagLease,t.Members.Count);
+        var snapshot=carrier.Body;
+        int copies=t.Book.Copies;
+        carrier.Body.ConsumeOne();
+        if(t.Book.Copies!=copies)throw new Exception("Meal copied an identity page during save");
+        if(carrier.Export().inventory.dict["bread"].amount!=3)throw new Exception("Supply change lost");
+        var frozen=table[carrier.Index/ResidentWorld.RegisterBook.Size][carrier.Index%ResidentWorld.RegisterBook.Size];
+        frozen.Fill(sample,2,3,snapshot,null,scratch);
+        if(sample.inventory.dict["bread"].amount!=4 || sample.food_consumed!=0)
+            throw new Exception("Live meal changed frozen inventory");
+        bagLease.Close();
+        var home2=new ResidentWorld.Town();
+        var copied=ResidentWorld.Resident.CopyForLedger(carrier.Export(),home2);
+        var moved=Add(home2,copied);
+        if(moved.Export().inventory.dict["bread"].amount!=3 || moved.Export().food_consumed!=1)
+            throw new Exception("Supply lost in ledger transfer");
+        for(int meal=0;meal<3;meal++) moved.Body.ConsumeOne();
+        var empty=moved.Export();
+        if(empty.inventory==null || empty.inventory.dict.Count!=0 || empty.food_consumed!=4 ||
+            (moved.Body.FastFlags & 16)!=0 || carrier.Export().inventory.dict["bread"].amount!=3)
+            throw new Exception("Depleted bag or shared stock");
+        bool rejected=false;
+        try { moved.Body.ConsumeOne(); } catch(InvalidOperationException) { rejected=true; }
+        if(!rejected || moved.Body.StockCount!=0 || moved.Body.Meals!=4)
+            throw new Exception("Overdrawn inventory");
+        if(Add(home2,empty).Export().inventory?.dict.Count!=0 || Add(home2,NewCitizen(20404)).Export().inventory!=null)
+            throw new Exception("Empty and absent packs must remain distinct");
+        Console.WriteLine("PASS meal isolation, migration and empty inventory, identity copies=0");
+        var mixed=NewCitizen(20357);
+        mixed.inventory=carrier.Export().inventory;
+        mixed.inventory.dict.Add("wood",new ResourceContainer("wood",2));
+        if(Add(t,mixed).Full!=mixed)throw new Exception("Multi-stack inventory truncated");
+        var ambiguous=NewCitizen(20358);
+        ambiguous.inventory=carrier.Export().inventory;
+        ambiguous.inventory.dict["bread"]=new ResourceContainer("wood",1);
+        if(Add(t,ambiguous).Full!=ambiguous)throw new Exception("Invalid stack normalized");
+        var full=NewCitizen(20010);
+        full.inventory=friend.inventory;
+        if(Add(t,full).Full!=full) throw new Exception("Malformed inventory cannot be packed");
+        full=NewCitizen(20011);
+        full.inventory=new ActorBag{dict=new Dictionary<string,ResourceContainer>(),last_item_to_render="stone"};
+        if(Add(t,full).Full!=full) throw new Exception("Last item not preserved");
+        full=NewCitizen(20012);
+        full.inventory=new ActorBag();
+        if(Add(t,full).Full!=full) throw new Exception("Null dictionary was changed");
+        var archive=NewCitizen(20015);
+        archive.homeBuildingID=long.MaxValue-313;
+        archive.custom_data_int=new CustomDataContainer<int>();
+        archive.custom_data_long=new CustomDataContainer<long>();
+        archive.custom_data_float=new CustomDataContainer<float>();
+        archive.custom_data_bool=new CustomDataContainer<bool>();
+        archive.custom_data_string=new CustomDataContainer<string>();
+        archive.custom_data_long.dict["id"]=long.MaxValue;
+        archive.custom_data_float.dict["hp"]=0.3125f;
+        archive.custom_data_bool.dict["legal"]=false;
+        archive.custom_data_string.dict["tag"]="族裔";
+        archive.custom_data_string.dict["note"]=null;
+        var entry=Add(t,archive);
+        if(entry.Full!=null) throw new Exception("Extension tables were not packed");
+        archive.custom_data_string.dict.Clear();
+        var adult=entry.Export();
+        if(adult.homeBuildingID!=long.MaxValue-313) throw new Exception("Home ID was not restored");
+        if(adult.custom_data_string.dict["tag"]!="族裔" || adult.custom_data_string.dict["note"]!=null ||
+           adult.custom_data_long.dict["id"]!=long.MaxValue || adult.custom_data_bool.dict["legal"] ||
+           adult.custom_data_float.dict["hp"]!=0.3125f || adult.custom_data_int.dict.Count!=0)
+            throw new Exception("Changed extension data");
+        adult.custom_data_long.dict.Clear();
+        if(entry.Export().custom_data_long.dict["id"]!=long.MaxValue)
+            throw new Exception("Shared exported table");
+        var independent=ResidentWorld.Resident.CopyForLedger(adult,t);
+        if(independent==null || independent.homeBuildingID!=adult.homeBuildingID ||
+           independent.id!=adult.id || independent.custom_data_bool.dict["legal"]!=false ||
+           independent.health!=adult.health)throw new Exception("Fast actor handoff");
+        independent.custom_data_string.dict.Clear();
+        independent.saved_traits.Clear();
+        if(adult.custom_data_string.dict.Count!=2 || adult.saved_traits.Count==0)
+            throw new Exception("Mutable fields shared during handoff");
+        adult.homeBuildingID=-1;
+        if(entry.Export().homeBuildingID!=long.MaxValue-313)throw new Exception("House sharing");
+        CheckSavedVitals();
+        CheckReusableRows();
+        CheckTableRows();
+        var odd=NewCitizen(20016);
+        odd.custom_data_float=new CustomDataContainer<float>();
+        odd.custom_data_float.dict["nan"]=float.NaN;
+        if(ResidentWorld.Resident.CopyForLedger(odd,t)!=null) throw new Exception("Must use native fallback");
+        if(Add(t,odd).Full!=odd) throw new Exception("Nonfinite extensions should stay native");
+        var changed=NewCitizen(20017);
+        changed.custom_data_bool=new CustomDataContainer<bool>();
+        changed.custom_data_bool.dict=new Dictionary<string,bool>(StringComparer.OrdinalIgnoreCase);
+        if(Add(t,changed).Full!=changed) throw new Exception("Changed dictionary semantics");
+        var tooLarge=NewCitizen(20018);
+        tooLarge.custom_data_int=new CustomDataContainer<int>();
+        for(int i=0;i<33;i++) tooLarge.custom_data_int.dict.Add("col"+i,i);
+        if(Add(t,tooLarge).Full!=tooLarge) throw new Exception("Unbounded extension table");
+        for(int i=0;i<20000;i++)
+        {
+            var g=NewCitizen(7+i);
+            g.money=1000+i;
+            var p=Add(t,g);
+            if(p.Export().money!=1000+i)throw new Exception("Profile capacity changed a citizen");
+        }
+        if(t.Members[t.Members.Count-1].Full==null || Add(t,NewCitizen(20007)).Full!=null)
+            throw new Exception("Expected bounded storage with continued reuse");
+        return "PASS 20018 citizens, personal traits, isolated data, family links, friends, empty and nonempty bags, equipment, extension tables, capacity";
+    }
+}

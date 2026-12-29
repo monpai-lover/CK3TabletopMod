@@ -1,0 +1,1394 @@
+// Copy only into the disposable CK3Bench game's Code directory.
+// This file is deliberately excluded from the mod and its normal build.
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using HarmonyLib;
+using UnityEngine;
+using Clock = System.Diagnostics.Stopwatch;
+
+namespace CK3TabletopMod
+{
+    // Bench-only load observations. Read the full ID list once on the
+    // isolated slot, outside the timed circuit. Do not modify the loader.
+    internal static partial class ResidentWorld
+    {
+        static long[] loadingIds;
+        static bool sawLoad,verifiedBoundary;
+        static List<long> retiredIds;
+        static int retiredFrame;
+        internal static bool ReloadRequested { get { return StressLauncher.Integer("AUDIT_RELOAD",0)==1; } }
+
+        // Only revisit the IDs whose native dictionary entries were still
+        // pending cleanup on the first tick. Do not re-scan the population.
+        internal static void AuditDisposals()
+        {
+            var pending=retiredIds;
+            if(pending==null || retiredFrame>=Time.frameCount)return;
+            int waited=Time.frameCount-retiredFrame;
+            int native=0,inactive=0,listed=0,lost=0,overlap=0;
+            foreach(long id in pending)
+            {
+                bool full=World.world.units.dict.TryGetValue(id,out var a);
+                bool stored=people.TryGetValue(id,out var r);
+                if(full)
+                {
+                    native++;
+                    if(a==null || !a.isAlive() || a.isRekt())inactive++;
+                }
+                if(stored && r.Id==id)listed++;
+                if(full && stored)overlap++;
+                if(!full && !stored)lost++;
+            }
+            PopulationProbe.Note("retireAudit delta="+waited+" initial="+pending.Count+
+                " native="+native+" inactive="+inactive+" listed="+listed+" overlap="+overlap+" missing="+lost);
+            if(overlap!=0 && waited>=8)
+                throw new InvalidDataException("Retired native entries never removed");
+            if(overlap==0)retiredIds=null;
+        }
+        internal static bool Auditing { get { return loadingIds!=null; } }
+        internal static bool ReadyForAudit { get { return Auditing && verifiedBoundary; } }
+
+        [HarmonyPatch(typeof(ActorManager),nameof(ActorManager.loadFromSave))]
+        internal static class LoadingIds
+        {
+            [HarmonyPriority(Priority.First)]
+            static void Prefix(List<ActorData> pList)
+            {
+                if(!ReloadRequested || pList==null || pList.Count==0 ||
+                   Application.productName!="CK3Bench" || string.IsNullOrEmpty(StressLauncher.Dir))return;
+                sawLoad=verifiedBoundary=false;
+                var ids=new long[pList.Count];
+                long low=long.MaxValue,high=-1;
+                for(int i=0;i<pList.Count;i++)
+                {
+                    long id=pList[i]?.id??-1;
+                    if(id<0)throw new InvalidDataException("Invalid saved identity at "+i);
+                    ids[i]=id;
+                    if(id<low)low=id;
+                    if(id>high)high=id;
+                }
+                // Keep the full array for subsequent equality checks. The bit
+                // index for duplicate detection is discarded before the loader runs.
+                var unique=new ResidentLoadIds(ids.Length,low,high);
+                foreach(long id in ids)
+                    if(!unique.Add(id))throw new InvalidDataException("Duplicate saved identity "+id);
+                loadingIds=ids;
+                retiredIds=null;
+                var stats=World.world.map_stats;
+                PopulationProbe.Note("rosterInput saved="+ids.Length+" time="+stats.world_time.ToString("R",CultureInfo.InvariantCulture)+
+                    " nextId="+stats.id_unit);
+            }
+            [HarmonyPriority(Priority.Last)]
+            static void Postfix()
+            {
+                if(!Auditing)return;
+                AuditIds("loaded");
+                sawLoad=true;
+            }
+        }
+
+        [HarmonyPatch(typeof(MapBox),nameof(MapBox.finishingUpLoading))]
+        internal static class FinishingIds
+        {
+            [HarmonyPriority(Priority.Last)]
+            static void Postfix()
+            {
+                if(!Auditing)return;
+                AuditIds("beforeTick");
+                try
+                {
+                    PopulationProbe.Note("boundary "+CK3KinRegister.AuditSavedLives());
+                    verifiedBoundary=sawLoad;
+                }
+                catch(Exception e)
+                {
+                    PopulationProbe.Note("boundary error="+e.GetType().Name);
+                }
+            }
+        }
+
+        internal static void AuditIds(string phase)
+        {
+            var ids=loadingIds;
+            if(ids==null)return;
+            var w=World.world;
+            int native=0,registered=0,duplicates=0,missing=0,wrong=0,unusable=0;
+            string sample="";
+            var noted=new HashSet<long>();
+            foreach(long id in ids)
+            {
+                bool stored=people.TryGetValue(id,out var r);
+                bool full=w.units.dict.TryGetValue(id,out var a);
+                if(full)
+                {
+                    native++;
+                    noted.Add(id);
+                    if(a?.data==null || a.data.id!=id)wrong++;
+                    if(a==null || !a.isAlive() || a.isRekt())unusable++;
+                }
+                if(stored)
+                {
+                    registered++;
+                    if(r.Id!=id)wrong++;
+                }
+                if(stored && full)
+                {
+                    duplicates++;
+                    if(phase=="warmup")
+                    {
+                        if(a!=null && a.isAlive() && !a.isRekt())
+                            throw new InvalidDataException("Two live owners of ID "+id);
+                        if(retiredIds==null)retiredIds=new List<long>();
+                        retiredIds.Add(id);
+                        retiredFrame=Time.frameCount;
+                    }
+                    if(duplicates<=6)sample+=" twin"+duplicates+"="+id+"-"+(a!=null && a.isAlive())+"-"+(a!=null && a.isRekt());
+                }
+                else if(!stored && !full)
+                {
+                    missing++;
+                    if(missing<=6)sample+=" lost"+missing+"="+id;
+                }
+            }
+            foreach(var entry in w.units.dict)
+                if(!noted.Contains(entry.Key) && sample.Length<320)
+                    sample+=" additional="+entry.Key+"-"+entry.Value?.asset?.id;
+            PopulationProbe.Note("rosterStep="+phase+" time="+w.getCurWorldTime().ToString("R",CultureInfo.InvariantCulture)+
+                " stamped="+ids.Length+" native="+w.units.Count+" registered="+Registered+" nativeMatched="+native+
+                " registeredMatched="+registered+" missing="+missing+" duplicates="+duplicates+
+                " wrong="+wrong+" unusable="+unusable+" unlistedNative="+(w.units.Count-native)+
+                " unlistedRegistry="+(Registered-registered)+sample);
+            if(phase=="warmup")loadingIds=null;
+            else if(duplicates!=0 || missing!=0 || wrong!=0 || unusable!=0 ||
+                    native!=w.units.Count || registered!=Registered || native+registered!=ids.Length)
+                throw new InvalidDataException("Roster failed at "+phase);
+        }
+    }
+
+    internal static partial class CK3KinRegister
+    {
+        // Runs on an explicitly requested readback before warmup, once per
+        // load. Keep this probe separate from the mod's production assembly.
+        internal static string AuditLastEvent()
+        {
+            return journal.RowAt(journal.Count-1,out var row) ?
+                "eventTail index="+journal.Count+" id="+row.Id+" kind="+row.Kind+" year="+row.Year+
+                " related="+row.Related+" code="+row.Code : "eventTail none";
+        }
+        internal static string AuditSavedLives()
+        {
+            var map=World.world;
+            var stats=map.map_stats;
+            string savedKey=null;
+            stats.custom_data?.get(NextId,out savedKey,null);
+            if(owner!=stats || Damaged!=0 || savedKey==null ||
+                !long.TryParse(savedKey,NumberStyles.Integer,CultureInfo.InvariantCulture,out var expectedId) ||
+                expectedId!=stats.id_unit || past.High>=expectedId)
+                throw new InvalidDataException("Missing or damaged lifetime archive at load");
+            int samples=0;
+            for(int j=0;j<Math.Min(17,past.Count);j++)
+            {
+                int i=(int)((long)(past.Count-1)*j/Math.Max(1,Math.Min(17,past.Count)-1));
+                if(!past.RowAt(i,out var a) || Lookup(a.Id,out var b)!=Source.Archive ||
+                   a.Id!=b.Id || a.A!=b.A || a.B!=b.B || a.Sex!=b.Sex || a.Name!=b.Name ||
+                   a.End<=0 || a.End!=b.End || a.Cause!=b.Cause || a.Id>=stats.id_unit)
+                    throw new InvalidDataException("Lifetime lookup at ordinal "+i);
+                samples++;
+            }
+            return "auditLoaded time="+map.getCurWorldTime().ToString("R",CultureInfo.InvariantCulture)+
+                " actors="+map.units.Count+" registered="+ResidentWorld.Registered+
+                " savedId="+savedKey+" nextId="+stats.id_unit+" high="+past.High+
+                " lives="+past.Count+" events="+journal.Count+" countries="+countries.Count+
+                " spelling="+spellings.Count+" damaged="+Damaged+" sampled="+samples;
+        }
+    }
+
+    [HarmonyPatch(typeof(MapBox), nameof(MapBox.finishingUpLoading))]
+    internal static class StressLauncher
+    {
+        internal static readonly string Dir = Environment.GetEnvironmentVariable("CK3TT_BENCH");
+        internal static int Integer(string key, int fallback)
+        {
+            int n;
+            return int.TryParse(Environment.GetEnvironmentVariable("CK3TT_" + key), out n) ? n : fallback;
+        }
+        static bool started;
+        internal static int Worlds;
+        static void Postfix()
+        {
+            Worlds++;
+            Debug.Log("[CK3-bench] World ready. " + Application.productName + " " + Application.persistentDataPath + " " + Dir);
+            if (started || string.IsNullOrEmpty(Dir) ||
+                !Application.persistentDataPath.EndsWith("CK3Bench", StringComparison.Ordinal)) return;
+            started = true;
+            Application.runInBackground = true;
+            var host = new GameObject("CK3 population validation");
+            UnityEngine.Object.DontDestroyOnLoad(host);
+            if(Integer("PROFILE",0)!=0)host.AddComponent<PopulationBeginFrame>();
+            host.AddComponent<PopulationProbe>();
+            Debug.Log("[CK3-bench] Starting isolated profile " + Application.persistentDataPath);
+        }
+    }
+
+    [HarmonyPatch]
+    internal static class StressTiming
+    {
+        internal static readonly string[] Names = Methods(new[] {"Update","updateSimulation","updateActors","updateBuildings",
+            "updateCities","calculateVisibleObjects","renderStuff",
+            "updateDirtyMetaContainersAndCleanup","checkDirtyUnits","updateMapLayers","updateWorldBehaviours",
+            "updateDynamicSprites","updateMetaHistory","checkMetaObjectsDestroy","checkObjectsToDestroy",
+            "QuantumSpriteManager.updateSystems","MoveCamera.update","ZoneCamera.update","NameplateManager.update",
+            "QualityChanger.update","MapStats.updateStatsForPanel","MapStats.recalcCounters","KingdomManager.update",
+            "CK3TabletopMod.TabletopStageManager.UpdatePerFrame","CK3TabletopMod.PaperMapRenderer.UpdatePerFrame",
+            "CK3TabletopMod.PaperMapRenderer.RebuildTerrainDataSync","CK3TabletopMod.PaperMapRenderer.RebuildPoliticalTexturesSync",
+            "CK3TabletopMod.CK3Terrain3DRenderer.UpdatePerFrame","CK3TabletopMod.CK3MapNameRenderer.UpdatePerFrame",
+            "CK3TabletopMod.CK3Props3DRenderer.LateUpdate","CK3TabletopMod.CK3Props3DRenderer.RebuildAllChunksFull",
+            "CK3TabletopMod.CK3Warfare3DRenderer.LateUpdate","CK3TabletopMod.CK3Ship3DRenderer.LateUpdate",
+            "CK3TabletopMod.CK3InstitutionRuntime.Update","CK3TabletopMod.CK3LordPlayRuntime.Update",
+            "CK3TabletopMod.ResidentWorld.Draw","CK3TabletopMod.ResidentWorld.Tick","CK3TabletopMod.ResidentWorld.Map",
+            "BuildingZonesSystem.update","SimObjectsZones.update","checkDirtyMetaObjects","checkEventHouses",
+            "CityManager.updateDirtyBuildings","KingdomManager.updateDirtyBuildings","MapChunkManager.update",
+            "BuildingManager.calculateVisibleBuildings","ActorManager.calculateVisibleActors","redrawMiniMap",
+            "ZoneCalculator.UpdateDirty","ZoneCalculator.draw","UnitLayer.UpdateDirty","MapLayer.updatePixels",
+            "CK3TabletopMod.PaperMapRenderer.StartAsyncTerrainRebuild","CK3TabletopMod.PaperMapRenderer.PollAsyncWorkers",
+            "CK3TabletopMod.PaperMapRenderer.ComputePoliticalSignature","CK3TabletopMod.PaperMapRenderer.StartAsyncPoliticalRebuild",
+            "CK3TabletopMod.PaperMapRenderer.HasRealStructuralTerrainChange","CK3TabletopMod.CK3MapNameRenderer.RebuildAllRealmNames",
+            "WorldTilemap.redrawTiles","SimObjectsZones.clearChunkObjects","SimObjectsZones.checkBuildings",
+            "SimObjectsZones.checkUnits","SimObjectsZones.reset","SimObjectsZones.clearAllDisposed","IslandsCalculator.recalcActors",
+            "BatchBuildings.updateComponents","BatchBuildings.updateSpreadTrees","BatchBuildings.updateSpreadPlants",
+            "BatchBuildings.updateSpreadFungi","BatchBuildings.updatePositionsDirty","City.updateCityStatus","City.updateCitizens",
+            "City.update","WildKingdomsManager.updateDirtyBuildings","MapBox.checkSimManagerLists","MapBox.checkEventBuildingsDestroy",
+            "MapBox.checkEventUnitsDestroy","MapBox.checkAnyMetaAddedRemoved",
+            "ai.behaviours.CityBehBuild.calcPossibleBuildings","ai.behaviours.CityBehBuild.tryToBuild",
+            "ai.behaviours.CityBehBuild.makeRoadsBuildings","ai.behaviours.CityBehBuild.getDockTile",
+            "ai.behaviours.CityBehBuild.tryToBuildInZones","CityBehCheckFarms.execute","CityBehBorderShrink.execute","CityBehCheckLoyalty.execute",
+            "ai.behaviours.CityBehBorderSteal.execute","ai.behaviours.CityBehBuild.execute",
+            "ai.behaviours.CityBehCheckDestruction.execute","ai.behaviours.CityBehCheckCitizenTasks.execute",
+            "ai.behaviours.CityBehSupplyKingdomCities.execute","ai.behaviours.CityBehCheckAttackZone.execute",
+            "ai.behaviours.CityBehCheckArmy.execute","ai.behaviours.CityBehProduceBoat.execute",
+            "ai.behaviours.CityBehCheckLeader.execute","ai.behaviours.CityBehProduceResources.execute",
+            "CK3TabletopMod.CK3MapNameRenderer.RebuildSingleEntityGroup","City.updateTotalFood","City.updateCapture",
+            "CK3TabletopMod.CK3InstitutionSystem.FlushToMapStats","CK3TabletopMod.CK3DynastySystem.FlushToMapStats","TilemapExtended.redraw","UnitSpriteConstructorAtlas.checkDirty",
+            "CK3TabletopMod.ResidentWorld.Produce","CK3TabletopMod.ResidentWorld.MaintainStreets",
+            "CK3TabletopMod.MapModeBridge.Update","CK3TabletopMod.MapModeBridge.OnGUI",
+            "CK3TabletopMod.TabletopControlUI.OnGUI","CK3TabletopMod.CK3LordPlayUI.OnGUI",
+            "CK3TabletopMod.CK3InstitutionPanelUI.OnGUI","CK3TabletopMod.TabletopCameraController.Update",
+            "CK3TabletopMod.ResidentWorld.Snapshot","CK3TabletopMod.ResidentWorld.Layout",
+            "CK3TabletopMod.ResidentVegetation.Prefix","CK3TabletopMod.ResidentBuildingCounts+Counters.Prefix",
+            "CK3TabletopMod.ResidentSpatialUpdates+ChangedActors.Prefix","CK3TabletopMod.ResidentSpatialUpdates+ChangedActors.Prepare",
+            "DiscordTracker.Update","VersionCheck.checkVersion","CK3TabletopMod.CK3InstitutionSystem.SlowTick",
+            "Actor.getTopicSpriteTrait","Actor.getSocializeTopic","CommunicationTopicLibrary.getTopicSprite",
+            "Actor.playIdleSound","BehDoTalk.continueTalk","Actor.setTask","SpriteTextureLoader.getSprite",
+            "SpriteTextureLoader.getSpriteList","QuantumSpriteLibrary.drawSocialize",
+            "CK3TabletopMod.CK3InstitutionSystem.StepPendingYearlyStage","CK3TabletopMod.CK3InstitutionSystem.EmergentNaming",
+            "CK3TabletopMod.CK3InstitutionSystem.SyncAllCityNamesWithCounties","CK3TabletopMod.CK3InstitutionSystem.RefreshDisplayNames",
+            "CK3TabletopMod.CK3MapReplaySystem.CaptureSnapshotNow","CK3TabletopMod.CK3KingdomArchive.SnapshotAllRealms",
+            "CK3TabletopMod.CK3DynastySystem.YearlyTick","CK3TabletopMod.CK3WarSystem.YearlyTick",
+            "CK3TabletopMod.CK3GrandStrategyExtras.YearlyTick","CK3TabletopMod.CK3PersonalDiplomacySystem.YearlyTick",
+            "CK3TabletopMod.ResidentWorld.Hit","CK3TabletopMod.ResidentWorld.LocatePeople",
+            "CK3TabletopMod.ResidentItems+Cleanup.Prefix","CK3TabletopMod.ResidentItems.AnyFavorite",
+            "CK3TabletopMod.ResidentWildBuildings+Update.Prefix","CK3TabletopMod.CK3MapReplayRuntime.Update",
+            "ZoneMetaDataVisualizer.update","MapChunkManager.updateDirtyChunks","MoveCamera.updateCamera",
+            "DatabaseManager.update","PlayerControl.updateControls","DBInserter.executeCommandsAsync",
+            "CK3TabletopMod.ResidentDispatch.Actors","CK3TabletopMod.ResidentDispatch.Buildings",
+            "CK3TabletopMod.ResidentDispatch.Render","CK3TabletopMod.ResidentDispatch.Submit",
+            "CK3TabletopMod.ResidentWorld.BatchSprites","Config.forceGC","AutoSaveManager.update",
+            "CK3TabletopMod.ResidentFamilies.Refresh","CK3TabletopMod.ResidentWorld.KeepFamilies",
+            "CK3TabletopMod.ResidentFamilies.Cleanup","CK3TabletopMod.ResidentFamilies.Preserve",
+            "CK3TabletopMod.ResidentWorkers.Run","BuildingManager.fillVisibleObjects",
+            "ActorManager.update","CityManager.update","BuildingManager.update",
+            "BatchActors.b6_updateAI","BatchActors.b5_checkPathMovement","BatchActors.b3_findEnemyTarget",
+            "BatchActors.b4_checkTaskVerifier","BatchActors.u10_checkSmoothMovement","BatchActors.b6_0_updateDecision",
+            "BatchActors.u8_checkUpdateTimers","ActorManager.precalculateRenderDataParallel",
+            "CK3TabletopMod.ResidentWorld.RunCalendar","CK3TabletopMod.ResidentGrid.Populate",
+            "CK3TabletopMod.ResidentGrid.Place","CK3TabletopMod.ResidentGrid.Finish",
+            "CK3TabletopMod.ResidentGrid.Gather","CK3TabletopMod.ResidentAnchors.Begin",
+            "CK3TabletopMod.ResidentAnchors.ScanSet","CK3TabletopMod.ResidentSpatialUpdates+ChangedActors.Index",
+            "CK3TabletopMod.ResidentDispatch.RunBlocks",
+            "CK3TabletopMod.ResidentVegetation+Timed.Tick","CK3TabletopMod.ResidentVegetation+Timed.Flush",
+            "CK3TabletopMod.ResidentVegetation.Advance","CK3TabletopMod.ResidentWorld.PrepareRoutes",
+            "CK3TabletopMod.ResidentWorld.RetainTrips","CK3TabletopMod.ResidentWorld.FillRoutes",
+            "CK3TabletopMod.ResidentWorld.StartRoutes","CK3TabletopMod.ResidentWorld.ExpandRoutes",
+            "CK3TabletopMod.ResidentWorld.PublishRoutes","CK3TabletopMod.ResidentWorld.CompleteRoutes",
+            "CK3TabletopMod.CK3Props3DRenderer.FilterReplacedSprites","BuildingManager.precalculateRenderDataParallel",
+            "CK3TabletopMod.ResidentSpatialUpdates+SpatialIndex.Prefix","SimObjectsZones.clearTileUnits",
+            "SimObjectsZones.clearCaptureAndDangerZones","SimObjectsZones.clearIslandsDocks",
+            "ActorManager.prepareForMetaChecks","CityPlaceFinder.recalc","BehKingCheckNewCityFoundation.execute",
+            "BehTryNewPlot.execute","CK3TabletopMod.ResidentWorld.Review","CK3TabletopMod.ResidentHousing.Prefix",
+            "BatchBuildings.updatePoopTurningIntoFlora","BatchBuildings.updateAutoRemove","BatchBuildings.updateTilesDirty",
+            "@toCamera","@postToEarly","@earlyToLate","@usedKB"});
+        static string[] Methods(string[] baseNames)
+        {
+            if(StressLauncher.Integer("PROFILE",0)!=2)return baseNames;
+            var names=new List<string>(baseNames);
+            names.InsertRange(names.Count-4,new[]{"ActorManager.prepareLists","ActorManager.fillVisibleObjects",
+                "ActorManager.precalculateRenderDataNormal","ActorManager.clearLists"});
+            const BindingFlags draws=BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.DeclaredOnly;
+            foreach(var draw in typeof(QuantumSpriteLibrary).GetMethods(draws))
+            {
+                if(!draw.Name.StartsWith("draw",StringComparison.Ordinal) || draw.Name=="drawBoatIcons" ||
+                    draw.GetParameters().Length!=1 || draw.GetParameters()[0].ParameterType!=typeof(QuantumSpriteAsset))
+                    continue;
+                string key="QuantumSpriteLibrary."+draw.Name;
+                if(!names.Contains(key))names.Insert(names.Count-4,key);
+            }
+            foreach(var type in typeof(City).Assembly.GetTypes())
+            {
+                if(type.IsAbstract || !typeof(BehaviourActionCity).IsAssignableFrom(type))continue;
+                var m=type.GetMethod("execute",BindingFlags.Instance|BindingFlags.Public|BindingFlags.DeclaredOnly,
+                    null,new[]{typeof(City)},null);
+                if(m==null)continue;
+                string key=type.FullName+".execute";
+                if(!names.Contains(key))names.Insert(names.Count-4,key);
+            }
+            return names.ToArray();
+        }
+        static readonly Dictionary<MethodBase,int> Which = new Dictionary<MethodBase,int>();
+        internal static readonly double[] Cost = new double[Names.Length];
+        internal static bool Record;
+        static IEnumerable<MethodBase> TargetMethods()
+        {
+            int n = StressLauncher.Integer("PROFILE",0)==0?7:Names.Length;
+            for (int i=0;i<n;i++)
+            {
+                if(Names[i][0]=='@')continue;
+                int k=Names[i].LastIndexOf('.');
+                Type owner=k<0?typeof(MapBox):Names[i].StartsWith("CK3")?
+                    typeof(Main).Assembly.GetType(Names[i].Substring(0,k)):typeof(MapBox).Assembly.GetType(Names[i].Substring(0,k));
+                if(owner==null) continue;
+                MethodBase method=AccessTools.DeclaredMethod(owner,Names[i].Substring(k+1));
+                if(method==null || method.IsAbstract)continue;
+                Which[method]=i;
+                yield return method;
+            }
+        }
+        internal static readonly long[] Alloc = new long[Names.Length];
+        internal static readonly int[] Calls = new int[Names.Length];
+        internal static readonly Func<long> GetBytes = MakeReader();
+        static Func<long> MakeReader()
+        {
+            if(StressLauncher.Integer("PROFILE",0)!=2) return null;
+            // Unity Mono's GC.GetAllocatedBytesForCurrentThread returns zero.
+            // This is a whole-heap delta including other threads, not attribution.
+            return UnityEngine.Profiling.Profiler.GetMonoUsedSizeLong;
+        }
+        struct Stamp { internal long T, Bytes; }
+        static void Prefix(out Stamp __state)
+        {
+            __state=default(Stamp);
+            if (!Record) return;
+            __state.T=Clock.GetTimestamp();
+            if(GetBytes!=null)__state.Bytes=GetBytes();
+        }
+        static void Postfix(MethodBase __originalMethod,Stamp __state)
+        {
+            if(__state.T==0)return;
+            int i=Which[__originalMethod];
+            Cost[i]+=(Clock.GetTimestamp()-__state.T)*1000.0/Clock.Frequency;
+            if(GetBytes!=null) {Alloc[i]+=Math.Max(0,GetBytes()-__state.Bytes); Calls[i]++;}
+        }
+    }
+
+    [DefaultExecutionOrder(-31000)]
+    public sealed class PopulationBeginFrame : MonoBehaviour
+    {
+        internal static double Early;
+        void Update() { Early=(double)Clock.GetTimestamp()/Clock.Frequency; }
+    }
+
+    [DefaultExecutionOrder(27000)]
+    public sealed class PopulationProbe : MonoBehaviour
+    {
+        static readonly string Dir = StressLauncher.Dir;
+        static readonly bool CloseOnly = StressLauncher.Integer("CLOSE_ONLY",0)!=0;
+        static readonly string[] Phases = StressLauncher.Integer("CIRCUIT",0)!=0
+            ? new[]{"circuit"} : new[]{"town", "pan", "overview", "zoom"};
+        static readonly Type Api = typeof(Main).Assembly.GetType("CK3TabletopMod.ResidentWorld");
+        static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+        int rendered, beforeRender;
+        readonly string extra = Environment.GetEnvironmentVariable("CK3TT_EXTRA");
+        void Validate(string method)
+        {
+            if (StressLauncher.Integer("TEST",0)!=1 || string.IsNullOrEmpty(extra)) return;
+            Note(method+" "+AccessTools.Method(Api,method).Invoke(null,new object[]{extra}));
+        }
+        // Only this isolated Windows process. Compare main-thread cycles,
+        // CPU time, memory and fault counts with the wall-clock intervals.
+        [StructLayout(LayoutKind.Sequential)]
+        struct WorkingMemory
+        {
+            public uint Size, Faults;
+            public UIntPtr Peak, Current, PeakPaged, Paged, PeakNonpaged, Nonpaged, Pagefile, PeakPagefile;
+        }
+        [DllImport("kernel32.dll")] static extern bool QueryThreadCycleTime(IntPtr thread,out ulong cycles);
+        [DllImport("kernel32.dll")] static extern bool GetProcessTimes(IntPtr process,out long born,out long exit,
+            out long kernel,out long user);
+        [DllImport("psapi.dll")] static extern bool GetProcessMemoryInfo(IntPtr process, out WorkingMemory m, uint size);
+        static readonly uint memorySize=(uint)Marshal.SizeOf(typeof(WorkingMemory));
+        struct Cpu
+        {
+            internal ulong Cycles;
+            internal long Time;
+            internal uint Faults;
+            internal int Memory;
+            internal static Cpu Read()
+            {
+                WorkingMemory mem;
+                long born,exit,kernel,user;
+                ulong cycles;
+                if(!GetProcessMemoryInfo(new IntPtr(-1),out mem,memorySize) ||
+                   !GetProcessTimes(new IntPtr(-1),out born,out exit,out kernel,out user) ||
+                   !QueryThreadCycleTime(new IntPtr(-2),out cycles))
+                    throw new InvalidOperationException("Process timing unavailable");
+                return new Cpu { Cycles=cycles, Time=kernel+user, Faults=mem.Faults,
+                    Memory=(int)(mem.Current.ToUInt64()>>20) };
+            }
+        }
+        readonly Cpu[] cpu=new Cpu[MaxSamples+1];
+        readonly long[] usedKB = new long[MaxSamples];
+        int autoFrame = -1,completedSaves;
+        bool TwoSaves { get { return extra=="pairtimer" || extra=="seasons"; } }
+        bool TimedSave { get { return TwoSaves || extra=="scheduled" || extra=="delayed"; } }
+        bool ShortTimer { get { return extra=="pairtimer" || extra=="delayed"; } }
+        static Func<int> pendingReader;
+        static int DiskState()
+        {
+            if(pendingReader==null)
+            {
+                var method=Api==null ? null : AccessTools.PropertyGetter(Api,"WaitingForDisk");
+                if(method==null)return 0;
+                pendingReader=(Func<int>)Delegate.CreateDelegate(typeof(Func<int>),method);
+            }
+            return pendingReader();
+        }
+        // The timer test uses AutoSaveManager.update's own clock. Protect this
+        // isolated profile from rotation, leave the writer and world untouched.
+        static PopulationProbe scheduledHost;
+        bool oldAutosaves;
+        float oldCountdown;
+        HashSet<string> oldFiles;
+
+        [HarmonyPatch(typeof(AutoSaveManager),nameof(AutoSaveManager.autoSave))]
+        internal static class ScheduledSave
+        {
+            static void Prefix(ref bool pSkipDelete, bool pForce, out double __state)
+            {
+                __state=0;
+                var host=scheduledHost;
+                if(host==null)return;
+                if(!host.nativePrune)pSkipDelete=true;
+                if(!pForce || AutoSaveManager._time>0 || host.autoBegin>0 ||
+                    host.completedSaves>=(host.TwoSaves ? 2 : 1) ||
+                    host.autoFrame>=0 && host.completedSaves==0)
+                    throw new InvalidOperationException("Unexpected save before or after the timed request");
+                host.autoFrame=host.sample;
+                if(host.firstSaveFrame<0)host.firstSaveFrame=host.sample;
+                Note("preparedReaders="+Count("PreparedReaders")+" reused="+ResidentDispatch.Sleeping+
+                    " pool="+(ReaderPool));
+                if(host.completedSaves>0 && host.savedPool!=0 && ResidentDispatch.Sleeping &&
+                    ReaderPool!=host.savedPool)
+                    throw new InvalidOperationException("Unreported reader change");
+                host.autoCollections=GC.CollectionCount(0);
+                __state=Now;
+            }
+
+            static void Postfix(double __state)
+            {
+                if(__state==0)return;
+                var host=scheduledHost;
+                double stop=Now;
+                if(DiskState()!=0)
+                {
+                    host.autoBegin=__state;host.autoSynchronous=stop-__state;
+                    Note("snapshotSeconds="+host.autoSynchronous.ToString("F3",Inv));
+                }
+                else
+                {
+                    if(host.ShortTimer)throw new InvalidOperationException("Background writer was not selected");
+                    host.RecordAuto(stop-__state,GC.CollectionCount(0)-host.autoCollections);
+                }
+                Note("scheduledAt="+(__state-host.phaseStart).ToString("F3",Inv)+" frame="+host.autoFrame);
+                // A second short diagnostic exercises reuse after the first
+                // writer. The two natural periods keep WorldBox's countdown.
+                if(host.extra=="pairtimer" && host.autoFrame==host.firstSaveFrame)
+                    AutoSaveManager._time=30;
+            }
+        }
+
+        static int PageCopies()
+        {
+            var reader=AccessTools.Method(Api,"PageCopiesForTest");
+            return reader==null ? 0 : (int)reader.Invoke(null,null);
+        }
+        static readonly System.Reflection.FieldInfo ReaderField=AccessTools.Field(typeof(ResidentDispatch),"readers");
+        static int ReaderPool
+        {
+            get
+            {
+                var readers=ReaderField.GetValue(null);
+                return readers==null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(readers);
+            }
+        }
+        int autoCopies,savedPool;
+        int autoCollections,firstSaveFrame=-1;
+        double autoBegin,autoSynchronous;
+
+        int listsRead,prunes;
+        bool nativePrune;
+
+        // The bench is an isolated profile. Keep every earlier save and
+        // exercise the native post-write cleanup only below the retention
+        // limit, with a complete readable set and no directory links.
+        bool CanTestCleanup(string root)
+        {
+            if(!string.Equals(Application.productName,"CK3Bench",StringComparison.Ordinal) ||
+                !string.Equals(Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar,Path.AltDirectorySeparatorChar),
+                    Path.GetFullPath(Path.Combine(Application.persistentDataPath,"autosaves")),
+                    StringComparison.OrdinalIgnoreCase) ||
+                (File.GetAttributes(root)&FileAttributes.ReparsePoint)!=0)return false;
+            var dirs=Directory.GetDirectories(root);
+            if(dirs.Length+(TwoSaves?2:1)>5 || dirs.Length!=oldFiles.Count)return false;
+            foreach(var dir in dirs)
+            {
+                if((File.GetAttributes(dir)&FileAttributes.ReparsePoint)!=0 ||
+                    !long.TryParse(Path.GetFileName(dir),out _) ||
+                    !oldFiles.Contains(Path.Combine(dir,"map.wbax")))return false;
+                foreach(var name in new[]{"map.wbax","map.meta","map_stats.s3db","preview.png","preview_small.png"})
+                {
+                    var file=new FileInfo(Path.Combine(dir,name));
+                    if(!file.Exists || file.Length==0 || (file.Attributes&FileAttributes.ReparsePoint)!=0)return false;
+                }
+                try
+                {
+                    var meta=Newtonsoft.Json.JsonConvert.DeserializeObject<MapMetaData>(File.ReadAllText(Path.Combine(dir,"map.meta")));
+                    if(meta?.mapStats?.name==null || !(meta.timestamp>0))return false;
+                }
+                catch(Exception){return false;}
+            }
+            return true;
+        }
+
+        [HarmonyPatch(typeof(AutoSaveManager),nameof(AutoSaveManager.getAutoSaves))]
+        internal static class CountLists
+        {
+            static void Postfix(){if(scheduledHost!=null)scheduledHost.listsRead++;}
+        }
+        [HarmonyPatch(typeof(AutoSaveManager),"checkClearSaves")]
+        internal static class CountPrunes
+        {
+            static void Postfix(){if(scheduledHost!=null)scheduledHost.prunes++;}
+        }
+
+        void TrackAuto()
+        {
+            if(!TimedSave && extra!="autosave")return;
+            string folder=SaveManager.generateAutosavesPath();
+            Directory.CreateDirectory(folder);
+            oldFiles=new HashSet<string>(Directory.GetFiles(folder,"map.wbax",
+                SearchOption.AllDirectories),StringComparer.OrdinalIgnoreCase);
+            if(!TimedSave)return;
+            nativePrune=CanTestCleanup(folder);
+            Note("nativeCleanup="+nativePrune+" previous="+oldFiles.Count);
+            oldAutosaves=Config.autosaves;
+            oldCountdown=AutoSaveManager._time;
+            AutoSaveManager.resetAutoSaveTimer();
+            // "delayed" is the short diagnostic only. "scheduled" keeps 300 s.
+            if(ShortTimer)AutoSaveManager._time=8;
+            autoCopies=PageCopies();
+            scheduledHost=this;
+            Config.autosaves=true;
+            Note("timedAutosave=true until="+AutoSaveManager._time);
+        }
+
+        void RestoreAuto()
+        {
+            if(!ReferenceEquals(scheduledHost,this))return;
+            scheduledHost=null;
+            Config.autosaves=oldAutosaves;
+            AutoSaveManager._time=oldCountdown;
+        }
+
+        void RecordAuto(double duration,int collections)
+        {
+            var files=Directory.GetFiles(SaveManager.generateAutosavesPath(),"map.wbax",SearchOption.AllDirectories);
+            string fresh=null;
+            foreach(string path in files)
+            {
+                if(oldFiles.Contains(path))continue;
+                if(fresh!=null)throw new IOException("Multiple new autosaves");
+                fresh=path;
+            }
+            if(fresh==null)throw new IOException("No new uncompressed autosave");
+            if(!oldFiles.Add(fresh))throw new IOException("An earlier save was reused");
+            completedSaves++;
+            var file=new FileInfo(fresh);
+            Note("autoSeconds="+duration.ToString("F3",Inv)+" collections="+collections+
+                " directory="+file.Directory.Name+" bytes="+file.Length);
+        }
+
+
+        readonly double[] cameraTime = new double[MaxSamples], readyTime = new double[MaxSamples];
+        readonly int[] cameraId = new int[MaxSamples], readyId = new int[MaxSamples];
+        double postTime, ready, firstPostTime, firstReadyTime;
+        readonly bool requireCensus=StressLauncher.Integer("REQUIRE",0)!=0;
+        System.Collections.IEnumerator Start()
+        {
+            var endOfFrame = new WaitForEndOfFrame();
+            while (!done)
+            {
+                yield return endOfFrame;
+                double moment = Now;
+                if(timing && sample<MaxSamples)
+                {
+                    readyTime[sample]=(moment-ready)*1000;
+                    readyId[sample]=Time.frameCount;
+                    // Count live wars only. WarManager retains ended conflicts for
+                    // history. This is probe output and never changes simulation.
+                    int fighting=0;
+                    var conflicts=World.world.wars.list;
+                    for(int i=0;i<conflicts.Count;i++)
+                        if(!conflicts[i].hasEnded())fighting++;
+                    activeWars[sample]=fighting;
+                }
+                ready=moment;
+            }
+        }
+        long heapKB;
+        bool grab, checkedRender;
+        void CameraDone(Camera c)
+        {
+            if(c!=World.world.camera)return;
+            rendered++;
+            double moment=Now;
+            if(timing && sample<MaxSamples)
+            {
+                cameraTime[sample]=(moment-postTime)*1000;
+                cameraId[sample]=Time.frameCount;
+            }
+            postTime=moment;
+            if(!grab)return;
+            grab=false;
+            if(phase==0 && StressLauncher.Integer("TEST",0)==1)
+            {
+                try
+                {
+                    Note("afterCamera "+AccessTools.Method(Api,"CheckRenderedForTest").Invoke(null,null));
+                    checkedRender=true;
+                }
+                catch(Exception e) { End("FAIL post-render geometry "+e); return; }
+            }
+            var old=RenderTexture.active;
+            if(c.targetTexture!=null)RenderTexture.active=c.targetTexture;
+            var image = new Texture2D(c.pixelWidth,c.pixelHeight,TextureFormat.RGB24,false);
+            image.ReadPixels(new Rect(0,0,c.pixelWidth,c.pixelHeight),0,0);
+            image.Apply();
+            RenderTexture.active=old;
+            File.WriteAllBytes(Path.Combine(Dir,Name+"-camera.png"),image.EncodeToPNG());
+            Destroy(image);
+        }
+        void OnDisable() {RestoreAuto(); Camera.onPostRender-=CameraDone;}
+        static readonly int MaxSamples = Math.Min(65536,Math.Max(4096,512+StressLauncher.Integer("SECONDS",15)*400));
+        readonly int width = StressLauncher.Integer("PROFILE",0)==0 ? 18 : StressTiming.Names.Length+11;
+        readonly double[,] results = new double[MaxSamples,StressLauncher.Integer("PROFILE",0)==0 ? 18 : StressTiming.Names.Length+11];
+        int phase=-1, sample, prevGC, firstFrame, seen, expected, lastShot;
+        int minPop, lastPop;
+        long firstBytes;
+        readonly int[] populationSamples = new int[MaxSamples];
+        readonly int[] walkers = new int[MaxSamples];
+        readonly int[] residentSamples = new int[MaxSamples];
+        readonly int[] activeWars = new int[MaxSamples];
+        static readonly Func<int> getRegistered = Api == null ? null :
+            (Func<int>)Delegate.CreateDelegate(typeof(Func<int>),AccessTools.PropertyGetter(Api,"Registered"));
+        static readonly Func<int> getWalkers = Api == null ? null :
+            (Func<int>)Delegate.CreateDelegate(typeof(Func<int>),AccessTools.PropertyGetter(Api,"Drawn"));
+        bool done, timing;
+        int switching, expectedWorld;
+        WeakReference previousLedger;
+        bool verifyCleanup;
+        int cleanupFrame;
+        double cleanupAt;
+        bool? previousSetting;
+        void Toggle(bool value)
+        {
+            var settings=typeof(TabletopSettingsData);
+            var flag=AccessTools.Field(settings,"PopulationLod");
+            if(previousSetting==null) previousSetting=(bool)flag.GetValue(TabletopConfig.Current);
+            AccessTools.Method(typeof(TabletopConfig),"OnNmlPopulationLodChanged")
+                .Invoke(null,new object[]{value});
+            if((bool)flag.GetValue(TabletopConfig.Current)!=value)
+                throw new InvalidOperationException("NML setting not applied");
+            Note("NML PopulationLod="+value+" latched="+Count("Enabled")+" stored="+Count("Registered"));
+        }
+        double seconds, warm, started, phaseStart, prev, phaseWorld, previousSim;
+        Vector2 town;
+        string Name { get {return Phases[phase];} }
+        static double Now {get {return (double)Clock.GetTimestamp()/Clock.Frequency;}}
+        static int Count(string property)
+        {
+            if (Api==null) return 0;
+            var p=AccessTools.Property(Api,property);
+            return p==null?0:Convert.ToInt32(p.GetValue(null,null));
+        }
+        internal static void Note(string text)
+        {
+            Debug.Log("[CK3-bench] " + text);
+            File.AppendAllText(Path.Combine(Dir,"run.log"),text+Environment.NewLine);
+        }
+        void End(string message)
+        {
+            done=true;
+            RestoreAuto();
+            if(previousSetting.HasValue) Toggle(previousSetting.Value);
+            Note(message);
+            File.WriteAllText(Path.Combine(Dir,"done.txt"),message);
+            Application.Quit();
+        }
+        void Update()
+        {
+            if (done || switching!=0 || phase<0 || phase>=Phases.Length || Config.worldLoading || World.world==null) return;
+            if (timing && (Name=="pan" || Name=="zoom" || Name=="circuit")) View(Now-phaseStart);
+        }
+        void View(double t)
+        {
+            var c=TabletopCameraController.Instance;
+            float size=26;
+            Vector2 focus=town;
+            string path=Name;
+            if (path=="circuit")
+            {
+                // Keep the clock running across every transition. The four
+                // individual scene tests have warm-ups between captures.
+                t%=60;
+                if (t<14) path="town";
+                else if (t<38) { path="pan"; t-=14; }
+                else if (t<48) path="overview";
+                else { path="zoom"; t-=48; }
+            }
+            if (path=="overview") {size=MapBox.height*.55f;focus=new Vector2(MapBox.width*.5f,MapBox.height*.5f);}
+            else if(path=="pan")
+            {
+                size=43;
+                focus = new Vector2(MapBox.width*(.5f+.32f*(float)Math.Sin(t*.36)),
+                                    MapBox.height*(.5f+.19f*(float)Math.Sin(t*.52)));
+            }
+            else if(path=="zoom") size=24f+156f*(.5f-.5f*(float)Math.Cos(t*1.25));
+            // Keep the renderer settings and thresholds intact. Only
+            // change camera distance on a dedicated near-view circuit.
+            if(CloseOnly)
+            {
+                if(path=="overview")size=62f;
+                else if(path=="zoom")size=24f+38f*(.5f-.5f*(float)Math.Cos(t*1.25));
+            }
+            c.LogicalFocusXY=focus;
+            MoveCamera.instance.forceZoom(size);
+        }
+        int worldSpeed;
+        string speedId;
+        // A log line cannot arbitrate two processes. The loader's
+        // low-memory guard or this probe can win creation, never both.
+        int boundaryRetries;
+        bool ClaimWarmup()
+        {
+            string path=Path.Combine(Dir,"load-boundary.lock");
+            try
+            {
+                using(File.Open(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)) { }
+                return true;
+            }
+            catch(IOException)
+            {
+                // The guard already claimed this load. Do not begin a
+                // sample even if its launcher was unexpectedly interrupted.
+                if(!File.Exists(path) || ++boundaryRetries>240)throw;
+                return false;
+            }
+        }
+
+        void Begin()
+        {
+            var w=World.world;
+            if(extra=="autosave" || TimedSave)
+            {
+                string root=Path.GetFullPath(Application.persistentDataPath);
+                string saves=Path.GetFullPath(SaveManager.generateAutosavesPath());
+                if(!string.Equals(Path.GetFileName(root),"CK3Bench",StringComparison.OrdinalIgnoreCase) ||
+                    !saves.StartsWith(root+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Autosave requires the isolated CK3Bench profile");
+            }
+            if(ResidentWorld.ReloadRequested && !ResidentWorld.ReadyForAudit)
+                throw new InvalidDataException("Reload audit missed loader input");
+            if(ResidentWorld.Auditing)
+            {
+                ResidentWorld.AuditIds("warmup");
+                Note(CK3KinRegister.AuditLastEvent());
+            }
+            if(extra=="ledger" && ResidentWorld.ReloadRequested && Application.productName=="CK3Bench")
+                Note(CK3KinRegister.AuditSavedLives());
+            Camera.onPostRender+=CameraDone;
+            foreach(Camera cam in Camera.allCameras)
+                Note("camera="+cam.name+" enabled="+cam.enabled+" depth="+cam.depth+" main="+(cam==w.camera)+
+                     " rect="+cam.pixelRect+" target="+cam.targetTexture+" pos="+cam.transform.position);
+            if(ScrollWindow.isWindowActive()) ScrollWindow.hideAllEvent(false);
+            worldSpeed=StressLauncher.Integer("SPEED",1);
+            if(worldSpeed!=1 && worldSpeed!=5)throw new InvalidOperationException("Unexpected benchmark speed");
+            speedId=worldSpeed==5 ? "x5" : "x1";
+            Config.setWorldSpeed(speedId);
+            var speed=Config.time_scale_asset;
+            if(speed==null || speed.id!=speedId || speed.multiplier!=worldSpeed || speed.ticks!=1 ||
+                speed.render_skip || Math.Abs(Time.fixedDeltaTime-.02f)>.000001f)
+                throw new InvalidOperationException("Native speed asset or time step changed");
+            Note("nativeSpeed="+speed.id+" multiplier="+speed.multiplier+" ticks="+speed.ticks+
+                " renderSkip="+speed.render_skip+" expectedStep="+(.02*worldSpeed).ToString("F2",Inv));
+            Config.paused=false;
+            QualitySettings.vSyncCount=0;
+            Application.targetFrameRate=StressLauncher.Integer("CAP",-1);
+            seconds=StressLauncher.Integer("SECONDS",12);
+            Note("incrementalGC="+UnityEngine.Scripting.GarbageCollector.isIncremental+
+                " monoMB="+(GC.GetTotalMemory(false)/1048576)+" bytesProbe="+(StressTiming.GetBytes!=null));
+            warm=StressLauncher.Integer("WARM",4);
+            expected=StressLauncher.Integer("MIN",100000);
+            int population=w.getCivWorldPopulation();
+            int largest=0;
+            town=new Vector2(MapBox.width/2f,MapBox.height/2f);
+            int cityCount=0, sum=0;
+            foreach(City city in w.cities.list)
+            {
+                if(!city.isAlive())continue;
+                int n=city.getPopulationPeople();
+                sum+=n; cityCount++;
+                if(n>largest && city.getTile()!=null) {largest=n;town=city.getTile().pos;}
+            }
+            Note("screen="+Screen.width+"x"+Screen.height+" gpu="+SystemInfo.graphicsDeviceName+
+                 " renderer="+SystemInfo.graphicsDeviceType+" speed="+Config.time_scale_asset.id+
+                 " fixed="+Time.fixedDeltaTime+" cap="+Application.targetFrameRate+" vsync="+QualitySettings.vSyncCount+
+                 " tabletop="+TabletopConfig.Enabled+" seed="+w.map_stats.name+" map="+MapBox.width+"x"+MapBox.height+
+                 " actors="+w.units.Count+" census="+Count("Registered")+" civ="+population+" towns="+cityCount+
+                 " citySum="+sum+" focus="+town+" largest="+largest);
+            if(population<3000 && (Count("Registered")!=0 || Count("Enabled")!=0))
+                { End("FAIL small world activated the resident system");return; }
+            if(StressLauncher.Integer("TEST",0)==2)
+            {
+                if(Count("Registered")!=0 || Count("Enabled")!=0 || w.units.Count<expected)
+                    {End("FAIL disabled setting left residents in storage");return;}
+                Toggle(true);
+            }
+            if(population<expected || !TabletopConfig.Enabled || CK3NativeEngine.IsActive)
+                { End("FAIL world or tabletop not ready");return;}
+            if(StressLauncher.Integer("REQUIRE",0)!=0 && Count("Registered")<50000)
+                { End("FAIL 100k map still runs full native actors, no resident transfer");return;}
+            Next();
+        }
+        void Next()
+        {
+            timing=false; StressTiming.Record=false;
+            phase++; sample=0;
+            if(phase>=StressLauncher.Integer("PHASES",4) || phase>=Phases.Length)
+            {
+                if(StressLauncher.Integer("TEST",0)==1)
+                {
+                    RecordLifeMemory("end",false);
+                    RecordLifeMemory("retained",true);
+                }
+                Validate("AfterSampleForTest");
+                if(extra=="lifetime" || extra=="liferead")Validate("VerifyLifetimeTest");
+                if(StressLauncher.Integer("SAVE",0)!=0)
+                {
+                    string path=Path.Combine(Dir,"saved");
+                    Directory.CreateDirectory(path);
+                    double saveStart=Now;
+                    int gcStart=GC.CollectionCount(0);
+                    var saved=SaveManager.saveWorldToDirectory(path);
+                    Note("saveSeconds="+(Now-saveStart).ToString("F3",Inv)+" collections="+
+                        (GC.CollectionCount(0)-gcStart)+" bytes="+new FileInfo(Path.Combine(path,"map.wbox")).Length);
+                    if(Count("Enabled")!=0)
+                    {
+                        var preview=new Texture2D(2,2);
+                        foreach(var file in new[]{"preview.png","preview_small.png"})
+                        {
+                            if(!preview.LoadImage(File.ReadAllBytes(Path.Combine(path,file))))
+                                throw new InvalidDataException("Unreadable preview "+file);
+                            var pixels=preview.GetPixels32();
+                            int opaque=0;
+                            foreach(var p in pixels) if(p.a!=0) opaque++;
+                            Note(file+" opaque="+opaque+"/"+pixels.Length);
+                            if(opaque==0) throw new InvalidDataException("Empty preview "+file);
+                        }
+                        Destroy(preview);
+                    }
+                    var ids=new HashSet<long>();
+                    var items=new HashSet<long>();
+                    var held=new HashSet<long>();
+                    foreach(var item in saved.items)
+                        if(!items.Add(item.id)) throw new InvalidDataException("Repeated item "+item.id);
+                    foreach(var a in saved.actors_data)
+                    {
+                        if(!ids.Add(a.id)) throw new InvalidDataException("Repeated actor "+a.id);
+                        if(a.saved_items==null)continue;
+                        foreach(long id in a.saved_items)
+                        {
+                            if(!items.Contains(id))throw new InvalidDataException("Missing item "+id+" for "+a.id);
+                            if(!held.Add(id))throw new InvalidDataException("Repeated equipment "+id+" for "+a.id);
+                        }
+                    }
+                    Note("items="+items.Count+" held="+held.Count+" missing=0 repeated=0");
+                    Note("saved="+ids.Count+" metadata="+saved.getMeta().population+" census="+Count("Registered"));
+                    if(saved.getMeta().population<expected)throw new InvalidDataException("population lost on save");
+                }
+                if(StressLauncher.Integer("TEST",0)==1 && !string.IsNullOrEmpty(extra))
+                {
+                    verifyCleanup=true;
+                    cleanupFrame=Time.frameCount;
+                    cleanupAt=World.world.getCurWorldTime();
+                    return;
+                }
+                if(StressLauncher.Integer("TEST",0)==2)
+                {
+                    if(Count("Enabled")!=0 || Count("Registered")!=0)
+                        {End("FAIL setting changed simulation before reload");return;}
+                    SwitchTo(StressLauncher.Integer("SLOT",1));
+                    return;
+                }
+                End("PASS sampled all phases");
+                return;
+            }
+            warm=StressLauncher.Integer("WARM",4);
+            if(phase==0)warm=Math.Max(warm,StressLauncher.Integer("FIRST_WARM",0));
+            View(0);
+            started=Now;
+            firstFrame=Time.frameCount;
+            lastShot=0;
+            Note("warm "+Name+" time="+World.world.getCurWorldTime()+" seconds="+warm+" autosave="+Config.autosaves+" until="+AutoSaveManager._time);
+        }
+        void SwitchTo(int slot)
+        {
+            if (extra=="switch" && slot==2)
+                previousLedger=new WeakReference(AccessTools.Field(Api,"people").GetValue(null));
+            switching=slot;
+            seen=0;
+            expectedWorld=StressLauncher.Worlds+1;
+            Note("switching to slot "+slot);
+            World.world.save_manager.loadWorld(SaveManager.getSlotSavePath(slot),false);
+        }
+        void CheckSwitch()
+        {
+            if(StressLauncher.Worlds<expectedWorld || ++seen<12) return;
+            var w=World.world;
+            // WorldBox counts sapient actors and boats in the world panel.
+            // A town counts its own citizen list. Check both independently.
+            var register=AccessTools.Field(Api,"people").GetValue(null);
+            var contains=(Func<long,bool>)Delegate.CreateDelegate(typeof(Func<long,bool>),register,
+                AccessTools.Method(register.GetType(),"ContainsKey",new[]{typeof(long)}));
+            if(switching==2 && previousLedger!=null)
+            {
+                if(ReferenceEquals(previousLedger.Target,register))
+                    throw new InvalidOperationException("Small world retained the large world index");
+                Note("smallWorldReleasedIndex=true");
+                previousLedger=null;
+            }
+            var changes=(System.Collections.IList)AccessTools.Field(Api,"transfers").GetValue(null);
+            var incoming=new HashSet<long>();
+            var outgoing=new HashSet<long>();
+            foreach(var transfer in changes)
+            {
+                var type=transfer.GetType();
+                long id=(long)AccessTools.Field(type,"Id").GetValue(transfer);
+                bool admit=(bool)AccessTools.Field(type,"Incoming").GetValue(transfer);
+                if(contains(id)==admit)throw new InvalidOperationException("Broken transfer "+id);
+                (admit?incoming:outgoing).Add(id);
+            }
+            // Count the union of IDs independently while queued removals
+            // still appear in the native lists. Check promotions after commit.
+            if(incoming.Count>0 && seen<240)return;
+            int sum=0, townMembers=0, sapient=0, boats=0, displaced=0, shared=0, townShared=0;
+            foreach(var city in w.cities.list)
+                if(city.isAlive())
+                {
+                    sum+=city.getPopulationPeople();
+                    townMembers+=city.units.Count;
+                    foreach(var a in city.units) if(contains(a.id))townShared++;
+                }
+            foreach(var actor in w.units)
+            {
+                if(actor.isSapient())sapient++;
+                if(actor.asset.is_boat)boats++;
+                if(contains(actor.id))
+                {
+                    if(!outgoing.Contains(actor.id))throw new InvalidOperationException("Duplicate actor "+actor.id);
+                    shared++;
+                }
+            }
+            var groups=AccessTools.Field(Api,"camps").GetValue(null) as System.Collections.IEnumerable;
+            foreach(var group in groups)
+                displaced+=(int)AccessTools.Property(group.GetType(),"Count").GetValue(group,null);
+            int n=w.getCivWorldPopulation(), active=Count("Enabled"), stored=Count("Registered");
+            bool worldOk=n==sapient+boats+stored-shared;
+            bool citiesOk=sum==townMembers+stored-displaced-townShared;
+            Note("switch slot="+switching+" active="+active+" civ="+n+" cities="+sum+
+                " registered="+stored+" actors="+w.units.Count+" compact="+Count("Compressed")+
+                " townMembers="+townMembers+" sapient="+sapient+" boats="+boats+" displaced="+displaced+
+                " retiring="+outgoing.Count+" overlap="+shared+" townOverlap="+townShared+
+                " worldOk="+worldOk+" citiesOk="+citiesOk);
+            if(StressLauncher.Integer("TEST",0)==2)
+            {
+                End(active!=0 && stored>0 && n>=expected && worldOk && citiesOk
+                    ? "PASS sampled all phases, NML off-on reload" : "FAIL re-enabled population mismatch");
+                return;
+            }
+            if(n<=0 || !worldOk || !citiesOk || (switching==2 ? active!=0 || stored!=0 || Count("Compressed")!=0 || n>=3000 :
+                active==0 || stored<50000 || n<expected))
+                {End("FAIL data leaked across worlds");return;}
+            if(switching==2)SwitchTo(StressLauncher.Integer("SLOT",1));
+            else End("PASS sampled all phases, large-small-large reload");
+        }
+        void LateUpdate()
+        {
+            if(done)return;
+            try { ResidentWorld.AuditDisposals(); Step(); }
+            catch(Exception ex){ End("FAIL "+ex); }
+        }
+        void RecordLifeMemory(string point,bool collect)
+        {
+            // Outside the measured interval only. Force a collection after
+            // the last sample to compare retained memory rather than garbage.
+            if(collect){GC.Collect();GC.WaitForPendingFinalizers();GC.Collect();}
+            if(!GetProcessMemoryInfo(new IntPtr(-1),out var mem,memorySize))
+                throw new InvalidOperationException("Process memory missing");
+            var events=AccessTools.Property(typeof(CK3KinRegister),"Events");
+            Note("lifeMemory="+point+" forced="+collect+" gc="+GC.CollectionCount(0)+
+                " working="+mem.Current.ToUInt64()+" private="+mem.Pagefile.ToUInt64()+
+                " peak="+mem.Peak.ToUInt64()+" mono="+GC.GetTotalMemory(false)+
+                " monoUsed="+UnityEngine.Profiling.Profiler.GetMonoUsedSizeLong()+
+                " monoHeap="+UnityEngine.Profiling.Profiler.GetMonoHeapSizeLong()+
+                " archived="+CK3KinRegister.Count+" events="+(events==null?0:events.GetValue(null,null))+
+                " damaged="+CK3KinRegister.Damaged);
+        }
+        int lineageFrame;
+        double requestedOpen;
+        bool LineageSteps()
+        {
+            if((extra!="lineage" && extra!="lifetime" && extra!="liferead") || StressLauncher.Integer("TEST",0)!=1)return false;
+            if(Application.productName!="CK3Bench")throw new InvalidOperationException("Use the isolated player");
+            if(lineageFrame==0)
+            {
+                Validate("OpenPedigreeTest");
+                lineageFrame=Time.frameCount;
+                return true;
+            }
+            int n=Time.frameCount-lineageFrame;
+            if(n==50)
+            {
+                Validate("ReadWindowTest");
+                ScreenCapture.CaptureScreenshot(Path.Combine(Dir,"person.png"));
+            }
+            if(n==51)Validate("HoverFamilyTest");
+            if(n==56)ScreenCapture.CaptureScreenshot(Path.Combine(Dir,"family-tip.png"));
+            if(n==57)Tooltip.hideTooltipNow();
+            if(n==58){requestedOpen=Now;CheckFamily("CK3_OpenFamily");}
+            if(n==59)Note("openToNextUpdateMs="+((Now-requestedOpen)*1000).ToString("F3",Inv));
+            if(n==68){CheckFamily("CheckFocus");ScreenCapture.CaptureScreenshot(Path.Combine(Dir,"tree.png"));}
+            if(n==73)CheckFamily("ProbePan");
+            if(n==78)CheckFamily("FitTree");
+            if(n==85){CheckFamily("CheckOverview");ScreenCapture.CaptureScreenshot(Path.Combine(Dir,"tree-all.png"));}
+            if(n==87)CheckFamily("ProbeAtlasPan");
+            if(n==89)CheckFamily("FitTree");
+            if(n==93)CheckFamily("LocateFamous");
+            if(n==102){CheckFamily("CheckFocus");ScreenCapture.CaptureScreenshot(Path.Combine(Dir,"famous.png"));}
+            if(n==111)CheckFamily("LocatePower");
+            if(n==120){CheckFamily("CheckFocus");ScreenCapture.CaptureScreenshot(Path.Combine(Dir,"power.png"));}
+            if(n==128)CheckFamily("LocateSelf");
+            if(n==134)CheckFamily("CheckFocus");
+            if(n==140)CheckFamily("FamilyOrigins");
+            if(n==150)ScreenCapture.CaptureScreenshot(Path.Combine(Dir,"origins.png"));
+            if(n==154)CheckFamily("ProbeNext");
+            if(n==157 && CK3KinPanel.Current?.Query.Tree.Houses.Count>LineagePage.Rows)
+                ScreenCapture.CaptureScreenshot(Path.Combine(Dir,"origins-page2.png"));
+            if(n==158)CheckFamily("ProbePrev");
+            if(n==160)CheckFamily("TraceSource");
+            if(n==166)CheckFamily("CheckFocus");
+            if(n==172)CheckFamily("FamilyOrigins");
+            if(n==177)CheckFamily("ProbeSector");
+            if(n==183)CheckFamily("CheckFocus");
+            if(n==189)CheckFamily("CloseFamily");
+            if(n==198)CheckFamily("CK3_OpenFamily");
+            if(n==207)CheckFamily("CheckFocus");
+            if(n==214)CheckFamily("ShowLife");
+            if(n==224){CheckFamily("CheckLife");ScreenCapture.CaptureScreenshot(Path.Combine(Dir,"life.png"));}
+            if(n==231)CheckFamily("BrowseLives");
+            if(n==241)ScreenCapture.CaptureScreenshot(Path.Combine(Dir,"past.png"));
+            if(n==244)CheckFamily("FamilyBack");
+            if(n==246)CheckFamily("CheckLife");
+            if(n==248)CheckFamily("FamilyBack");
+            if(n==253)CheckFamily("CheckFocus");
+            if(n==257)CheckFamily("LocateFamous");
+            if(n==264)CheckFamily("ShowLife");
+            if(n==274){CheckFamily("CheckLife");ScreenCapture.CaptureScreenshot(Path.Combine(Dir,"ancestor.png"));}
+            if(n==281)CheckFamily("LifeBack");
+            if(n==290)CheckFamily("CheckFocus");
+            if(n==292)CheckFamily("ProbeBookmark");
+            if(n==294)CheckFamily("FamilyOrigins");
+            if(n==296)CheckFamily("FamilyBack");
+            if(n==298)CheckFamily("CheckBookmark");
+            if(n==299)CheckFamily("CloseFamily");
+            if(n==304)CheckFamily("CK3_OpenFamily");
+            // Optional two-parent drill. Enter all pages via their actual
+            // buttons, including a deceased parent without a UnitWindow.
+            if(StressLauncher.Integer("ITEM_ID",0)==2 && n>=309)
+            {
+                int at=n-309;
+                if(at<128)
+                {
+                    string number=at<64?"1":"2";
+                    int k=at%64;
+                    string file="parent-"+number+"-";
+                    if(k==0)CheckFamily("ParentNode"+number);
+                    if(k==4)CheckFamily("CheckFocus");
+                    if(k==6)CheckFamily("ParentRoot"+number);
+                    if(k==12){CheckFamily("CheckFocus");ScreenCapture.CaptureScreenshot(Path.Combine(Dir,file+"tree.png"));}
+                    if(k==14)CheckFamily("ParentOrigins"+number);
+                    if(k==20)ScreenCapture.CaptureScreenshot(Path.Combine(Dir,file+"origins.png"));
+                    if(k==22)CheckFamily("ParentBack"+number);
+                    if(k==27)CheckFamily("ParentLife"+number);
+                    if(k==33){CheckFamily("CheckLife");ScreenCapture.CaptureScreenshot(Path.Combine(Dir,file+"life.png"));}
+                    if(k==35 || k==41 || k==48)CheckFamily("ParentBack"+number);
+                    if(k==55){CheckFamily("ParentReturn"+number);CheckFamily("CheckFocus");}
+                    return true;
+                }
+                n-=128;
+            }
+            if(n==309)CheckFamily("RootBack");
+            if(n==312){CheckFamily("CheckReturned");ScreenCapture.CaptureScreenshot(Path.Combine(Dir,"returned.png"));}
+            if(n==318)CheckFamily("CK3_OpenFamily");
+            if(n==322)CheckFamily("ShowLife");
+            if(n==326)CheckFamily("BrowseLives");
+            if(n==330)CheckFamily("CloseFamily");
+            if(n==333)CheckFamily("CheckReturned");
+            if(n<337)return true;
+            foreach(var name in new[]{"person","family-tip","tree","tree-all","famous","power","origins","life","past","ancestor","returned"})
+                if(!File.Exists(Path.Combine(Dir,name+".png")))throw new InvalidDataException("Missing "+name);
+            return false;
+        }
+        void CheckFamily(string action)
+        {
+            Note("Family "+AccessTools.Method(Api,"CheckKinWindow").Invoke(null,new object[]{action}));
+        }
+        void Step()
+        {
+            if(lineageFrame!=0){if(!LineageSteps())End("PASS sampled all phases");return;}
+            if(!Config.game_loaded || Config.worldLoading || World.world==null || World.world.map_stats==null ||
+               World.world.cities==null || World.world.units==null || MapBox.width<=0)return;
+            if(switching!=0){CheckSwitch();return;}
+            if(verifyCleanup)
+            {
+                if(World.world.getCurWorldTime()<=cleanupAt)
+                {
+                    if(Time.frameCount-cleanupFrame>60)throw new InvalidOperationException("Cleanup did not advance");
+                    return;
+                }
+                verifyCleanup=false;
+                Validate("CheckTransferAfterTest");
+                if(LineageSteps())return;
+                if(extra=="switch")SwitchTo(2);
+                else End("PASS sampled all phases");
+                return;
+            }
+            if(phase<0)
+            {
+                if(++seen==3) {
+                    if(StressLauncher.Integer("TEST",0)==2) Toggle(false);
+                    string path=SaveManager.getSlotSavePath(StressLauncher.Integer("SLOT",1));
+                    Note("loading "+path);
+                    World.world.save_manager.loadWorld(path,false);
+                    return;
+                }
+                if(seen<9)return;
+                if(!ClaimWarmup())return;
+                Begin();return;
+            }
+            var w=World.world;
+            var c=TabletopCameraController.Instance;
+            var now=Now;
+            if(!timing)
+            {
+                if (Config.paused || ScrollWindow.isWindowActive())
+                {
+                    if(ScrollWindow.isWindowActive())ScrollWindow.hideAllEvent(false);
+                    Config.paused=false;
+                }
+                if(lastShot==0 && Time.frameCount>=firstFrame+4 && now-started>=warm*.25)
+                {
+                    if(phase==0 && StressLauncher.Integer("TEST",0)==1)
+                        Note("inspect "+AccessTools.Method(Api,"InspectForTest").Invoke(null,null));
+                    if (phase==0) Validate("BeforeSampleForTest");
+                    if (phase==0 && extra=="lifetime")Validate("CreateLifetimeTest");
+                    if (phase==0 && extra=="liferead")Validate("VerifyLifetimeTest");
+                    ScreenCapture.CaptureScreenshot(Path.Combine(Dir,Name+".png"));
+                    grab=true;
+                    lastShot=Time.frameCount;
+                }
+                if(phase==0 && lastShot>0 && Time.frameCount==lastShot+2 && extra=="handoff")
+                    Note("retire "+AccessTools.Method(Api,"HandoffForTest").Invoke(null,null));
+                // Warm the optional Harmony timers along with the scene.
+                // First-use JIT work belongs to probe startup.
+                if(lastShot!=0 && now-started>=warm*.5)StressTiming.Record=true;
+                if(now-started<warm || lastShot==0 || Time.frameCount<lastShot+4)return;
+                if(phase==0 && StressLauncher.Integer("TEST",0)==1 && !checkedRender)
+                    throw new InvalidOperationException("Missing post-render street validation");
+                int hz=Count("PacingHz"), requested=StressLauncher.Integer("CAP",-1);
+                if (requested!=60 && hz!=0 || (hz==0 && Application.targetFrameRate!=requested))
+                    throw new InvalidOperationException("Frame target mismatch");
+                if(StressLauncher.Integer("TEST",0)==1)RecordLifeMemory("start",false);
+                if(CloseOnly)Note("circuitMode=close");
+                Note("start "+Name+" frame="+Time.frameCount+" zoom="+c.CurrentOrthoSize+" focus="+c.LogicalFocusXY+
+                     " gameplay="+MapBox.isRenderGameplay()+" cap="+Application.targetFrameRate+" pacingHz="+hz+
+                     " population="+w.getCivWorldPopulation()+" actors="+w.units.Count+
+                     " census="+Count("Registered")+" drawn="+Count("Drawn")+
+                     " meshPages="+Count("DrawPages")+" vertices="+Count("BatchVertices"));
+                timing=true; StressTiming.Record=true;
+                Array.Clear(StressTiming.Cost,0,StressTiming.Cost.Length);
+                minPop=lastPop=w.getCivWorldPopulation();
+                beforeRender=rendered;
+                firstFrame=Time.frameCount;
+                phaseWorld=previousSim=w.getCurWorldTime();
+                Array.Clear(StressTiming.Alloc,0,StressTiming.Alloc.Length);
+                Array.Clear(StressTiming.Calls,0,StressTiming.Calls.Length);
+                firstBytes=StressTiming.GetBytes?.Invoke()??0;
+                cpu[0]=Cpu.Read();
+                TrackAuto();
+                firstPostTime=postTime;
+                firstReadyTime=ready;
+                phaseStart=prev=Now;prevGC=GC.CollectionCount(0);
+                return;
+            }
+            if (autoBegin>0 && DiskState()==0)
+            {
+                double wallElapsed=Now-autoBegin;
+                Note("wallSeconds="+wallElapsed.ToString("F3",Inv)+" backgroundFrames="+(sample-autoFrame)+
+                    " identityCopies="+(PageCopies()-autoCopies));
+                Note("saveParts mainMs="+(autoSynchronous*1000).ToString("F3",Inv)+
+                    " awaitingMs="+((wallElapsed-autoSynchronous)*1000).ToString("F3",Inv)+
+                    " elapsedMs="+(wallElapsed*1000).ToString("F3",Inv));
+                Note("idleReaders="+ResidentDispatch.ReadyReaders+" reused="+ResidentDispatch.Sleeping+
+                    " pool="+ReaderPool);
+                savedPool=ReaderPool;
+                RecordAuto(autoSynchronous,GC.CollectionCount(0)-autoCollections);
+                autoBegin=0;
+            }
+            if (extra=="autosave" && autoFrame<0 && now-phaseStart>seconds/3.0)
+            {
+                autoFrame=sample;
+                int collections=GC.CollectionCount(0);
+                double begin=Now;
+                // Invoke the actual vanilla autosave path once. Never prune
+                // other saves or touch a user's settings, even in this copy.
+                AutoSaveManager.autoSave(true,true);
+                now=Now;
+                RecordAuto(now-begin,GC.CollectionCount(0)-collections);
+            }
+            if((sample&31)==0) heapKB=UnityEngine.Profiling.Profiler.GetMonoUsedSizeLong()/1024;
+            usedKB[sample]=heapKB;
+            if (width>18)
+            {
+                int tail=StressTiming.Names.Length;
+                double early=PopulationBeginFrame.Early;
+                StressTiming.Cost[tail-4]=(postTime-prev)*1000;
+                StressTiming.Cost[tail-3]=(early-postTime)*1000;
+                StressTiming.Cost[tail-2]=(now-early)*1000;
+                StressTiming.Cost[tail-1]=heapKB;
+            }
+            cpu[sample+1]=Cpu.Read();
+            double dt=(now-prev)*1000;
+            prev=now;
+            results[sample,0]=now-phaseStart;
+            results[sample,1]=dt;
+            results[sample,2]=w.getCurWorldTime()-previousSim;
+            if(Config.paused || Config.time_scale_asset.id!=speedId ||
+                Math.Abs(results[sample,2]-.02*worldSpeed)>.00001)
+                throw new InvalidOperationException("World clock mismatch at "+sample+" expected "+speedId+
+                    " actual step "+results[sample,2].ToString("R",Inv));
+            previousSim=w.getCurWorldTime();
+            results[sample,3]=w.units.Count;
+            results[sample,4]=w.units.visible_units.count;
+            results[sample,5]=c.CurrentOrthoSize;
+            results[sample,6]=c.LogicalFocusXY.x;
+            results[sample,7]=c.LogicalFocusXY.y;
+            results[sample,8]=MapBox.isRenderGameplay()?1:0;
+            if(CloseOnly && results[sample,8]!=1)
+                throw new InvalidOperationException("Lost detailed render mode at "+sample);
+            results[sample,9]=GC.CollectionCount(0)-prevGC;
+            prevGC=GC.CollectionCount(0);
+            for(int k=0;k<width-11;k++){results[sample,10+k]=StressTiming.Cost[k];StressTiming.Cost[k]=0;}
+            results[sample,width-1]=Time.frameCount;
+            // The stock population query is linear in the number of native
+            // actors. Check each LOD frame, and one in 60 for all-native runs.
+            bool poll = requireCensus || w.units.Count < 10000 || sample % 60 == 0;
+            if(poll) lastPop=w.getCivWorldPopulation();
+            populationSamples[sample]=poll?lastPop:-1;
+            residentSamples[sample]=getRegistered==null?0:getRegistered();
+            if(lastPop<minPop)minPop=lastPop;
+            walkers[sample]=getWalkers==null?0:getWalkers();
+            sample++;
+            if((now-phaseStart<seconds || autoFrame>=0 && sample<autoFrame+120) && sample<MaxSamples)return;
+            if(sample>=MaxSamples && (now-phaseStart<seconds || autoFrame>=0 && sample<autoFrame+120))
+                throw new InvalidOperationException("Sample buffer exhausted before requested duration");
+            StressTiming.Record=false;
+            if(StressTiming.GetBytes!=null)
+            {
+                long total=StressTiming.GetBytes()-firstBytes;
+                using(var file=new StreamWriter(Path.Combine(Dir,Name+"-alloc.csv")))
+                {
+                    file.WriteLine("method,bytes,calls");
+                    file.WriteLine("netHeap,"+total+","+sample);
+                    for(int i=0;i<StressTiming.Names.Length;i++)
+                        file.WriteLine(StressTiming.Names[i]+","+StressTiming.Alloc[i]+","+StressTiming.Calls[i]);
+                }
+            }
+            int pop=w.getCivWorldPopulation();
+            minPop=Math.Min(minPop,pop);
+            Note("end "+Name+" frames="+sample+" seconds="+(now-phaseStart).ToString("F3",Inv)+
+                " fps="+(sample/(now-phaseStart)).ToString("F2",Inv)+" sim="+(w.getCurWorldTime()-phaseWorld).ToString("R",Inv)+
+                " cameraSeconds="+(postTime-firstPostTime).ToString("F6",Inv)+
+                " readySeconds="+(ready-firstReadyTime).ToString("F6",Inv)+
+                " population="+pop+" census="+Count("Registered")+" actors="+w.units.Count+" drawn="+Count("Drawn")+
+                " cameraFrames="+(rendered-beforeRender)+" minimum="+minPop+" pacingHz="+Count("PacingHz"));
+            if(Api!=null)Note("settled="+Count("Settled")+" food="+Count("Meals")+" harvest="+Count("Harvests")+
+                " bagMeals="+Count("BagMeals")+" starvation="+Count("Starved")+" oldAge="+Count("Aged")+
+                " born="+Count("Births")+" died="+Count("Deaths")+" promoted="+Count("Admissions")+" archived="+Count("Returns")+
+                " compact="+Count("Compressed")+" backoff="+Count("DelayedPlans"));
+            using(var file=new StreamWriter(Path.Combine(Dir,Name+".csv")))
+            {
+                file.Write("t,ms,sim,actors,visible,ortho,x,y,gameplay,gc,update,simulation,units,buildings,cities,visibleCost,render");
+                for(int k=7;k<width-11;k++)file.Write(","+StressTiming.Names[k].Replace("CK3TabletopMod.",""));
+                file.WriteLine(",frame,civ,walkers,cameraMs,readyMs,cameraFrame,readyFrame,mainCycles,cpu100ns,workingMiB,pageFaults,monoUsedKiB,residents,activeWars");
+                for(int i=0;i<sample;i++)
+                {
+                    for(int k=0;k<width;k++) { if(k!=0)file.Write(','); file.Write(results[i,k].ToString("0.#####",Inv)); }
+                    if(cameraId[i]!=firstFrame+i || readyId[i]!=cameraId[i] || readyTime[i]<=0 || cameraTime[i]<=0)
+                        throw new InvalidDataException("Missing end of frame "+(firstFrame+i));
+                    file.WriteLine(","+populationSamples[i]+","+walkers[i]+","+cameraTime[i].ToString("0.#####",Inv)+
+                        ","+readyTime[i].ToString("0.#####",Inv)+","+cameraId[i]+","+readyId[i]+","+(cpu[i+1].Cycles-cpu[i].Cycles)+","+
+                        (cpu[i+1].Time-cpu[i].Time)+","+cpu[i+1].Memory+","+(cpu[i+1].Faults-cpu[i].Faults)+","+usedKB[i]+","+residentSamples[i]+","+activeWars[i]);
+                }
+            }
+            if(minPop<expected) {End("FAIL minimum population "+minPop+" below "+expected); return;}
+            if(autoBegin>0){End("FAIL incomplete background save");return;}
+            if((extra=="autosave" || TimedSave) && (autoFrame<0 || completedSaves!=(TwoSaves?2:1)))
+            {End("FAIL expected "+(TwoSaves?2:1)+" saves, got "+completedSaves);return;}
+            if(TimedSave)
+            {
+                Note("cleanupCalls="+prunes+" directoryScans="+listsRead+" retained="+oldFiles.Count);
+                if(nativePrune && (prunes!=completedSaves || listsRead<prunes))
+                {End("FAIL incomplete native cleanup");return;}
+                foreach(var path in oldFiles)if(!File.Exists(path))
+                {End("FAIL unexpected deletion from isolated saves");return;}
+            }
+            if(w.getCurWorldTime()<=phaseWorld || Time.frameCount!=firstFrame+sample ||
+                rendered-beforeRender!=sample || grab)
+                { End("FAIL invalid sample, skipped camera or paused simulation"); return; }
+            Next();
+        }
+    }
+}

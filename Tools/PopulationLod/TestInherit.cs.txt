@@ -1,0 +1,44 @@
+using System;
+namespace CK3TabletopMod
+{
+    public static class CheckInherit
+    {
+        static void Check(bool ok,string what){if(!ok)throw new Exception(what);}
+        public static string Check()
+        {
+            Check(KinNames.Matches("上官云","上官",0) && !KinNames.Matches("云上官","上官",0),"East Asian position");
+            Check(KinNames.Matches("楓纪子","楓",4) && !KinNames.Matches("纪楓子","楓",4),"Japanese position");
+            Check(KinNames.Matches("阿姆·黎明","黎明",1) && !KinNames.Matches("黎明·阿姆","黎明",1),"Western suffix");
+            Check(KinNames.Append("阿姆","黎明",1)=="阿姆·黎明" && KinNames.Append("青","林",0)=="林青","Order");
+            Check(KinNames.Append("林朗","林",0)=="林朗" && KinNames.Append("青","",0)=="青","No duplicate");
+            Check(KinNames.Branch("上官",3)=="上官·3支氏" && KinNames.Strip("上官·3支氏")=="上官","Preserve branch surname");
+            Check(KinNames.Strip("长孙门")=="长孙" && KinNames.Strip("阿门氏")=="阿门" &&
+                KinNames.Strip("山家氏")=="山家" && KinNames.Strip("赵家")=="赵","Only one suffix");
+            Check(KinNames.Strip("白·雪氏")=="白·雪" && KinNames.Strip("山·隐支氏")=="山·隐支","Distinct house");
+            Check(!KinNames.Trusted("未具名 #5") && !KinNames.Trusted("无名世家") &&
+                !KinNames.Trusted("unit_183") && !KinNames.Trusted("#347") && !KinNames.Trusted("Family #23") &&
+                KinNames.Trusted("欧阳") && KinNames.Trusted("Valois"),"Placeholders");
+            Check(KinNames.PlaceLine("抚州蒲氏","抚州","蒲帷")=="蒲" &&
+                KinNames.PlaceLine("扬州欧阳氏","扬州","欧阳云")=="欧阳","Founder's city and family");
+            Check(KinNames.PlaceLine("抚州蒲氏","扬州","蒲帷")==null &&
+                KinNames.PlaceLine("抚州蒲氏","抚州","王帷")=="" &&
+                KinNames.PlaceLine("抚州蒲氏","抚州","")=="" &&
+                KinNames.PlaceLine("抚州氏","抚州","蒲帷")==null &&
+                KinNames.PlaceLine("蒲·2支氏","抚州","蒲帷")==null,"Partial evidence");
+            Check(!KinNames.Trusted("居民50277") && !KinNames.Trusted("家9978") &&
+                !KinNames.Trusted("人物 998") && KinNames.Trusted("家") &&
+                KinNames.Trusted("居民安") && KinNames.Trusted("金城"),"Numbered captions");
+            Check(KinNames.TreeName("贼酉",false,"贼","酉","金")=="金贼" &&
+                KinNames.TreeName("家姚",false,"家","姚","党")=="党家" &&
+                KinNames.TreeName("音熊",false,"音","熊","阎")=="阎音" &&
+                KinNames.TreeName("金诚",false,"诚","酉","金")=="金诚" &&
+                KinNames.TreeName("蒲率",false,"率","姬","蒲")=="蒲率","Imported paternal and maternal houses");
+            Check(KinNames.TreeName("贼酉",true,"贼","酉","金")=="贼酉" &&
+                KinNames.TreeName("心悦",false,"贼","酉","金")=="心悦" &&
+                KinNames.TreeName("贼酉",false,"贼",null,"金")=="贼酉" &&
+                KinNames.TreeName("贼酉",false,"贼","酉","氏族 12")=="贼酉" &&
+                KinNames.TreeName("云姚",false,"云","姚","欧阳")=="欧阳云","Do not overwrite ambiguous names");
+            return "PASS 8 naming styles, compound surnames, family suffixes, branch conflicts, position and placeholders";
+        }
+    }
+}

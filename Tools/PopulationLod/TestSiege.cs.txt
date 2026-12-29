@@ -1,0 +1,67 @@
+using System;
+using SiegeTest;
+
+namespace SiegeTest
+{
+    internal struct Color32 { internal byte r,g,b,a; }
+    public static class CheckSiege
+    {
+        public static string Check()
+        {
+            var mask=new ResidentSiegeMask();
+            var rng=new Random(385);
+            int pixels=0;
+            foreach(var side in new[] { 256,3,1,2,7,19,233,101,255,256 })
+            {
+                int w=side,h=side==256 ? 256 : (side*17%252+1);
+                var raw=new byte[w*h];
+                var shown=new Color32[raw.Length];
+                for(int frame=0;frame<100;frame++)
+                {
+                    mask.Begin(w,h);
+                    Array.Clear(raw,0,raw.Length);
+                    for(int i=0;i<raw.Length;i++)shown[i]=new Color32{r=80,g=50,b=0,a=255};
+                    for(int region=0; region<frame%31;region++)
+                    {
+                        int x=rng.Next(w),y=rng.Next(h),end=Math.Min(x+rng.Next(1,31),w),bottom=Math.Min(y+rng.Next(1,37),h);
+                        byte v=(byte)(region%3==0 ? 162 : 112);
+                        mask.Add(x,y,end,bottom,v);
+                        for(int j=y;j<bottom;j++)for(int k=x;k<end;k++)
+                            raw[j*w+k]=Math.Max(raw[j*w+k],v);
+                    }
+                    mask.Paint(shown);
+                    for(int i=0;i<raw.Length;i++)
+                    {
+                        int value=0;
+                        if(i%w>0 && i%w<w-1 && i/w>0 && i/w<h-1)
+                        {
+                            int sides=raw[i-1]+raw[i+1]+raw[i-w]+raw[i+w];
+                            int diag=raw[i-w-1]+raw[i-w+1]+raw[i+w-1]+raw[i+w+1];
+                            value=Math.Min(185,(4*raw[i]+sides+diag/2)/10);
+                        }
+                        var c=shown[i];
+                        if(c.r!=80 || c.g!=50 || c.a!=255 || c.b!=value)
+                            throw new Exception("Highlight changed "+w+"x"+h+" index "+i);
+                        pixels++;
+                    }
+                }
+            }
+            var buffer=new Color32[256*256];
+            long before=GC.GetAllocatedBytesForCurrentThread();
+            for(int i=0;i<256;i++)
+            {
+                mask.Begin(256,256);
+                mask.Add(i,3,i+1,20,162);
+                mask.Paint(buffer);
+            }
+            long delta=GC.GetAllocatedBytesForCurrentThread()-before;
+            if(delta>128) throw new Exception("Temporary siege maps "+delta+" bytes");
+            mask.Clear();
+            mask.Begin(256,256);
+            Array.Clear(buffer,0,buffer.Length);
+            mask.Paint(buffer);
+            foreach(var c in buffer)if(c.b!=0)throw new Exception("Old siege after reload");
+            return "PASS "+pixels+" siege and selection pixels, changing map sizes, "+delta+" bytes";
+        }
+    }
+}

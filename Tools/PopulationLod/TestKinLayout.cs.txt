@@ -1,0 +1,97 @@
+using System;
+using System.Collections.Generic;
+namespace TreeLayoutTests
+{
+    public static class LayoutChecks
+    {
+        static void Must(bool b,[System.Runtime.CompilerServices.CallerLineNumber]int line=0){if(!b)throw new Exception("Invalid focus tree at line "+line);}
+        public static string Check()
+        {
+            for(int round=0;round<4;round++)
+            {
+                LineagePerson Person(long id)
+                {
+                    long left=id*2,right=left+1;
+                    if(round==1 && id==3)left=4;
+                    if(round==2 && id%4==1)right=-1;
+                    if(round==3){left=id+1;right=-1;}
+                    if(id>1024)left=right=-1;
+                    return new LineagePerson(id,left,right,null,null,(int)id,0,0);
+                }
+                var tree=CK3Pedigree.Read(1,Person);
+                long pick=tree.Famous;
+                var layout=new CK3KinLayout(tree,pick,140);
+                Must(layout.Nodes[1].X==0 && layout.Nodes[1].Row==0);
+                var slots=new Dictionary<int,List<double>>();
+                foreach(var n in layout.Nodes.Values)
+                {
+                    if(!slots.TryGetValue(n.Row,out var row))slots[n.Row]=row=new List<double>();
+                    foreach(double other in row)Must(Math.Abs(n.X-other)>=.9999);
+                    row.Add(n.X);
+                }
+                var path=tree.Path(pick);
+                foreach(long id in path)Must(layout.Nodes.ContainsKey(id));
+                for(int i=1;i<path.Count;i++)
+                    Must(layout.Lines.Exists(p=>p.Child==path[i-1] && p.Parent==path[i] && p.Active));
+                Must(layout.Lines.Count>=layout.Nodes.Count-1);
+                if(round==1)Must(layout.Lines.Exists(p=>p.Child==3 && p.Parent==4));
+                var kids=new List<long>{-11,-12,-13,-14,-15,-16,-17,-18,-19,-20,-21,-22};
+                var chart=new CK3KinLayout.Overview(layout,1,pick,80001,kids,864,536);
+                Must(chart.Marks.Count<=Math.Max(220,layout.Nodes.Count<=220?layout.Nodes.Count+13:220));
+                Must(chart.Marks.ContainsKey(1) && chart.Marks.ContainsKey(pick) && chart.Marks.ContainsKey(80001));
+                foreach(long child in kids)Must(chart.Marks.ContainsKey(child));
+                if(round<3)
+                {
+                    Must(chart.Marks[1].W>110 && chart.Marks[80001].W>110);
+                    var few=new CK3KinLayout.Overview(layout,1,pick,80001,new List<long>{20001,20002},864,536);
+                    Must(few.Marks[20001].W>110 && few.Marks[20002].W>110);
+                }
+                foreach(var mark in chart.Marks.Values)
+                {
+                    Must(mark.X-mark.W*.5>=0 && mark.X+mark.W*.5<=864);
+                    Must(mark.Y-mark.H*.5>=0 && mark.Y+mark.H*.5<=536);
+                    Must(chart.Nearest(mark.X,mark.Y)==mark.Id);
+                    foreach(var other in chart.Marks.Values)
+                        if(mark.Id!=other.Id)Must(Math.Abs(mark.X-other.X)>=(mark.W+other.W)*.5 ||
+                            Math.Abs(mark.Y-other.Y)>=(mark.H+other.H)*.5);
+                }
+                if(round==3)
+                {
+                    Must(chart.Compressed && chart.Marks.Count<100);
+                    var guides=chart.PathLabels(layout,pick,5,864,536);
+                    Must(guides.Count>=9 && guides.Count<24);
+                    Must(guides.Exists(g=>g.Id==pick) && guides.Exists(g=>g.Id==5));
+                    foreach(var g in guides)
+                    {
+                        Must(g.X>=5 && g.Y>=5 && g.X+g.W<=859 && g.Y+g.H<=531);
+                        Must(g.Depth==tree.Depth[g.Id] && layout.Path.Contains(g.Id));
+                        foreach(var m in chart.Marks.Values)
+                            Must(Math.Abs(g.X+g.W/2-m.X)>=(g.W+m.W)/2 || Math.Abs(g.Y+g.H/2-m.Y)>=(g.H+m.H)/2);
+                        foreach(var z in guides)
+                            if(g.Id!=z.Id)Must(Math.Abs(g.X-z.X)>=g.W+4 || Math.Abs(g.Y-z.Y)>=g.H+4);
+                    }
+                    Must(chart.PathLabels(layout,pick,5,180,220).Count==0);
+                }
+                else Must(!chart.Compressed && chart.Marks.Count==layout.Nodes.Count+13);
+            }
+            var demo=CK3Pedigree.Read(1,id=>new LineagePerson(id,id<256?id*2:-1,id<256?id*2+1:-1,
+                null,null,id==511?500:2,id==301?LineagePerson.Lord:0,0));
+            var first=new CK3KinLayout(demo,1,140);
+            Must(first.Nodes.Count==140);
+            foreach(long id in demo.Path(demo.Famous))Must(first.Nodes.ContainsKey(id));
+            foreach(long id in demo.Path(demo.Nearby))Must(first.Nodes.ContainsKey(id));
+            foreach(long focus in new long[]{1,demo.Famous,demo.Nearby})
+            {
+                var tree=new CK3KinLayout(demo,focus,140);
+                var map=new CK3KinLayout.Overview(tree,1,focus,80001,new List<long>(),864,536);
+                Must(map.TryHeader(demo.Famous,864,158,28,out float x,out float y));
+                Must(x>=4 && x+158<=860 && y>=4 && x<map.Marks[demo.Famous].X && x+158>map.Marks[demo.Famous].X);
+                foreach(var q in map.Marks.Values)
+                    if(q.X+q.W/2>x && q.X-q.W/2<x+158)Must(q.Y-q.H/2>=y+31);
+                Must(!map.TryHeader(1,864,158,28,out x,out y));
+                Must(!map.TryHeader(demo.Famous,148,158,28,out x,out y));
+            }
+            return "PASS overview of 510 ancestors, protected shortcuts, shared branches and 1025 generation path";
+        }
+    }
+}

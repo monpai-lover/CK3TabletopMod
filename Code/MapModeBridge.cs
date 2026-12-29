@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace CK3TabletopMod
@@ -11,6 +12,48 @@ namespace CK3TabletopMod
     public class MapModeBridge : MonoBehaviour
     {
         public static MapModeBridge Instance { get; private set; }
+
+        // During a single synchronous map pass the political hierarchy of a
+        // city is constant. Other map modes can depend on the individual zone.
+        internal sealed class ZoneOwners
+        {
+            struct Entry
+            {
+                internal IMetaObject Meta;
+                internal MetaType Type;
+            }
+            readonly Dictionary<City,Entry> cache = new Dictionary<City,Entry>();
+            MetaType mode;
+            MetaTypeAsset asset;
+            bool byCity;
+            internal bool ByCity { get { return byCity; } }
+
+            internal void Begin(MetaType active, MetaTypeAsset metaAsset)
+            {
+                cache.Clear();
+                mode = active;
+                asset = metaAsset;
+                byCity = ResidentWorld.Enabled && (mode == MetaType.Alliance ||
+                    mode == MetaType.Kingdom && asset != null && asset == MetaTypeLibrary.kingdom &&
+                    asset.getZoneOptionState() == 0);
+            }
+
+            internal IMetaObject Get(TileZone zone, out MetaType type)
+            {
+                if (!byCity) return ResolveZoneMetaObject(zone,mode,asset,out type);
+                type = mode;
+                var city = zone.city;
+                if (city == null) return null;
+                Entry value;
+                if (!cache.TryGetValue(city,out value))
+                {
+                    value.Meta = ResolveZoneMetaObject(zone,mode,asset,out value.Type);
+                    cache.Add(city,value);
+                }
+                type = value.Type;
+                return value.Meta;
+            }
+        }
 
         public struct QuickModeItem
         {
@@ -70,6 +113,7 @@ namespace CK3TabletopMod
 
         private void Awake()
         {
+            useGUILayout = false; // This overlay draws with explicit Rects only.
             Instance = this;
         }
 
@@ -768,6 +812,10 @@ namespace CK3TabletopMod
             return 42.0f;
         }
 
+        private RectTransform _populationText;
+        private readonly Vector3[] _populationCorners = new Vector3[4];
+        private int _nextPanelLookup;
+
         private Rect GetQuickBarRect()
         {
             const float gap = 3.0f;
@@ -784,7 +832,27 @@ namespace CK3TabletopMod
 
             // Tuck neatly at bottom-right when vanilla toolbar is collapsed; shift cleanly above toolbar when expanded!
             bool collapsed = VanillaTabToggleController.ShouldCollapseVanillaBottomBar();
-            float y = collapsed ? (Screen.height - barH - 8.0f) : (Screen.height - barH - 126.0f);
+            const float lift = 12.0f;
+            float y = Screen.height - barH - (collapsed ? 8.0f : 126.0f) - lift;
+            // The native UI scales separately from IMGUI. Leave a gap above
+            // the actual population figure, including at non-default UI scales.
+            if (!collapsed && CanvasMain.isBottomBarShowing())
+            {
+                if (_populationText == null && Time.frameCount >= _nextPanelLookup)
+                {
+                    var panel = FindObjectOfType<UiPanelInfo>();
+                    if (panel != null && panel.population_value != null)
+                        _populationText = panel.population_value.rectTransform;
+                    _nextPanelLookup = Time.frameCount + 60;
+                }
+                if (_populationText != null && _populationText.gameObject.activeInHierarchy)
+                {
+                    _populationText.GetWorldCorners(_populationCorners);
+                    Vector2 topRight = RectTransformUtility.WorldToScreenPoint(null, _populationCorners[2]);
+                    if (topRight.x > x && topRight.y > 0 && topRight.y < Screen.height * .5f)
+                        y = Mathf.Min(y, Screen.height - topRight.y - barH - 5f);
+                }
+            }
             return new Rect(x, y, totalW, barH);
         }
 

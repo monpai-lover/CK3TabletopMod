@@ -7,6 +7,24 @@
       "Callback": "CK3TabletopMod.TabletopConfig:OnNmlEnabledChanged"
     },
     {
+      "Id": "CK3TT_POPULATION_LOD",
+      "Type": "SWITCH",
+      "BoolVal": true,
+      "Callback": "CK3TabletopMod.TabletopConfig:OnNmlPopulationLodChanged"
+    },
+    {
+      "Id": "CK3TT_POPULATION_PACING",
+      "Type": "SWITCH",
+      "BoolVal": true,
+      "Callback": "CK3TabletopMod.TabletopConfig:OnNmlPopulationPacingChanged"
+    },
+    {
+      "Id": "CK3TT_POPULATION_FAST_SAVE",
+      "Type": "SWITCH",
+      "BoolVal": true,
+      "Callback": "CK3TabletopMod.TabletopConfig:OnNmlPopulationFastSaveChanged"
+    },
+    {
       "Id": "CK3TT_THEME",
       "Type": "SELECT",
       "IntVal": 0,

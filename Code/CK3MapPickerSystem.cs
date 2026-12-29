@@ -70,6 +70,8 @@ namespace CK3TabletopMod
             }
         }
 
+        private void Awake() { useGUILayout = false; }
+
         private void OnGUI()
         {
             if (!CK3MapPickerSystem.IsPicking) return;

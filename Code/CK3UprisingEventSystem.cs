@@ -675,6 +675,8 @@ namespace CK3TabletopMod
     /// <summary>Zero-GC crimson pennant alert badges for pending uprisings and ultimatums.</summary>
     public class CK3UprisingAlertUI : MonoBehaviour
     {
+        private void Awake() { useGUILayout = false; }
+
         private void OnGUI()
         {
             if (!TabletopConfig.Enabled || CK3NativeEngine.IsActive || SmoothLoader.isLoading()) return;

@@ -1,0 +1,33 @@
+using System;
+namespace CrowdCheck
+{
+    public static class ScreenLimit
+    {
+        static void Must(bool ok,string name){if(!ok)throw new Exception(name);}
+        public static string Check()
+        {
+            int checkedViews=0;
+            foreach (int lines in new[]{1,60,480,720,960,1080,1600,2160,4320,8192,int.MaxValue})
+            {
+                int previous=800;
+                for(int tick=1;tick<=16000;tick++)
+                {
+                    float zoom=tick*.125f;
+                    int n=ResidentCrowd.Limit(zoom,lines);
+                    Must(n<=previous && n>=200 && n<=800,"monotone "+lines+" "+zoom);
+                    if(zoom<=32)Must(n==800,"close");
+                    if(zoom>32 && lines>=1080)Must(n>=ResidentCrowd.Limit(zoom,1080),"scale");
+                    previous=n;
+                    checkedViews++;
+                }
+            }
+            foreach(float size in new[]{0,-1,float.NaN,float.PositiveInfinity,float.NegativeInfinity})
+                Must(ResidentCrowd.Limit(size,1080)==800,"fallback");
+            Must(ResidentCrowd.Limit(64,0)==800,"missing display");
+            Must(ResidentCrowd.Limit(64,1080)==400 && ResidentCrowd.Limit(64,2160)==800,"scale with height");
+            Must(ResidentCrowd.Limit(160,1080)==200,"distant");
+            Must(ResidentCrowd.Limit(43,1080)==596,"pan");
+            return "PASS "+checkedViews+" camera heights and zoom levels, full close views, scaled and fallback";
+        }
+    }
+}

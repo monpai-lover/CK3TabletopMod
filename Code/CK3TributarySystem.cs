@@ -1777,7 +1777,11 @@ namespace CK3TabletopMod
             {
                 if (atkWon)
                 {
-                    foreach (Kingdom k in war.getAttackers())
+                    // Releasing a vassal can dissolve its alliance and rebuild
+                    // the live war list. Resolve the original side in order,
+                    // rechecking eligibility after each political change.
+                    var participants = new List<Kingdom>(war.getAttackers());
+                    foreach (Kingdom k in participants)
                     {
                         if (k != null && k.isAlive() && GetHegemon(k) == def) GodReleaseTributary(k);
                     }

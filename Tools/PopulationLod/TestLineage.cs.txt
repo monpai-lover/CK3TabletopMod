@@ -1,0 +1,167 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+namespace LineageTests
+{
+    public static class VerifyRoots
+    {
+        static void That(bool ok,string why){ if(!ok)throw new Exception(why); }
+        static LineagePerson P(long id,long p1=-1,long p2=-1,string eth=null,string house=null,int fame=0,int offices=0)
+        {
+            return new LineagePerson(id,p1,p2,eth,house,fame,offices,0);
+        }
+        static void Share(List<LineageShare> values,string key,double fraction)
+        {
+            var entry=values.Find(v=>v.Source==key);
+            That(entry!=null && Math.Abs(entry.Fraction-fraction)<1e-11,"Wrong "+key+" fraction");
+        }
+        static void Balanced(List<LineageShare> values)
+        {
+            double total=0;
+            foreach(var r in values){That(r.Fraction>0,"Nonpositive contribution");total+=r.Fraction;}
+            That(Math.Abs(total-1)<1e-11,"Ancestry does not sum to 100%");
+        }
+        static void CheckPages()
+        {
+            for(int missing=0;missing<2;missing++)
+            for(int count=1;count<158;count++)
+            {
+                var rows=new List<LineageShare>();
+                int n=count+missing;
+                for(int i=0;i<count;i++)
+                    rows.Add(new LineageShare("Clan"+i){Witness=i,Fraction=1.0/n});
+                // The public table is in descending share order. Exercise
+                // unknown sources at the beginning, middle and end.
+                int where=(count*13+5)%(count+1);
+                if(missing==1)rows.Insert(where,new LineageShare(null){Fraction=1.0/n});
+                var seen=new HashSet<int>();
+                int pages=new LineagePage(rows,0).Pages;
+                for(int p=0;p<pages;p++)
+                {
+                    var page=new LineagePage(rows,p);
+                    That(page.Count>0 && page.Count<=6,"Legend height");
+                    double shown=0;
+                    int unknown=0, known=0;
+                    for(int r=0;r<page.Count;r++)
+                    {
+                        var part=rows[page.Index(r)];
+                        shown+=part.Fraction;
+                        if(part.Source==null)unknown++;
+                        else
+                        {
+                            That(seen.Add(page.Index(r)),"Duplicate legend entry");
+                            known++;
+                        }
+                    }
+                    That(unknown==missing,"Unknown hidden by pagination");
+                    That(Math.Abs(page.Others-(count-known)/(double)n)<1e-11 && page.Others>=0,"Other known shares");
+                    That(Math.Abs(shown+page.Others-1)<1e-11,"Hidden ancestry");
+                }
+                That(seen.Count==count,"Missing family");
+            }
+        }
+        public static string Check()
+        {
+            CheckPages();
+            var table=new Dictionary<long,LineagePerson>();
+            LineagePerson Find(long id){return table.TryGetValue(id,out var v)?v:null;}
+            // All known ancestors may be ordinary people with zero renown.
+            table.Add(5,P(5,3,2));table.Add(2,P(2));table.Add(3,P(3,1));table.Add(1,P(1));
+            var ordinary=CK3Pedigree.Read(5,Find);
+            That(ordinary.Famous==2 && ordinary.Nearby<0 && ordinary.TopCount==3,"Ordinary known ancestry was disabled");
+            table[3]=P(3,1,-1,null,null,0,LineagePerson.Lord);
+            var titled=CK3Pedigree.Read(5,Find);
+            That(titled.Famous==3 && titled.Nearby==3,"Rank is a tiebreaker");
+            table[1]=P(1,-1,-1,null,null,1);
+            var separate=CK3Pedigree.Read(5,Find);
+            That(separate.Famous==1 && separate.Nearby==3 && separate.TopCount==1,"Renown and office must be independent");
+            table.Clear();
+            table.Add(20,P(20,7,3,"home","marital",900,1)); // self excluded
+            table.Add(7,P(7,9,10,"east","a",5,2));
+            table.Add(3,P(3,11,9,"west","b",8,0));
+            table.Add(9,P(9,-1,-1,"green","h",108,1)); // pedigree collapse, contributes twice
+            table.Add(10,P(10,-1,-1,"yellow",null,3,0));
+            table.Add(11,P(11,-1,-1,"green","k",2,0));
+            table.Add(0,P(0,-1,-1,"home","other",1200,1)); // unrelated node
+            var x=CK3Pedigree.Read(20,Find);
+            That(x.Famous==9 && x.Nearby==7 && x.People.Count==6,"Direct ancestors only");
+            That(x.Depth[9]==2 && x.Path(9).Count==3 && x.Path(9)[0]==20 && x.Path(9)[2]==9,"Shortest path");
+            Share(x.Ethnicities,"green",.75);Share(x.Ethnicities,"yellow",.25);
+            Share(x.Houses,"h",.5); Share(x.Houses,"k",.25);Share(x.Houses,null,.25);
+            That(x.Houses.Find(z=>z.Source=="h").Witness==9,"Traceable share");
+            table[3]=P(3,11,9,null,null,29,64);
+            x=CK3Pedigree.Read(20,Find);
+            That(x.Nearby==3,"Tie at same generation uses known personal renown");
+            table.Remove(3);x=CK3Pedigree.Read(20,Find);
+            Share(x.Houses,null,.75);Share(x.Houses,"h",.25);
+            table[20]=P(20,7,7);x=CK3Pedigree.Read(20,Find);
+            Share(x.Houses,null,.75);That(x.BadLinks>0,"Duplicate parent");
+            table[7]=P(7,20,10);x=CK3Pedigree.Read(20,Find);
+            Balanced(x.Ethnicities);Share(x.Ethnicities,null,.75);Share(x.Ethnicities,"yellow",.25);
+            That(x.BadLinks>=2 && x.Nearby<0,"Malformed parents");
+            table[20]=P(20,-1,-1,"current","current",500,1);
+            x=CK3Pedigree.Read(20,Find);
+            Share(x.Houses,"current",1);Share(x.Ethnicities,"current",1);
+            That(x.Houses[0].Witness==20 && x.Ethnicities[0].Witness==20 &&
+                x.Nearby<0 && x.Famous<0,"A founder is a source, not their own ancestor");
+            table[21]=P(21,-1,-1,"east","indigo");
+            table[22]=P(22,20,21,"changed","married");
+            var child=CK3Pedigree.Read(22,Find);
+            Share(child.Ethnicities,"east",.5);Share(child.Ethnicities,"current",.5);
+            Share(child.Houses,"current",.5);Share(child.Houses,"indigo",.5);
+            table[23]=P(23,22,21,"elsewhere","changed");
+            var grand=CK3Pedigree.Read(23,Find);
+            Share(grand.Ethnicities,"east",.75);Share(grand.Houses,"current",.25);
+            table[21]=P(21,-1,-1,null,"indigo");
+            var half=CK3Pedigree.Read(21,Find);
+            Share(half.Ethnicities,null,1);Share(half.Houses,"indigo",1);
+            table[21]=P(21,-1,-1,"east",null);
+            half=CK3Pedigree.Read(21,Find);
+            Share(half.Ethnicities,"east",1);Share(half.Houses,null,1);
+            table[21]=P(21,20,-1,"east","indigo");
+            half=CK3Pedigree.Read(21,Find);
+            Share(half.Ethnicities,null,.5);Share(half.Houses,"current",.5);
+            table[21]=P(21,191,192,"east","indigo");
+            var gap=CK3Pedigree.Read(21,Find);
+            Share(gap.Ethnicities,null,1);Share(gap.Houses,null,1);
+            foreach(int generation in new[]{0,2,9})
+            {
+                table[21]=new LineagePerson(21,-1,-1,"current","current",0,0,0,generation);
+                gap=CK3Pedigree.Read(21,Find);
+                Share(gap.Ethnicities,null,1);Share(gap.Houses,null,1);
+                gap=CK3Pedigree.Read(22,Find);
+                Share(gap.Houses,"current",.5);Share(gap.Houses,null,.5);
+            }
+            table.Remove(21);table.Remove(22);table.Remove(23);
+            table[20]=P(20,20,3);
+            x=CK3Pedigree.Read(20,Find);
+            Share(x.Ethnicities,null,1);That(x.People.Count==1,"No invented links");
+            table.Clear();
+            for(int i=1;i<=16383;i++)table.Add(i,P(i,i<8192?2*i:-1,i<8192?2*i+1:-1,"E"+i%13,"F"+i%19,i==16000?201:0,i==15999?16:0));
+            int calls=0;
+            x=CK3Pedigree.Read(1,id=>{calls++;return Find(id);});
+            That(calls==16383 && x.Famous==16000 && x.Nearby==15999 && !x.Partial,"Large tree");
+            var view=x.FocusSet(16000,140);
+            That(view.Count==140,"Tree budget");
+            foreach(var item in x.Path(16000))That(view.Contains(item),"Lost link");
+            Balanced(x.Houses);Balanced(x.Ethnicities);
+            x=CK3Pedigree.Read(1,Find,1024);
+            That(x.Partial && x.People.Count==1024,"Query limit");
+            Share(x.Ethnicities,null,1);
+            table.Clear();
+            for(int i=0;i<=2600;i++)table.Add(i,P(i,i<2600?i+1:-1,-1,"E","F",i));
+            x=CK3Pedigree.Read(0,Find);
+            That(x.Famous==2600 && x.Path(2600).Count==2601 && x.FocusSet(2600,140).Count==2601,"Never crop protected path");
+            var rng=new Random(840);
+            for(int k=0;k<2048;k++)
+            {
+                table.Clear();
+                for(int i=0;i<74;i++)table.Add(i,P(i,rng.Next(-4,76),rng.Next(-2,76),i%5==0?null:"e"+i%6,"f"+i%8,i%30,i%7==0?1:0));
+                x=CK3Pedigree.Read(1,Find);
+                Balanced(x.Houses);Balanced(x.Ethnicities);
+                if(x.Nearby>=0)That(x.Nearby!=1 && x.Path(x.Nearby).Count==x.Depth[x.Nearby]+1,"Broken path");
+            }
+            return "PASS founders, legacy gaps, mixed generations, two-parent descent, famous and nearest, 16383 nodes, >140 chain, 2048 cyclic families, 314 paged charts";
+        }
+    }
+}

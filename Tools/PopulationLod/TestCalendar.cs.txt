@@ -1,0 +1,347 @@
+using System;
+using System.Collections.Generic;
+
+namespace CK3TabletopMod
+{
+    internal static class ResidentSchedule
+    {
+        internal static bool Loaded { get; set; }
+        internal static bool Spatial { get; set; }
+        internal static int Estimate = -1;
+        internal static int Requested(int normal) { return Estimate; }
+        internal static void Finished(int processed) { }
+    }
+    public static class QueueTest
+    {
+        public static string Check() { return ResidentWorld.Check(); }
+    }
+    // Stand-ins allow the real monthly queue to run deterministically
+    // without Unity, cameras, a game save or a time-dependent benchmark.
+    internal static partial class ResidentWorld
+    {
+        internal sealed class TestCity
+        {
+            internal bool isAlive() { return true; }
+            internal void setStatusDirty() { }
+        }
+        internal sealed class Resident
+        {
+            internal int Calls, Last;
+        }
+        internal struct Vitals { internal int Through; internal byte Cycle,Annual,FastFlags; }
+        static bool hungerLaw=false;
+        static bool compact=false;
+        struct MealChoice {}
+        static bool TryQuiet(Town town,ref Vitals body,bool meal,bool annual,bool hunger,int index,ref MealChoice choice)
+        {
+            if(body.Through<=0 || (body.Annual+body.Through)%12==0 != annual)
+                throw new Exception("Invalid month stamp before evaluating events");
+            return compact && !annual;
+        }
+        static int decayInterval=3;
+        internal sealed partial class Town
+        {
+            internal TestCity City=new TestCity();
+            internal bool Unsettled=false;
+            internal int Count { get { return Members.Count; } }
+            internal readonly List<Resident> Members=new List<Resident>();
+            internal Vitals[] Conditions;
+            internal int Produced;
+        }
+        static readonly List<Town> order=new List<Town>();
+        static int Registered;
+        static long Settled;
+        static void PrepareSettlement() { }
+        static Town mutating;
+        static int touched;
+        static Resident newborn;
+        static void Settle(Resident r,int step)
+        {
+            if(mutating!=null)
+            {
+                var t=mutating;
+                int slot=t.NextPerson+1;
+                if(!ReferenceEquals(t.Members[slot],r) || t.Conditions[slot].Through!=step || Settled!=touched)
+                    throw new Exception("Calendar did not publish progress before a live event");
+                if(touched==11)
+                {
+                    Array.Resize(ref t.Conditions,t.Count+7);
+                    newborn=Add(t,step);
+                }
+                else if(touched==31 || touched%809==162) Remove(t,slot);
+                touched++;
+            }
+            if(r.Last>=step)throw new Exception("Settled twice");
+            r.Last=step;
+            r.Calls++;
+        }
+        static void Produce(Town t) { t.Produced++; }
+        static Town Create(int capacity,int count)
+        {
+            var t=new Town{Conditions=new Vitals[capacity]};
+            order.Add(t);
+            for(int i=0;i<count;i++)Add(t,-1);
+            return t;
+        }
+        static Resident Add(Town t,int month)
+        {
+            var r=new Resident();
+            t.Members.Add(r);
+            Registered++;
+            JoinCalendar(t,t.Count-1,month);
+            return r;
+        }
+        static void Remove(Town t,int i)
+        {
+            int tail=t.Count-1;
+            t.Members[i]=t.Members[tail];
+            t.Conditions[i]=t.Conditions[tail];
+            t.Members.RemoveAt(tail);
+            Registered--;
+        }
+        static void Merge(Town first,Town second,int month)
+        {
+            int before=second.Count;
+            Array.Copy(first.Conditions,0,second.Conditions,before,first.Count);
+            second.Members.AddRange(first.Members);
+            first.Members.Clear();
+            MergeCalendar(first,second,before,month);
+            order.Remove(first);
+        }
+        static void Step(int month,int ticks,double dt=.02)
+        {
+            for(int i=0;i<ticks;i++)RunCalendar(month,dt);
+        }
+        static void Expect(Town t,int month,int calls)
+        {
+            if(t.LastMonth!=month || t.Settling)throw new Exception("Backlog "+t.LastMonth+" vs "+month);
+            for(int i=0;i<t.Count;i++)
+                if(t.Members[i].Calls!=calls || t.Conditions[i].Through!=month)
+                    throw new Exception("Missed payment "+t.Members[i].Calls+" / "+calls);
+        }
+        static void Reset(int month)
+        {
+            ClearCalendar();
+            order.Clear(); Settled=Registered=0;
+            BeginCalendar(month);
+        }
+        public static string Check()
+        {
+            Reset(0);
+            var test=Create(8193,8193);
+            BeginCalendar(0);
+            mutating=test;
+            touched=0;
+            Step(1,51,.1);
+            mutating=null;
+            if(touched!=8193 || Settled!=8193 || newborn==null || newborn.Calls!=0 || !test.Members.Contains(newborn))
+                throw new Exception("Missed or repeated settlement while a household changed size");
+            for(int i=0;i<test.Count;i++)
+                if(test.Conditions[i].Through!=1) throw new Exception("Lost month stamp during a resize");
+            Step(2,51,.1);
+            if(newborn.Calls!=1 || Settled!=8193+test.Count)throw new Exception("Wrong settlement after swap");
+            Console.WriteLine("PASS 8193 live events with growth, birth and death inside callbacks");
+            // Compare the sparse path with each individual native event
+            // predicate, including changed nutrition intervals and slot reuse.
+            Reset(0);
+            var cycles=Create(100000,99999);
+            BeginCalendar(0);
+            for (int i=0;i<cycles.Count;i++)
+                {
+                cycles.Conditions[i].Cycle=(byte)(i%5==0 ? 0 : 1+i%3);
+                cycles.Conditions[i].Annual=(byte)(i%12);
+                cycles.Conditions[i].FastFlags=0;
+            }
+            for(int m=1;m<=96;m++)
+            {
+                decayInterval=(m==5?1:m==24?2:m==17?7:3);
+                for(int n=0;n<50;n++)
+                {
+                    ResidentSchedule.Loaded=n%11>=4;
+                    RunCalendar(m,.1);
+                }
+                if(cycles.Produced!=m || cycles.Settling || cycles.LastMonth!=m)
+                    throw new Exception("Behind at x5");
+                for(int i=0;i<cycles.Count;i++)
+                {
+                    bool due=i%5==0 || (i+m)%decayInterval==0 || (i+m)%12==0 || (i+m)%96==0;
+                    bool called=cycles.Members[i].Last==m;
+                    if(cycles.Conditions[i].Through!=m || !called && due)
+                        throw new Exception("Skipped live event "+i+" @"+m);
+                    if(called && !due && decayInterval==3)
+                        throw new Exception("Unnecessary dormant pass "+i+" @"+m);
+                }
+            }
+            compact=true;
+            for(int m=97;m<=108;m++)
+            {
+                Step(m,50,.1);
+                for(int i=0;i<cycles.Count;i++)
+                {
+                    bool needsIdentity=i%5==0 || (m+i)%12==0;
+                    if (cycles.Conditions[i].Through!=m || (cycles.Members[i].Last==m)!=needsIdentity)
+                        throw new Exception("Skipped yearly or family event "+i+" @"+m);
+                }
+            }
+            compact=false;
+            Remove(cycles,cycles.Count-1);
+            int pos=cycles.Count;
+            cycles.Conditions[pos].Cycle=2;
+            Add(cycles,96);
+            if(cycles.Conditions[pos].Cycle!=0)throw new Exception("Old calendar tag leaked");
+            ResidentSchedule.Loaded=false;
+            decayInterval=3;
+            Reset(10);
+            var empty=Create(10,0);
+            empty.LastMonth=10;
+            Step(37,250);
+            Add(empty,37);
+            Step(37,25);
+            Expect(empty,37,0);
+            Step(38,250);
+            Expect(empty,38,1);
+
+            Reset(30);
+            var home=Create(60000,50000);
+            BeginCalendar(30);
+            Step(31,1);
+            if(home.NextPerson<=0 || home.NextPerson>=49999)throw new Exception("Not budgeted");
+            Remove(home,0); // The last person, already settled, now occupies slot zero.
+            var infant=Add(home,31);
+            Step(31,249);
+            if(infant.Calls!=0 || home.Produced!=1 || Settled!=49999)throw new Exception("Birth/swap timing");
+            Step(32,250);
+            if(infant.Calls!=1 || home.Produced!=2 || Settled!=99999)throw new Exception("Birth not admitted");
+
+            Reset(77);
+            var source=Create(60000,55000);
+            var target=Create(120000,22000);
+            BeginCalendar(77);
+            Step(78,19);
+            Merge(source,target,78);
+            Step(78,231);
+            Expect(target,78,1);
+            if(target.Produced!=1 || Settled!=77000)throw new Exception("Merge emitted extra goods");
+            Step(79,250);
+            Expect(target,79,2);
+
+            Reset(500);
+            var big=Create(1400000,1400000);
+            BeginCalendar(500);
+            for(int i=1;i<=5;i++){ Step(500+i,250);Expect(big,500+i,i); }
+            for(int i=6;i<=10;i++){ Step(500+i,50,.1);Expect(big,500+i,i); }
+            Step(512,500);
+            Expect(big,512,12);
+            if(big.Produced!=12 || Settled!=16800000)throw new Exception("Skipped a month");
+            long handled=Settled;
+            int shifted=0;
+            for(int j=1;j<=6;j++)
+            {
+                int month=512+j;
+                for(int tick=0;tick<250;tick++)
+                {
+                    // Constant load as well as six heavy frames in eight.
+                    ResidentSchedule.Loaded=j==1 || tick%8<6;
+                    long before=Settled;
+                    RunCalendar(month,.02);
+                    long count=Settled-before;
+                    if(count>10500 || settlementDebt<0 || settlementDebt>14000)
+                        throw new Exception("Unbounded catch-up");
+                    if(tick==0 && count>3500)throw new Exception("Ignored busy frame");
+                    if(count>7000)shifted++;
+                }
+                Expect(big,month,12+j);
+                if(settlementDebt!=0)throw new Exception("Stale work");
+            }
+            if (shifted<6 || big.Produced!=18 || Settled!=25200000)
+                throw new Exception("Unpaid settlement");
+            const int normal=35000;
+            int protectedFrames=0;
+            // Try every phase of one spatial rebuild per six frames,
+            // plus overlapping pressure and a full month of continuous load.
+            for(int m=1;m<=7;m++)
+            {
+                for(int f=0;f<50;f++)
+                {
+                    ResidentSchedule.Spatial = (f+m)%6==0;
+                    ResidentSchedule.Loaded = ResidentSchedule.Spatial || f%4==0 || m==7;
+                    long before=Settled;
+                    RunCalendar(518+m,.1);
+                    long count=Settled-before;
+                    if(count>normal*3/2 || settlementDebt<0 || settlementDebt>normal*2)
+                        throw new Exception("Unbounded spatial catch-up");
+                    if(ResidentSchedule.Spatial && count>0 && count<=normal/8)protectedFrames++;
+                }
+                Expect(big,518+m,18+m);
+                if(settlementDebt!=0)throw new Exception("Stale spatial debt");
+            }
+            if(protectedFrames<31 || big.Produced!=25 || Settled!=35000000)
+                throw new Exception("Spatial budget or month lost: "+protectedFrames);
+            ResidentSchedule.Spatial=false;
+            ResidentSchedule.Loaded=false;
+            int lights=0, heavy=0;
+            // Forecast independent of current simulation elapsed time. Give
+            // surprise busy frames one small batch and recover the exact
+            // counters on later frames. Always run every month's full work.
+            for(int m=1;m<=7;m++)
+            {
+                for(int f=0;f<50;f++)
+                {
+                    int room=(m==7 || ((f+m)%4==0))?0:normal*2;
+                    ResidentSchedule.Estimate=room;
+                    long before=Settled;
+                    RunCalendar(525+m,.1);
+                    long count=Settled-before;
+                    if(count>normal*3/2 || settlementDebt<0 || settlementDebt>normal*2)
+                        throw new Exception("Unbounded forecast catch-up");
+                    if(room==0 && count>0 && count<=normal/8) heavy++;
+                    if(room>0 && count>normal) lights++;
+                }
+                Expect(big,525+m,25+m);
+                if(settlementDebt!=0)throw new Exception("Unpaid late frames");
+            }
+            ResidentSchedule.Estimate=-1;
+            if (heavy<60 || lights<100 || big.Produced!=32 || Settled!=44800000)
+                throw new Exception("Ignored frame time left "+heavy+"/"+lights);
+            Console.WriteLine("PASS bounded variable frame budget "+heavy+"/"+lights);
+            // A run of light ticks may cover the following expensive pair.
+            // The second coincides with the spatial index. All future months
+            // remain untouched, including when a frame loses its budget.
+            int paired=0,coveredGrid=0;
+            for(int m=1;m<=7;m++)
+            {
+                int phase=m-1;
+                for(int f=0;f<50;f++)
+                {
+                    int phaseTick=(f+phase)%8;
+                    bool busy=phaseTick==5 || phaseTick==6 || phaseTick==7;
+                    ResidentSchedule.Estimate=busy?0:normal*2;
+                    ResidentSchedule.Loaded=busy;
+                    ResidentSchedule.Spatial=phaseTick==7;
+                    long before=Settled;
+                    RunCalendar(532+m,.1);
+                    long count=Settled-before;
+                    if(count>normal*3/2 || settlementDebt<0 || settlementDebt>normal*2)
+                        throw new Exception("Unbounded early settlement");
+                    if(phaseTick==6 && count>0 && count<=normal/4)paired++;
+                    if(phaseTick==7 && count>0 && count<=normal/4)coveredGrid++;
+                    if(settlementLead>normal*7/8 || (settlementLead>0 && settlementDebt!=0))throw new Exception("Excess credit");
+                }
+                Expect(big,532+m,32+m);
+                if(settlementLead!=0 || settlementDebt!=0 || big.Produced!=32+m || Settled!=1400000L*(32+m))
+                    throw new Exception("Missing or duplicate settlement");
+            }
+            if(paired<24 || coveredGrid<30)throw new Exception("Consecutive long ticks "+paired+"/"+coveredGrid);
+            Console.WriteLine("PASS covered {0} second ticks and {1} grid refreshes, 9800000 more monthly settlements",paired,coveredGrid);
+            ResidentSchedule.Spatial=ResidentSchedule.Loaded=false;
+            ResidentSchedule.Estimate=-1;
+            Reset(500);
+            for(int i=0;i<3000;i++)Create(10,10);
+            BeginCalendar(500);
+            Step(501,250);
+            foreach(var t in order)Expect(t,501,1);
+            Reset(0);
+            return "PASS 9599904 native-speed event comparisons, monthly settlement="+handled+" plus 8400000 pressured, paid on "+shifted+" frames,"+" 9800000 more settlements with "+protectedFrames+" light grid frames, idle, re-entry, swap, birth, migration, speed, 3000 towns";
+        }
+    }
+}

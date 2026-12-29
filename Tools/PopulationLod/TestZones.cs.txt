@@ -1,0 +1,64 @@
+using System;
+using System.Collections.Generic;
+public class TileZone { public int id; public bool dirty; }
+public static class ZoneTests
+{
+    public static string Check()
+    {
+        var random = new Random(902);
+        var zones = new List<TileZone>();
+        for (int i = 0; i < 16384; ++i) zones.Add(new TileZone { id=i });
+        for (int i = zones.Count-1; i > 0; --i)
+        {
+            int j = random.Next(i+1);
+            var temp = zones[j]; zones[j] = zones[i]; zones[i] = temp;
+        }
+        var index = new CK3TabletopMod.ResidentZoneOrder();
+        if (index.Take(zones) != zones) throw new Exception("missing first pass");
+        int reads = 0, seen = 0;
+        for (int pass = 0; pass < 1400; ++pass)
+        {
+            int n = random.Next(1,151);
+            for (int i = 0; i < n; ++i)
+            {
+                var z = zones[random.Next(zones.Count)];
+                index.Mark(z);
+                index.Mark(z);
+                z.dirty = random.Next(4) != 0;
+            }
+            if (pass == 600 || pass == 1200) zones.Reverse();
+            var source = index.Take(zones);
+            reads += source.Count;
+            int p = 0;
+            foreach (var expected in zones)
+            {
+                if (!expected.dirty) continue;
+                while (p < source.Count && !source[p].dirty) p++;
+                if (p >= source.Count || expected != source[p++])
+                    throw new Exception("missing or reordered zone");
+                seen++;
+            }
+            while (p < source.Count) if (source[p++].dirty) throw new Exception("duplicate");
+            foreach (var z in source) z.dirty = false;
+            // A new event during processing cannot change the current list.
+            n = source.Count;
+            zones[42].dirty = true;
+            index.Mark(zones[42]);
+            if (n != source.Count) throw new Exception("snapshot mutation");
+        }
+        if (reads >= 220000) throw new Exception("repeated full scan");
+        for(int i=0;i<zones.Count;i++) index.Mark(zones[i]);
+        if(index.Take(zones)!=zones) throw new Exception("missing wide fallback");
+        if(index.Take(zones)!=zones) throw new Exception("untracked refresh must be complete");
+        var other = new List<TileZone>(zones);
+        index.Mark(zones[9]);
+        if(index.Take(other)!=other) throw new Exception("new-world order");
+        index.Mark(new TileZone { id=-1 });
+        index.Mark(zones[3]);
+        if(index.Take(other)!=other) throw new Exception("unknown zone");
+        index.Clear();
+        index.Mark(zones[9]);
+        if(index.Take(other)!=other) throw new Exception("cached old world");
+        return "PASS dirty zones 1400 passes, ordered="+seen+" visited="+reads+" of "+(1400*zones.Count);
+    }
+}

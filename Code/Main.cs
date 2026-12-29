@@ -32,6 +32,7 @@ namespace CK3TabletopMod
             TabletopStageManager stage = host.AddComponent<TabletopStageManager>();
             stage.Initialize(ModFolderPath);
 
+            host.AddComponent<ResidentPacing>();
             host.AddComponent<MapModeBridge>();
             host.AddComponent<CK3EraAtmosphereController>();
             host.AddComponent<CK3InstitutionRuntime>();
@@ -97,6 +98,8 @@ namespace CK3TabletopMod
         {
             if (_harmony != null)
             {
+                ResidentPacing.Release();
+                ResidentDispatch.Clear();
                 _harmony.UnpatchSelf();
                 _harmony = null;
             }

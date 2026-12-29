@@ -1,4 +1,10 @@
 {
+  "CK3TT_POPULATION_FAST_SAVE": "大人口快速存档",
+  "CK3TT_POPULATION_FAST_SAVE Description": "后台居民达到 5 万时，并行处理普通居民数据，并降低手动存档的压缩等级。格式不变，文件可能较大。关闭可恢复原版写入和压缩。",
+  "CK3TT_POPULATION_PACING": "大人口 60 帧平滑",
+  "CK3TT_POPULATION_PACING Description": "仅在大人口人物 LOD 启用且游戏原先锁 60 帧时生效。按绘制完成时间控制帧间隔，可能增加 CPU 占用。关闭可恢复原版限帧。",
+  "CK3TT_POPULATION_LOD": "大人口人物 LOD（读档生效）",
+  "CK3TT_POPULATION_LOD Description": "大型世界的普通市民分级模拟，可点选街上行人。保存时会写回完整人物。关闭后重新读档可恢复原版模拟。",
   "CK3TabletopGeneral": "CK3 3D 古风桌面",
   "CK3TT_ENABLED": "启用 3D 古风桌面",
   "CK3TT_ENABLED Description": "开启或关闭 3D 古风桌面与真透视战略相机（快捷键：F7）",

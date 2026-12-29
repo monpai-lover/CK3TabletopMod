@@ -1,0 +1,62 @@
+using System;
+using System.Collections.Generic;
+
+namespace FlashChecks
+{
+    public static class Compare
+    {
+        public static string Check()
+        {
+            var rng=new Random(4611);
+            int sparse=0,full=0;
+            long tested=0,checks=0;
+            foreach(var dims in new[]{(1,1),(63,65),(64,127),(391,262),(448,448),(573,711),(1024,1024)})
+            {
+                int w=dims.Item1,h=dims.Item2;
+                var regions=new ResidentFlashRegions(w,h);
+                var original=new int[w*h];
+                var expected=new int[w*h];
+                var staging=new int[ResidentFlashRegions.Size*ResidentFlashRegions.Size];
+                for(int i=0;i<original.Length;i++)
+                    expected[i]=original[i]=rng.Next();
+                regions.Begin();
+                if(regions.Add(-1) || regions.Add(original.Length))throw new Exception("Invalid range");
+                for(int t=0;t<128;t++)
+                {
+                    regions.Begin();
+                    bool ok=true;
+                    int count=t%3==0?3000:t%3==1?31:5;
+                    int cx=rng.Next(w),cy=rng.Next(h);
+                    for(int i=0;i<count;i++)
+                    {
+                        int a=rng.Next(original.Length);
+                        if(t%3==2)a=Math.Clamp(cx+rng.Next(-14,15),0,w-1)+w*Math.Clamp(cy+rng.Next(-14,15),0,h-1);
+                        if(i==0)a=0;
+                        if(i==1)a=original.Length-1;
+                        expected[a]=rng.Next();
+                        if(ok)ok=regions.Add(a);
+                        if(ok && i%6==0)ok=regions.Add(a);
+                        tested++;
+                    }
+                    if(ok && regions.Pack(expected,staging))
+                    {
+                        sparse++;
+                        for(int j=0;j<regions.Count;j++)
+                        {
+                            var block=regions.Blocks[j];
+                            for(int i=0;i<block.Height;i++)
+                                Array.Copy(staging,(block.V+i)*ResidentFlashRegions.Size+block.U,original,
+                                    (block.Y+i)*w+block.X,block.Width);
+                        }
+                    }
+                    else {full++;Array.Copy(expected,original,original.Length);}
+                    for(int i=0;i<original.Length;i++)
+                        if(original[i]!=expected[i])throw new Exception("Changed "+i+" at "+t);
+                    checks+=original.Length;
+                }
+            }
+            if(sparse<300 || full==0)throw new Exception("Missing path");
+            return "PASS "+tested+" flash writes, "+checks+" pixel values, "+sparse+" small, "+full+" full maps";
+        }
+    }
+}

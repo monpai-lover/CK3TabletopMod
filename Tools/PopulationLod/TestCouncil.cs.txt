@@ -1,0 +1,49 @@
+using System;
+namespace CouncilTests
+{
+    public static class Tests
+    {
+        static void Assert(bool ok,string which){if(!ok)throw new Exception(which);}
+        public static string Check()
+        {
+            int delayed=0,runs=0,wakes=0,checks=0;
+            for(long id=1;id<=311;id++)
+            {
+                var r=new ResidentCouncil();
+                int last=0;
+                float timer=2f;
+                double stamp=0;
+                for(int frame=1;frame<=851;frame++)
+                {
+                    double now=frame*.1;
+                    if(frame%149==0)r.Alert(now);
+                    bool emergency=(id+frame)%43<3 || frame%149<4 && frame>=149;
+                    bool quiet=(id+frame)%43>=3 && !r.Alerted(now);
+                    if(emergency)Assert(!quiet,"fire was ignored");
+                    bool update=r.Run(id,frame,quiet);
+                    Assert(update || !emergency,"postponed while under attack");
+                    Assert(frame-last<=3,"missed regular decision");
+                    if(update){runs++;last=frame;}else delayed++;
+                    bool prior=r.Held;
+                    timer=r.Loyalty(timer,.1f,now-stamp,quiet);
+                    if(prior && !quiet){Assert(timer<=.1f && !r.Held,"missed emergency refresh");wakes++;}
+                    timer-=.1f;
+                    if(timer<=0)
+                    {
+                        Assert(now-stamp<=3.00001,"expired native cache");
+                        timer=2f;stamp=now;checks++;
+                    }
+                }
+                bool pending=r.Held;
+                Assert(r.Loyalty(timer,.1f,.1,false)==(pending?0:timer) && !r.Held,"final wake");
+                for(int tick=0;tick<16;tick++)
+                {
+                    Assert(r.Run(id,tick,false),"war cadence");
+                    Assert(!r.Held && r.Loyalty(1.8f,.1f,.3,false)==1.8f,"ordinary timer");
+                }
+            }
+            Assert(wakes>0 && delayed>runs && checks>=311*28,"insufficient exercise");
+            return "PASS "+runs+" decisions, "+delayed+" phase deferrals, "+checks+" recalculations, "+wakes+" immediate wakes";
+        }
+    }
+}

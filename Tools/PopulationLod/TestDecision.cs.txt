@@ -1,0 +1,41 @@
+using System;
+using CK3TabletopMod;
+
+public static class DecisionRangeTests
+{
+    public static string Check()
+    {
+        var rng=new Random(873413);
+        object token=new object();
+        var rows=new object[5][];
+        var used=new int[rows.Length];
+        for (int i=0;i<rows.Length;i++) rows[i]=new object[1024];
+        long occupied=0, space=0;
+        int checks=0;
+        for(int pass=0;pass<19000;pass++)
+        {
+            for(int i=0;i<rows.Length;i++)
+            {
+                int n=pass%121==0 ? rows[i].Length : rng.Next(22);
+                for(int k=0;k<n;k++)rows[i][used[i]++]=token;
+                occupied+=n;
+                space+=rows[i].Length;
+            }
+            int touched=ResidentDecisionBuffers.Reset(rows,used);
+            checks+=touched;
+            for(int i=0;i<rows.Length;i++)
+            {
+                if(used[i]!=0)throw new Exception("Priority count left behind");
+                for(int k=0;k<rows[i].Length;k++)if(rows[i][k]!=null)throw new Exception("Stale AI decision");
+            }
+        }
+        if(checks!=occupied)throw new Exception("Cleared empty decision capacity: "+checks+" instead of "+occupied);
+        used[1]=1; rows[1][0]=token; used[3]=1025;
+        if(ResidentDecisionBuffers.Reset(rows,used)>=0 || used[1]!=1 || rows[1][0]!=token)
+            throw new Exception("Partial clear on malformed count");
+        used[3]=-1;
+        if(ResidentDecisionBuffers.Reset(rows,used)>=0 || used[1]!=1 ||
+            ResidentDecisionBuffers.Reset(rows,new int[4])>=0)throw new Exception("Unknown decision layout");
+        return "PASS decision buffer clear: "+space+" slots checked, "+checks+" occupied slots";
+    }
+}

@@ -1,0 +1,181 @@
+using System;
+using System.Collections.Generic;
+
+namespace CK3CropTests
+{
+    [AttributeUsage(AttributeTargets.Class)] sealed class HarmonyPatch:Attribute
+    {
+        public HarmonyPatch(Type t,string name) {}
+    }
+    static class Config { public const bool worldLoading=false; }
+    static class ResidentWorld { public static bool Enabled=true; }
+    static class CK3NativeEngine { public static bool IsActive=false; }
+    static class Time { public static int frameCount; }
+    sealed class World
+    {
+        public static World world=new World();
+        public bool isPaused() { return false; }
+    }
+    sealed class Container : List<Building>
+    {
+        public bool _dirty_array=true;
+        public bool isDirtyContainer(){return _dirty_array;}
+        public bool Contains(Building b,bool pending){return Contains(b);}
+    }
+    sealed class BatchBuildings
+    {
+        public float _elapsed;
+        public int batch_id=7, _count;
+        public Building[] _array;
+        public Container c_components=new Container();
+        public bool check(Container c)
+        {
+            if(c._dirty_array) { _array=c.ToArray(); _count=c.Count; c._dirty_array=false; }
+            return _count>0;
+        }
+    }
+    class Wheat
+    {
+        public int level;
+        public int getCurrentLevel() { return level; }
+        public bool isMaxLevel() { return level>=4; }
+    }
+    class BuildingFruitGrowth {}
+    class BuildingBiomeFoodProducer {}
+    sealed class Building
+    {
+        public Building data,asset;
+        public BatchBuildings batch;
+        public long id;
+        public float grow_time, growth_time=50f;
+        public Wheat component_wheat=new Wheat();
+        public List<object> components_list=new List<object>();
+        public int calls;
+        public bool usable=true;
+        public bool isUsable(){return usable;}
+        public bool isAlive(){return true;}
+        public void updateComponents(float elapsed)
+        {
+            calls++;
+            grow_time+=elapsed;
+            if(!component_wheat.isMaxLevel() && grow_time>=growth_time*(component_wheat.level+1))component_wheat.level++;
+        }
+        public Building(BatchBuildings batch,int id)
+        {
+            this.id=id;
+            this.batch=batch;
+            data=asset=this;
+            components_list.Add(component_wheat);
+        }
+    }
+
+    public static class CropTest
+    {
+        static int Staggered()
+        {
+            ResidentVegetation.Clear();
+            var b=new BatchBuildings{_elapsed=.1f};
+            var plants=b.c_components;
+            var native=new List<Building>();
+            for(int i=0;i<128;i++)
+            {
+                plants.Add(new Building(b,i+1){growth_time=12.8f,grow_time=.037f+i*.1f});
+                native.Add(new Building(b,i+1){growth_time=12.8f,grow_time=.037f+i*.1f});
+            }
+            var run=(Func<BatchBuildings,bool>)Delegate.CreateDelegate(typeof(Func<BatchBuildings,bool>),
+                typeof(ResidentVegetation).GetMethod("Prefix",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic));
+            for(int frame=1;frame<=552;frame++)
+            {
+                Time.frameCount=frame;
+                if(frame%29==0)
+                {
+                    var item=plants[0]; plants.RemoveAt(0); plants.Add(item); plants._dirty_array=true;
+                }
+                foreach(var item in native)item.updateComponents(b._elapsed);
+                if(run(b))throw new Exception("Reverted to original updater");
+                foreach(var item in plants)
+                    if(item.component_wheat.level!=native[(int)item.id-1].component_wheat.level)
+                        throw new Exception("Staggered harvest date changed for "+item.id+" step "+frame);
+            }
+            ResidentVegetation.Flush();
+            int calls=0;
+            foreach(var item in plants)
+            {
+                if(Math.Abs(item.grow_time-native[(int)item.id-1].grow_time)>.01)
+                    throw new Exception("Staggered save time changed");
+                calls+=item.calls;
+            }
+            if(calls>4096)throw new Exception("A ripe crop advanced its entire batch: "+calls+" of 70656");
+            return calls;
+        }
+
+        public static string Check()
+        {
+            int calls=0,original=0;
+            foreach(float dt in new[]{.02f,.02f*5})
+            {
+                ResidentVegetation.Clear();
+                var batch=new BatchBuildings{_elapsed=dt};
+                var plants=batch.c_components;
+                for(int i=0;i<72;i++)
+                {
+                    var b=new Building(batch,i+1);
+                    b.grow_time=(i%9)*4.253f;
+                    plants.Add(b);
+                }
+                plants[0].components_list.Add(new object());
+                var run=(Func<BatchBuildings,bool>)Delegate.CreateDelegate(typeof(Func<BatchBuildings,bool>),
+                    typeof(ResidentVegetation).GetMethod("Prefix",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic));
+                double elapsed=0;
+                var startTime=new Dictionary<long,double>();
+                for(int i=1;i<plants.Count;i++)startTime[plants[i].id]=-(i%9)*4.253f;
+                var removed=new List<Building>();
+                for(int frame=1;frame<=5000;frame++)
+                {
+                    Time.frameCount=frame;
+                    // Active batches shed and receive plants without
+                    // invalidating the other crops' growth thresholds.
+                    if(frame%3==1) plants._dirty_array=true;
+                    if(frame%37==0)
+                    {
+                        var old=plants[8];
+                        removed.Add(old);
+                        var fresh=new Building(batch,frame+1000);
+                        plants[8]=fresh;
+                        startTime.Add(fresh.id,elapsed);
+                        plants._dirty_array=true;
+                    }
+                    if(frame%71==0)
+                    {
+                        var earlier=plants[8]; plants[8]=plants[18]; plants[18]=earlier;
+                        plants._dirty_array=true;
+                    }
+                    if(frame==302) plants[1].component_wheat.level=4;
+                    if(run(batch))throw new Exception("Batch optimization inactive");
+                    elapsed+=dt;
+                    for(int i=1;i<plants.Count;i++)
+                    {
+                        double expected=elapsed-startTime[plants[i].id];
+                        var b=plants[i];
+                        int level=b.component_wheat.level;
+                        if(level<4 && expected>50*(level+1)+.04)
+                            throw new Exception("Skipped maturity at "+expected);
+                        if(i!=1 && level>0 && expected<level*50-.04)
+                            throw new Exception("Grew too early at "+expected);
+                        original++;
+                    }
+                }
+                ResidentVegetation.Flush();
+                if(plants[0].calls!=5000)throw new Exception("Nonpassive component cadence changed");
+                for(int i=1;i<plants.Count;i++)
+                {
+                    calls+=plants[i].calls;
+                    if(Math.Abs(plants[i].grow_time-elapsed+startTime[plants[i].id])>.04)
+                        throw new Exception("Saved growth clock drift");
+                }
+            }
+            if(calls>original/10)throw new Exception("Too many passive checks: "+calls+" of "+original);
+            return "PASS staggered checks "+Staggered()+" of 70656, maturity thresholds and clocks, passive checks "+calls+" of "+original;
+        }
+    }
+}

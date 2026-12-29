@@ -1,0 +1,72 @@
+using System;
+using System.Collections.Generic;
+
+namespace MortalityTests
+{
+    internal static partial class ResidentWorld
+    {
+        static uint Mix(long value)
+        {
+            unchecked
+            {
+                uint n = (uint)value ^ (uint)(value >> 32);
+                n ^= n >> 16;
+                n *= 0x7feb352d;
+                n ^= n >> 15;
+                n *= 0x846ca68b;
+                return n ^ (n >> 16);
+            }
+        }
+
+        internal static bool Matches(long id,int month,int age,float life)
+        {
+            bool before=life>0 && age>life &&
+                Mix(id+991L*month)%10000 < Math.Min(9000,10000 /
+                    (1 + Math.Exp(-5.0 * ((age - life) / life - .5))));
+            if (before!=OldAge(id,month,age,life)) throw new Exception("Mortality rule differs");
+            return before;
+        }
+
+        internal static void TestAge()
+        {
+            var rng=new Random(292517);
+            int considered=0, fatal=0, calls=0;
+            for(int k=0;k<250;k++)
+            {
+                long id=k%3==0 ? long.MaxValue : (long)rng.Next()*rng.Next();
+                int month=rng.Next(1,2000000);
+                float life=k%12==0 ? 0 : k%13==0 ? float.NaN : k%8==0 ? 71.5f : rng.Next(1,135);
+                for(int j=0;j<20480;j++)
+                {
+                    double birth=rng.Next(-1600000,9000000)+rng.NextDouble();
+                    double ageAt=month*5d+rng.NextDouble()*4.99999999;
+                    int extra=rng.Next(-35,63);
+                    if(j%4!=0) birth=ageAt-60d*rng.Next(0,170)-(j%7==0?0:rng.NextDouble()*60);
+                    int age=(int)((ageAt-birth)/60d)+extra;
+                    int up=(month-(int)Math.Floor(birth/5d)+1)/12+extra;
+                    int low=(month-(int)Math.Floor(birth/5d)-1)/12+extra;
+                    uint tossed=Mix(unchecked(id+j)+991L*month)%10000;
+                    if (age<low || age>up)throw new Exception("Birthday range");
+                    if(Matches(unchecked(id+j),month,age,life))
+                    {
+                        fatal++;
+                        if(!OldAge(unchecked(id+j),month,up,life))throw new Exception("Missed age death");
+                    }
+                    if (up>life && life>0) considered++;
+                    if (tossed>9999) throw new Exception();
+                    calls++;
+                }
+            }
+            if(fatal<50000 || considered<100000)throw new Exception("Too few cases");
+            Console.WriteLine("PASS "+calls+" age rolls with exact probabilities, offers="+considered+" deaths="+fatal);
+        }
+    }
+    public static class CheckMortality
+    {
+        public static string Check()
+        {
+            ResidentWorld.TestAge();
+            return "PASS unchanged lifetime rolls";
+        }
+    }
+}

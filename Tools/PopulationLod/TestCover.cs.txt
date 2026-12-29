@@ -1,0 +1,107 @@
+using System;
+using System.Collections.Generic;
+
+namespace CK3TabletopMod
+{
+    public static class CoverTests { public static string Check() { return ResidentWorld.Check(); } }
+    internal class WorldTile
+    {
+        internal City City;
+        internal bool Ground,Liquid,Lava,Block,Building,Fire;
+    }
+    internal class TileZone { internal WorldTile[] tiles=new WorldTile[64]; }
+    internal class City
+    {
+        internal List<TileZone> zones=new List<TileZone>();
+        internal WorldTile tile=new WorldTile();
+        internal int calls;
+        internal WorldTile getTile() { calls++;return tile; }
+    }
+    internal static partial class ResidentWorld
+    {
+        static int reads;
+        static bool Walkable(WorldTile t,City c)
+        {
+            reads++;
+            return t!=null && t.City==c && t.Ground && !(t.Liquid||t.Lava||t.Block||t.Building||t.Fire);
+        }
+        static uint Mix(long value)
+        {
+            unchecked
+            {
+                uint n = (uint)value ^ (uint)(value >> 32);
+                n ^= n >> 16;
+                n *= 0x7feb352d;
+                n ^= n >> 15;
+                n *= 0x846ca68b;
+                return n ^ (n >> 16);
+            }
+        }
+        internal static WorldTile Baseline(City c,uint key)
+        {
+            for(int j=0;j<8 && c.zones.Count>0;j++)
+            {
+                var z=c.zones[(int)(key%(uint)c.zones.Count)];
+                var tile=z.tiles[(key>>16)%(uint)z.tiles.Length];
+                if(Walkable(tile,c))return tile;
+                key=Mix(key+31);
+            }
+            return c.getTile();
+        }
+
+        internal static City Sample(int districts,Random rand)
+        {
+            var town=new City();
+            for(int i=0;i<districts;i++)
+            {
+                var zone=new TileZone();
+                for(int k=0;k<64;k++)zone.tiles[k]=new WorldTile{City=town,
+                    Ground=rand.Next(6)!=0,Liquid=rand.Next(6)==0,
+                    Lava=rand.Next(13)==0,Block=rand.Next(10)==0,Building=rand.Next(5)==0,
+                    Fire=rand.Next(5)==0 };
+                town.zones.Add(zone);
+            }
+            return town;
+        }
+        public static string Check()
+        {
+            var rng=new Random(7101);
+            var memo=new ShelterTable();
+            long visits=0,avoided=0;
+            foreach(int n in new[]{0,1,13,133,1024,2049,1,9})
+            {
+                var city=Sample(n,rng);
+                for(int pass=0;pass<5;pass++)
+                {
+                    foreach(var zone in city.zones)
+                        foreach(var tile in zone.tiles)
+                        {
+                            tile.Fire=pass==0 || rng.Next(3)==1;
+                            tile.City=rng.Next(5)>0 ? city : null;
+                        }
+                    if(pass==2)city.zones.Reverse();
+                    if(pass==3 && n>0)Array.Resize(ref city.zones[0].tiles,51);
+                    memo.Begin();
+                    int saved=0;
+                    for(int i=0;i<24576;i++)
+                    {
+                        uint key=Mix((long)i*2930289111L);
+                        int calls=city.calls;
+                        reads=0;
+                        var expected=Baseline(city,key);
+                        int normal=reads, fallback=city.calls-calls;
+                        reads=0;
+                        if(memo.Resolve(city,key)!=expected || city.calls!=calls+fallback*2)
+                            throw new Exception("Stale shelter or changed fallback");
+                        saved+=normal-reads;
+                        visits++;
+                    }
+                    if(n>0 && n<=13 && pass==0 && saved<100000)
+                        throw new Exception("Repeated an occupied zone scan");
+                    avoided+=saved;
+                }
+            }
+            return "PASS "+visits+" shelter searches and "+avoided+" repeated tile checks avoided";
+        }
+    }
+}

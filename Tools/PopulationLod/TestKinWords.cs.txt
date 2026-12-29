@@ -1,0 +1,51 @@
+using System;
+using System.Collections.Generic;
+namespace CK3TabletopMod
+{
+    public static class CheckKinWords
+    {
+        static void Check(bool success,string message){if(!success)throw new Exception(message);}
+        public static string Check()
+        {
+            var links=new KinRelations();
+            for(int i=1;i<=12;i++)links.Add(i,i<12?i+1:-1,-1,-1,i==1?1:0);
+            links.Add(20,-1,-1,1,0);
+            links.Add(40,1,20,-1,0);
+            links.Add(41,1,20,-1,1);
+            links.Add(42,20,-1,-1,2);
+            links.Add(43,2,-1,-1,1);
+            links.Add(44,43,-1,-1,0);
+            links.Add(45,-1,-1,-1,2);
+            string[] above={"本人","父亲","祖父","曾祖父","高祖父","天祖父","烈祖父","太祖父","远祖父","鼻祖父","上 10 代直系"};
+            string[] below={"本人","女儿","孙女","曾孙女","玄孙女","来孙女","晜孙女","仍孙女","云孙女","耳孙女","下 10 代直系"};
+            links.Select(1);
+            for(int i=0;i<above.Length;i++)Check(links.Caption(i+1,true)==above[i],"Going up "+i);
+            Check(links.Caption(20,true)=="丈夫" && links.Caption(43,true)=="姐妹" &&
+                links.Caption(44,true)=="外甥" && links.Caption(42,true)=="姻亲" &&
+                links.Caption(45,true)=="关系未明","Lateral and marriage");
+            for(int i=0;i<below.Length;i++)
+            {
+                links.Select(i+1);
+                Check(links.Caption(1,true)==below[i],"Down from "+(i+1)+" "+links.Caption(1,true));
+                Check(links.Caption(i+1,true)=="本人","Wrong focus");
+            }
+            links.Select(40);
+            Check(links.Caption(1,true)=="母亲" && links.Caption(20,true)=="父亲" &&
+                  links.Caption(2,true)=="外祖父" && links.Caption(41,true)=="姐妹" &&
+                  links.Caption(42,true)=="手足" && links.Caption(43,true)=="姨母" &&
+                  links.Caption(44,true)=="旁系血亲","Relation by actual path");
+            links.Select(1);
+            Check(links.Caption(2,true)=="父亲" && links.Caption(40,true)=="儿子" &&
+                links.Caption(42,true)!="子女" && links.Caption(999,true)=="关系未明","No layer guesses");
+            var missing=new KinRelations();
+            missing.Add(3,4,4,-1,2);missing.Add(4,3,-1,-1,2);
+            missing.Add(5,4,-1,-1,1);missing.Select(3);
+            Check(missing.Caption(4,true)=="关系未明","Do not assert a cyclic relationship");
+            var large=new KinRelations();
+            for(int i=0;i<32768;i++)large.Add(i,i+1,-1,-1,0);
+            large.Select(32766);
+            Check(large.Caption(1,true)=="下 32765 代直系" && large.Caption(32767,true)=="父亲","Deep path");
+            return "PASS relationship pivots, nine generations both ways, maternal and half siblings, spouses, lateral, missing, cyclic and 32,768-deep paths";
+        }
+    }
+}

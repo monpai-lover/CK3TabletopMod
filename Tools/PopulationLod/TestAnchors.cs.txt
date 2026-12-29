@@ -1,0 +1,99 @@
+using System;
+using System.Collections.Generic;
+namespace AnchorTests
+{
+    class MapChunk { public int id; public bool _buildings_dirty; }
+    class WorldTile { public MapChunk chunk; }
+    class Building { public WorldTile current_tile; }
+    public static class VerifyAnchors
+    {
+        public static string Check()
+        {
+            var random=new Random(1474);
+            var chunks=new MapChunk[256];
+            for(int i=0;i<chunks.Length;i++) chunks[i]=new MapChunk{id=i};
+            WorldTile Tile() {return new WorldTile {chunk=chunks[random.Next(chunks.Length)]};}
+            Building New() {return new Building {current_tile=Tile()};}
+            var rows=new List<Building>();
+            for(int i=0;i<8192;i++) rows.Add(New());
+            var actual=new[]{new List<Building>(),new List<Building>()};
+            var anchors=new ResidentAnchors(chunks);
+            long checks=0;
+            for(int pass=0;pass<650;pass++)
+            {
+                // Insert, remove, shift, reorder and reuse the same references,
+                // including changing an address across a skipped pass.
+                for(int i=0;i<pass%13;i++)
+                {
+                    var k=random.Next(rows.Count);
+                    var b=rows[k];
+                    if(i%4==0)
+                    {
+                        anchors.Invalidate(b);
+                        b.current_tile=null;
+                        b.current_tile=Tile();
+                    }
+                    else if(i%4==1){rows.RemoveAt(k);rows.Insert(random.Next(rows.Count),New());}
+                    else if(i%4==2){rows.Insert(k,New());}
+                    else {anchors.Invalidate(b);rows.RemoveAt(k);}
+                }
+                if(pass%17==3) continue;
+                if(pass%41==8)rows.Reverse(1500,3456);
+                if(pass%43==4)rows.Reverse();
+                foreach(var c in chunks)c._buildings_dirty=random.Next(8)==0;
+                if(!anchors.Begin(chunks))throw new Exception("Invalid topology");
+                for(int lane=0;lane<2;lane++)
+                {
+                    int first=lane*rows.Count/2, end=(lane+1)*rows.Count/2;
+                    anchors.Scan(lane,rows,actual[lane]);
+                    int pos=0;
+                    for(int i=first;i<end;i++)
+                    {
+                        checks++;
+                        var row=rows[i];
+                        if(!row.current_tile.chunk._buildings_dirty)continue;
+                        if(pos>=actual[lane].Count||!ReferenceEquals(row,actual[lane][pos++]))
+                            throw new Exception("Lost or reordered candidate, pass "+pass+" index "+i);
+                    }
+                    if(pos!=actual[lane].Count) throw new Exception("Extra candidate");
+                }
+            }
+            if(anchors.Scanned!=checks||anchors.Hits<checks*7/10)throw new Exception("Cache not used");
+            var committed=new HashSet<Building>(rows);
+            long fromSet=0;
+            var direct=new ResidentAnchors(chunks);
+            for(int pass=0;pass<160;pass++)
+            {
+                // The game's committed set has holes, reuses old references,
+                // and is not ordered by building ID. Use its CopyTo as oracle.
+                int k=pass*53%rows.Count;
+                var b=rows[k];
+                direct.Invalidate(b);
+                if(pass%3==0)b.current_tile=Tile();
+                else { committed.Remove(b);rows[k]=New();committed.Add(rows[k]); }
+                if(pass%7==3)committed.Remove(rows[(k+137)%rows.Count]);
+                foreach(var c in chunks)c._buildings_dirty=random.Next(5)==0;
+                if(!direct.Begin(chunks))throw new Exception("Invalid world");
+                direct.ScanSet(committed,actual);
+                var ordered=new Building[committed.Count];
+                committed.CopyTo(ordered);
+                for(int lane=0;lane<2;lane++)
+                {
+                    int pos=0;
+                    for(int j=lane*ordered.Length/2;j<(lane+1)*ordered.Length/2;j++)
+                    {
+                        fromSet++;
+                        if(!ordered[j].current_tile.chunk._buildings_dirty)continue;
+                        if(pos>=actual[lane].Count || !ReferenceEquals(ordered[j],actual[lane][pos++]))
+                            throw new Exception("Committed order mismatch");
+                    }
+                    if(pos!=actual[lane].Count)throw new Exception("Trailing entry");
+                }
+            }
+            if(fromSet!=direct.Scanned || direct.Hits<fromSet*8/10)throw new Exception("Missed dirty-set scan");
+            chunks[237].id=7;
+            if(anchors.Begin(chunks))throw new Exception("Wrong chunk IDs");
+            return "Anchor checks "+checks+" ordered, reused "+anchors.Hits+", committed "+fromSet;
+        }
+    }
+}

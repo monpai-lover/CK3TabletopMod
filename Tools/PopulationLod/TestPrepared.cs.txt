@@ -1,0 +1,22 @@
+using System;
+using System.Collections.Generic;
+using CK3TabletopMod;
+
+public static class PreparedTests
+{
+    public static void Check()
+    {
+        object unit=new object(), row=new object();
+        var pending=new ResidentPrepared<object,object>(2);
+        if(pending.Take(unit,row,7))throw new Exception("Consumed a nonexistent actor");
+        for(int i=0;i<4000;i++)pending.Note(unit,row,i);
+        for(int i=0;i<4000;i++)
+        {
+            if(pending.Take(new object(),row,i) || pending.Take(unit,new object(),i) ||
+                pending.Take(unit,row,i+1) || !pending.Take(unit,row,i) || pending.Take(unit,row,i))
+                throw new Exception("Actor row skipped, repeated or consumed out of sequence");
+        }
+        if(pending.Remaining!=0)throw new Exception("Unmatched actors");
+        Console.WriteLine("PASS 4000 ordered actor callbacks with recycled identities, missing and replaced rows");
+    }
+}

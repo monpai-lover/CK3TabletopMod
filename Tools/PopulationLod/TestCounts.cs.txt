@@ -1,0 +1,94 @@
+using System;
+using System.Collections.Generic;
+using CK3Counts;
+
+namespace CK3Counts
+{
+    internal sealed class ItemData { internal string asset_id; internal bool favorite; }
+    internal sealed class BuildingData { internal string asset_id; internal long cityID; }
+    internal sealed class EquipmentAsset { }
+    internal sealed class BuildingAsset { internal bool flora; }
+    internal sealed class MapMetaData { internal int equipment, favorite_items, buildings, structures, vegetation; }
+    internal sealed class SavedMap
+    {
+        internal List<BuildingData> buildings=new List<BuildingData>();
+        internal List<ItemData> items=new List<ItemData>();
+        internal bool fail;
+        internal int calls;
+        internal MapMetaData getMeta()
+        {
+            calls++;
+            if(fail)throw new InvalidOperationException("owner");
+            var r=new MapMetaData();
+            foreach (var b in buildings)
+            {
+                if (!CountsCheck.B.ContainsKey(b.asset_id))continue;
+                r.structures++;
+                if (b.cityID!=-1) r.buildings++;
+                if (CountsCheck.B[b.asset_id].flora) r.vegetation++;
+            }
+            foreach (var v in items)
+            {
+                if (!CountsCheck.I.ContainsKey(v.asset_id))continue;
+                r.equipment++;
+                if(v.favorite)r.favorite_items++;
+            }
+            CountsCheck.Visited+=buildings.Count+items.Count;
+            return r;
+        }
+    }
+
+    public static class CountsCheck
+    {
+        internal static Dictionary<string,BuildingAsset> B=new Dictionary<string,BuildingAsset>();
+        internal static Dictionary<string,EquipmentAsset> I=new Dictionary<string,EquipmentAsset>();
+        internal static int Visited;
+        static bool Divided(int parts,Action<int> op,Action owner)
+        {
+            System.Threading.Tasks.Parallel.For(0,parts,op);
+            owner?.Invoke();
+            return true;
+        }
+        static void Assert(bool match)
+        {
+            if(!match)throw new Exception("Metadata changed or arrays not restored");
+        }
+        public static string Check()
+        {
+            var rng=new Random(303);
+            for(int n=0;n<64;n++)
+            {
+                B["b"+n]=new BuildingAsset { flora=n%3==2 };
+                I["i"+n]=new EquipmentAsset();
+            }
+            int entries=0;
+            for(int k=0;k<64;k++)
+            {
+                var map=new SavedMap();
+                var buildings=map.buildings;
+                var items=map.items;
+                int size=16384+rng.Next(6500);
+                for(int i=0;i<size;i++)
+                {
+                    if(k!=1)buildings.Add(new BuildingData { asset_id="b"+rng.Next(95),cityID=rng.Next(5)-2 });
+                    if(i%2==0 && k!=2)items.Add(new ItemData { asset_id="i"+rng.Next(89),favorite=i%6==0 });
+                }
+                var a=map.getMeta();
+                Visited=0;
+                var b=ResidentSaveCounts.Read(map,B,I,Divided);
+                if(Visited!=0)throw new Exception("Owner still scans all building and item rows");
+                Assert(a.structures==b.structures && a.buildings==b.buildings && a.vegetation==b.vegetation &&
+                    a.equipment==b.equipment && a.favorite_items==b.favorite_items && map.calls==2);
+                Assert(map.buildings==buildings && map.items==items);
+                entries+=buildings.Count+items.Count;
+                var c=ResidentSaveCounts.Read(map,B,I,(m,f,g)=>false);
+                Assert(Visited==buildings.Count+items.Count && c.equipment==a.equipment && a.vegetation==c.vegetation);
+                map.fail=true;
+                try { ResidentSaveCounts.Read(map,B,I,Divided);throw new Exception("Swallowed meta failure"); }
+                catch (InvalidOperationException e) { if(e.Message!="owner")throw; }
+                Assert(map.buildings==buildings && map.items==items);
+            }
+            return "PASS "+entries+" metadata rows including missing assets, failures, parallel and fallback";
+        }
+    }
+}

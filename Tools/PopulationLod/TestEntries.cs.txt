@@ -1,0 +1,48 @@
+using System;
+namespace EntryCheck
+{
+    public static class Validate
+    {
+        public static string Check()
+        {
+            var q=new ResidentEntries();
+            int ticks=0,full=0,phased=0;
+            int phase;
+            int stride=q.Next(710,800,0,100,120,26,1,out phase);
+            if(stride!=1)throw new Exception("First frame");
+            int seen=0;
+            for(int n=1;n<=4000;n++)
+            {
+                stride=q.Next(710+n%90,800,n*.10,100+n*.22f,120,26,n+1,out phase);
+                if(stride!=4 || (uint)phase>3)throw new Exception("Crowded view still enumerates every door");
+                if((seen&(1<<phase))!=0)throw new Exception("Repeated phase");
+                seen|=1<<phase;
+                if(n%4==0){if(seen!=15)throw new Exception("Lost phase"); seen=0;}
+                ticks++;
+            }
+            var rng=new Random(237);
+            var last=new int[768];
+            float x=100;
+            for(int n=1;n<=25000;n++)
+            {
+                int cap=rng.Next(200,801),now=rng.Next(cap-146,cap+1);
+                bool jump=n%53==0;
+                if(jump)x+=50;
+                int count=q.Next(now,cap,401+n*.10,x,120,26,n+4001,out phase);
+                if(count==1)full++;
+                else phased++;
+                if(count!=1 && (jump || now*4<cap*3 || now>=cap))throw new Exception("Delayed camera or incomplete view");
+                for(int k=phase;k<last.Length;k+=count)last[k]=n;
+                for(int k=0;k<last.Length;k++)
+                    if(n-last[k]>=4) throw new Exception("Door was not visited");
+                ticks++;
+            }
+            foreach(var move in new (int kept,int limit,double now,float x,float y,float size,int frame)[]{
+                (799,800,3000,x,120,26,29002),(799,800,3000,x,120,26,29003),(799,800,3000.1,x,120,80,29004),
+                (799,800,3000.2,x,100,80,29005),(799,800,3000.3,x,100,80,29008),(799,800,2999,x,100,80,29009)})
+                if(q.Next(move.kept,move.limit,move.now,move.x,move.y,move.size,move.frame,out phase)!=1 || phase!=0)
+                    throw new Exception("A jump, pause or loading should use a complete pass");
+            return "PASS "+ticks+" arrival frames, "+full+" full, "+phased+" staggered, 19200000 visit intervals";
+        }
+    }
+}

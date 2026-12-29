@@ -1,0 +1,32 @@
+using System;
+using System.Globalization;
+public static class NumberTests
+{
+    public static string Check()
+    {
+        var chars=new char[33];
+        var rng=new Random(64573);
+        int count=0;
+        Action<long> check = x => {
+            Array.Clear(chars,0,chars.Length);
+            string native=x.ToString(CultureInfo.InvariantCulture);
+            int p=CK3TabletopMod.ResidentDigits.Put(chars,7,x);
+            if(p!=7+native.Length || new string(chars,7,p-7)!=native ||
+                chars[6]!=0 || chars[29]!=0)throw new Exception("digits "+x);
+            count++;
+        };
+        check(long.MinValue);check(long.MaxValue);
+        check(int.MinValue);check(int.MaxValue);
+        for(int i=-10001; i<=10001; i++)check(i);
+        for(long v=1; ; v*=10)
+        {
+            for(int i=-4;i<=4;i++){ check(v+i); check(-v+i); }
+            if (v>long.MaxValue/10)break;
+        }
+        for(int i=0; i<200000;i++){
+            long x=((long)rng.Next()<<32) | (uint)rng.Next();
+            check(i%2==0 ? x : -x);
+        }
+        return "PASS "+count+" signed integer values, length and buffer boundaries";
+    }
+}

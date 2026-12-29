@@ -1,0 +1,332 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+using System.IO;
+using System.Globalization;
+namespace ArchiveTests
+{
+    public static class VerifyArchive
+    {
+        static void Check(bool ok,string what){if(!ok)throw new Exception(what);}
+        static void CheckBlocks()
+        {
+            var index=new KinIndex();
+            var rng=new Random(114107);
+            long[] heads={0,45219840,long.MaxValue-511};
+            foreach(long head in heads)
+            {
+                int[] order=new int[512],expected=new int[512];
+                for(int key=0;key<512;key++)order[key]=key;
+                for(int n=0;n<512;n++)
+                {
+                    int j=rng.Next(n,512),key=order[j];order[j]=order[n];order[n]=key;
+                    int address=n%3==0?int.MaxValue-n:n%3==1?-1-n:1+n;
+                    index.Put(head+key,expected[key]=address);
+                    if((n&3)==0)index.Put(head+key,expected[key]=1+n);
+                    if((n&7)==1)
+                    {
+                        int x=order[n/2];
+                        index.Put(head+x,expected[x]=0);
+                        Check(index.Get(head+x)==0,"Cleared address");
+                        index.Put(head+x,expected[x]=int.MaxValue-n);
+                    }
+                    for(int id=0;id<512;id++)
+                        Check(index.Get(head+id)==expected[id],"Random ID, update or density transition");
+                    if(n==99)
+                    {
+                        var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+                        object block=typeof(KinIndex).GetField("recent",flags).GetValue(index);
+                        var data=(int[])block.GetType().GetField("Slots",flags).GetValue(block);
+                        Check(data.Length<=160,"100 archived people reserved more than 640 payload bytes");
+                    }
+                }
+                for(int k=0;k<512;k++)index.Put(head+k,1+k);
+            }
+            foreach(long head in heads)for(int key=0;key<512;key++)
+                Check(index.Get(head+key)==key+1,"Revisited dense block");
+            Check(index.Get(-1)==0 && index.Get(512)==0 && index.Get(heads[1]-1)==0 &&
+                index.Get(long.MaxValue-512)==0,"Crossed ID boundary");
+        }
+        public static string Check()
+        {
+            CheckBlocks();
+            var countries=new KinCountries();
+            var realmPages=new Dictionary<string,string>();
+            string CountryPage(string key){return realmPages.TryGetValue(key,out var text)?text:null;}
+            countries.Load(CountryPage);
+            Check(countries.Get(25).Realm==0,"A legacy person cannot acquire today's country");
+            for(int i=0;i<257;i++)countries.Note(i+25L,12,"魏·山 | 原",true,24);
+            countries.Save((key,value)=>realmPages[key]=value);
+            const string oldFlag="FF2233FF12BBCCFFbanners_kingdoms/human/background/bg3\nbanners_kingdoms/human/icon/axe";
+            const string newFlag="FFCC44FFAABBCCFFbanners_kingdoms/human/background/bg2\nbanners_kingdoms/human/icon/wolf";
+            countries.Note(25,17,"蜀",true,36,oldFlag);
+            countries.Note(25,15,"魏·山 | 原",false,0,newFlag);
+            countries.Note(26,12,"新魏",false);
+            countries.Note(27,-1,"wild",false);
+            countries.Save((key,value)=>realmPages[key]=value);
+            var reopened=new KinCountries();
+            reopened.Load(CountryPage);
+            var changes25=new List<KinCountry>(reopened.Departures(25));
+            Check(changes25.Count==2 && changes25[0].Year==36 && changes25[0].Realm==17 &&
+                  changes25[1].Year==24 && changes25[1].Realm==12,"Old countries lost after resettlement");
+            var c25=reopened.Get(25);
+            Check(changes25[0].Banner==oldFlag && changes25[1].Banner==null &&
+                c25.Banner==newFlag && reopened.Get(26).Banner==null,"Historic flag changed or leaked");
+            var paired=KinBanner.Combine(oldFlag,"U2FtcGxl");
+            Check(KinBanner.Design(oldFlag)==null && KinBanner.Design(paired)=="U2FtcGxl" &&
+                KinBanner.Split(paired,out var bg0,out var icon0,out _,out _) &&
+                bg0=="banners_kingdoms/human/background/bg3" && icon0=="banners_kingdoms/human/icon/axe",
+                "National design and WorldBox layers did not survive together");
+            Check(KinBanner.Design(KinBanner.Combine(null,"U2FtcGxl"))=="U2FtcGxl" &&
+                !KinBanner.Split(KinBanner.Combine(null,"U2FtcGxl"),out _,out _,out _,out _),
+                "National-only record misidentified as a resource");
+            Check(KinBanner.Design("KF1:")==null && KinBanner.Design("KF1:"+new string('a',1025))==null,
+                "Bad national flag length");
+            Check(KinBanner.Split(oldFlag,out var cloth,out var emblem,out uint ground,out uint ink)
+                && cloth=="banners_kingdoms/human/background/bg3" && emblem=="banners_kingdoms/human/icon/axe"
+                && ground==0xFF2233FF && ink==0x12BBCCFF,"Historic colors");
+            foreach(string bad in new[]{null,"","BAD",oldFlag.Replace("human",".."),oldFlag.Replace("/icon/","/background/"),
+                oldFlag.Replace("FF22","XZZ0"),oldFlag.Replace("banners_kingdoms/","foo/")})
+                Check(!KinBanner.Split(bad,out _,out _,out _,out _),"Invalid flag path");
+            Check(c25.Realm==15 && c25.Name=="魏·山 | 原" && !c25.Former,"Distinct country IDs");
+            Check(reopened.Get(26).Name=="新魏" && reopened.Get(27).Former,"Rename and exile");
+            Check(reopened.Get(281).Realm==12 && reopened.Get(282).Realm==0,"Partial tail");
+            Check(LifePreview.IsPage("ck3_countries_1_1") && !LifePreview.IsPage("ck3_countries_1_flag"),"Preview filter");
+            Check(c25.Label(true,true)=="魏·山 | 原（已灭亡）" &&
+                  c25.Label(false,true)=="魏·山 | 原" &&
+                  reopened.Get(27).Label(true,true)=="原属魏·山 | 原（已灭亡）" &&
+                  reopened.Get(282).Label(false,true)=="未知","Nationality labels");
+            var broken=new KinCountries();
+            broken.Load(k=>k=="ck3_countries_1_0"?"bad!":CountryPage(k));
+            Check(broken.Damaged==1 && broken.Get(25).Realm==15 && broken.Get(27).Realm==0 &&
+                  broken.Get(281).Realm==12,"Corrupt first page must not shift later records");
+            var spellings=new KinSpellings();
+            var savedNames=new Dictionary<string,string>();
+            for(int i=0;i<257;i++)
+            {
+                var alias=new KinSpelling{Id=760+i,Given="贼",Xing="酉",Shi="金",
+                    Original="贼罔",Previous=new[]{"金贼","金·贼|"+i}};
+                spellings.Add(in alias);
+            }
+            spellings.Save((key,value)=>savedNames[key]=value);
+            Check(savedNames.Count==4,"Spelling pages");
+            foreach(var key in savedNames.Keys)Check(LifePreview.IsPage(key),"Spelling leaked to preview");
+            var loadedNames=new KinSpellings();
+            loadedNames.Load(key=>savedNames.TryGetValue(key,out var text)?text:null);
+            Check(loadedNames.Get(759).Given==null && loadedNames.Damaged==0,"Unknown spelling");
+            for(int i=0;i<257;i++)
+            {
+                var alias=loadedNames.Get(760+i);
+                Check(alias.Id==760+i && alias.Given=="贼" && alias.Xing=="酉" && alias.Shi=="金" &&
+                    alias.Original=="贼罔" && alias.Previous[0]=="金贼" && alias.Previous[1]=="金·贼|"+i,"Spelling history");
+            }
+            var fold=new KinFold();
+            int smaller=0;
+            var random=new Random(42);
+            for(int trial=0;trial<750;trial++)
+            {
+                int n=trial<16?trial:trial==25?65535:trial==26?65536:random.Next(240,18200);
+                var sourcePage=new byte[n];
+                random.NextBytes(sourcePage);
+                if(n>0)sourcePage[0]=146;
+                if((trial&1)==0)for(int i=16;i<n;i++)if(i%41<37)sourcePage[i]=sourcePage[i-16];
+                string folded=fold.Pack(sourcePage,n);
+                var packedBytes=Convert.FromBase64String(folded);
+                Check(packedBytes.Length<=n,"Enlarged page");
+                var unfolded=KinFold.Restore(folded);
+                Check(unfolded.Length==n,"Wrong page size");
+                for(int i=0;i<n;i++)if(sourcePage[i]!=unfolded[i])throw new Exception("Page byte mismatch "+i);
+                if(packedBytes.Length<n)
+                {
+                    smaller++;
+                    int where=random.Next(6,packedBytes.Length);
+                    packedBytes[where]^=16;
+                    bool caught=false;
+                    try{KinFold.Restore(Convert.ToBase64String(packedBytes));}catch(InvalidDataException){caught=true;}
+                    Check(caught,"Damage not detected");
+                }
+            }
+            Check(smaller>300,"Didn't exercise compression");
+            foreach(byte[] invalid in new[]{new byte[]{0,75,3},new byte[]{0,75,3,100,0,0,0,0,0,255,0,0}})
+            {
+                bool caught=false;
+                try{KinFold.Restore(Convert.ToBase64String(invalid));}catch(InvalidDataException){caught=true;}
+                Check(caught,"Invalid page header accepted");
+            }
+            var bytes=new Dictionary<string,string>();
+            var shelf=new KinArchive();
+            int changes=0;
+            void Store(string k,string v){bytes[k]=v;changes++;}
+            string Load(string k){return bytes.TryGetValue(k,out var s)?s:null;}
+            long seed=long.MaxValue-10010;
+            for(int i=0;i<10000;i++)
+            {
+                var record=new KinNote{Id=seed+i,A=i,B=long.MaxValue,Mate=-1,Clan=885,Family=87,
+                    Ethnicity="甘泉族",HouseName="山河 | 沙盘\n世家",Name="孝昭 "+i,Year=13,End=110,Sex=1,
+                    Role=64,Face=27,Skin=12,Shade=6,Asset="human",Fame=i,Kills=15};
+                Check(shelf.Add(record) && !shelf.Add(record),"Duplicate ID inserted");
+                if(i==20){shelf.Save(Store);var prior=new KinArchive();prior.Load(Load,null);Check(prior.Count==21,"Small page");}
+            }
+            shelf.Save(Store);
+            changes=0;
+            shelf.Save(Store);
+            Check(changes==0,"Rewrote unmodified pages");
+            var other=new KinArchive();
+            int links=0;
+            other.Load(Load,(a,b,c)=>{Check(a-seed==b && c==long.MaxValue,"Parent index");links++;});
+            Check(links==10000 && other.Count==10000 && other.Damaged==0,"Wrong index count");
+            for(int i=0;i<10000;i++)
+            {
+                Check(other.TryGet(seed+i,out var row),"Missing archive row");
+                Check(row.Name=="孝昭 "+i && row.A==i && row.B==long.MaxValue && row.End==110 &&
+                       row.Fame==i && row.HouseName=="山河 | 沙盘\n世家" && row.Skin==12 &&
+                       row.Asset=="human" && row.Face==27 && row.Clan==885 && row.Ethnicity=="甘泉族","Record mismatch");
+            }
+            other.Add(new KinNote{Id=1,A=-1,B=-1,Clan=-1,Family=-1});
+            other.Save(Store);
+            Check(changes<=2 && changes>0,"Should only flush tail");
+            shelf=new KinArchive();
+            shelf.Load(Load,null);
+            Check(shelf.Count==10001 && shelf.TryGet(1,out var end) && end.Family<0,"Appended record");
+            var damaged=new KinArchive();
+            int index=0;
+            damaged.Load(k=>++index==2?"not a page":Load(k),null);
+            Check(damaged.Damaged==1 && damaged.Count>9700 && damaged.Count<10001 && damaged.TryGet(1,out var check),"Page damage leaked");
+            Check(damaged.RowAt(0,out var front) && front.Id==seed+128 &&
+                damaged.RowAt(damaged.Count-1,out var tail) && tail.Id==1 &&
+                !damaged.RowAt(damaged.Count,out _) && !damaged.RowAt(-1,out _),"Paging across missing records");
+            string[] keys={"ck3_lives_2","ck3_lives_2_0","ck3_events_2","ck3_events_2_1","ck3_pedigree_1_0",
+                "ck3_next_person","ck3_lives_2_preview","ck3_lives_2_","some other mod","ck3_events_20","ck3_events_2_8_9"};
+            for(int k=0;k<keys.Length;k++)
+                Check(LifePreview.IsPage(keys[k])==(k<5),"Preview reserved key "+keys[k]);
+            var empty=new KinArchive();
+            empty.Load(k=>null,null);
+            Check(empty.Count==0 && empty.Damaged==0,"Fresh map");
+            var life=new KinArchive();
+            var events=new LifeJournal();
+            var all=new Dictionary<string,string>();
+            var given=("顾明轩锦绣𝄞").ToCharArray();
+            long[] who={1,2,3,11111111,long.MaxValue-23};
+            for(int i=0;i<4000;i++)
+            {
+                long id=who[i%5];
+                events.Add(new LifeEvent{Id=id,Year=i,Kind=LifeKind.Married,Related=long.MaxValue-i,Text="清河"+i,Code=7});
+                if(i%8==0)events.Add(new LifeEvent{Id=id,Year=i,Kind=LifeKind.Line,Related=i+29,Text="顾",Code=2});
+            }
+            var test=new KinNote{Id=6,A=2,B=3,Mate=4,NameChars=given,Start=1,Length=given.Length-1,
+                 Sex=2,Clan=-1,Family=14,Household=19,Generation=7,Custom=true,Occupation=3,Cause=2,Year=1,End=92,
+                 Culture=654,Town=12,Faith=432,Ethnicity="同",CityName="同",HouseName="水泽氏",
+                 FaithName="月",CultureName="同",Asset="human",Kills=11,Fame=10};
+            Check(life.Add(test),"Missing first life");
+            test.NameChars=null;
+            test.Id=7;
+            test.Name=new string('吴',1100);
+            Check(life.Add(test),"Long name");
+            life.Save((k,v)=>all[k]=v);
+            events.Save((k,v)=>all[k]=v);
+            var book=new KinArchive();
+            var diary=new LifeJournal();
+            book.Load(k=>all.TryGetValue(k,out var v)?v:null,null);
+            diary.Load(k=>all.TryGetValue(k,out var v)?v:null);
+            Check(diary.Count==4500 && diary.Damaged==0 && book.Count==2 && book.Damaged==0,"Reload life");
+            Check(book.TryGet(6,out var rowLife) && rowLife.Name=="明轩锦绣𝄞" &&
+                rowLife.Sex==2 && rowLife.Household==19 && rowLife.Family==14 && rowLife.Custom &&
+                rowLife.FaithName=="月" && rowLife.Faith==432 && rowLife.Culture==654 && rowLife.Town==12 &&
+                rowLife.CityName=="同" && rowLife.CultureName=="同" && rowLife.Generation==7 &&
+                rowLife.Cause==2 && rowLife.Occupation==3 && rowLife.Kills==11,"Lossy life");
+            Check(book.TryGet(7,out var longNote) && longNote.Name==test.Name,"Long custom name lost");
+            foreach(long id in who)
+            {
+                int count=0,prev=int.MaxValue;
+                foreach(var e in diary.Entries(id))
+                {
+                    Check(e.Id==id && e.Year<=prev && (e.Kind!=LifeKind.Married ||
+                        e.Related==long.MaxValue-e.Year && e.Text=="清河"+e.Year),"Event links");
+                    prev=e.Year;count++;
+                }
+                Check(count==900 && diary.Surname(id,out var line) && line.Kind==LifeKind.Line &&
+                     line.Id==id && line.Text=="顾" && line.Related==line.Year+29,"Lineage");
+            }
+            Check(!diary.Surname(999,out var _),"False lineage");
+            var start=new LifeJournal();
+            Check(start.Birth(137)==0,"Unknown birthday");
+            var firstDay=new LifeEvent{Id=1000937,Kind=LifeKind.Born,Year=89,Related=157,Text="永安"};
+            Check(start.Add(in firstDay) && start.Birth(firstDay.Id)==89,"Birth event index");
+            var original=new KinNote{Id=1000938,A=-1,B=-1,Clan=-1,Family=613,Ethnicity="内·河",HouseName="家|园"};
+            var legacy=LifeOrigin.Note(in original,87);
+            Check(start.Add(in legacy),"Origin capture");
+            var noName=new KinNote{Id=1000939,A=-1,B=-1,Clan=-1,Family=-1};
+            var emptyOrigin=LifeOrigin.Note(in noName,96);
+            Check(start.Add(in emptyOrigin),"Unknown capture");
+            var clan=new KinNote{Id=1000940,A=-1,B=-1,Clan=12,Family=613,HouseName="白原氏"};
+            var native=LifeOrigin.Note(in clan,96);
+            Check(start.Add(in native),"Clan capture");
+            var pages=new System.Collections.Generic.Dictionary<string,string>();
+            start.Save((key,value)=>pages[key]=value);
+            {
+                var first=new KinNote{Id=1000941,A=-1,B=-1,Generation=1,Clan=-1,Family=-1,Culture=23,Ethnicity="松江"};
+                start.CaptureFounder(in first,99,false);
+                var second=new KinNote{Id=1000942,A=-1,B=-1,Generation=1,Clan=41,Family=72,HouseName="梁氏",Culture=-1};
+                start.CaptureFounder(in second,99,false);
+                start.Save((key,value)=>pages[key]=value);
+                var next=new LifeJournal();
+                next.Load(key=>pages.TryGetValue(key,out string value)?value:null);
+                Check(next.Birth(firstDay.Id)==89 && next.Birth(firstDay.Id+1)==0,"Birth reload");
+                Check(next.TryOrigin(original.Id,out var a0) && a0.Ethnicity=="内·河" && a0.HouseName=="家|园" &&
+                    a0.Group=="F613" && a0.Year==87,"Source family and culture changed");
+                Check(next.TryOrigin(noName.Id,out var a1) && a1.Group==null && a1.Ethnicity==null &&
+                    a1.HouseName==null,"Unknown source was attributed");
+                Check(next.TryOrigin(clan.Id,out var a2) && a2.Group=="C12" && a2.HouseName=="白原氏" && a2.Ethnicity==null,
+                    "Clan and household confused");
+                Check(!next.TryOrigin(14,out _),"Imaginary birth group");
+                first.Culture=77;first.Ethnicity="新文化";first.Family=34;first.HouseName="西河";
+                second.Clan=97;second.HouseName="他氏";second.Culture=78;second.Ethnicity="中州";
+                Check(next.TryOrigin(first.Id,out var early) && early.Pending,"Pending birth family lost");
+                early.Complete(in first);
+                Check(early.Ethnicity=="松江" && early.Group=="F34","Changing culture erased early evidence");
+                next.CaptureFounder(in first,100,true);
+                next.CaptureFounder(in second,100,false);
+                first.Clan=309;first.Family=32;first.HouseName="入赘";
+                second.Ethnicity="改籍";
+                next.CaptureFounder(in first,102,true);
+                next.CaptureFounder(in second,102,true);
+                next.Save((key,value)=>pages[key]=value);
+                var reopenedOrigins=new LifeJournal();
+                reopenedOrigins.Load(key=>pages.TryGetValue(key,out var s)?s:null);
+                Check(reopenedOrigins.TryOrigin(first.Id,out var savedFirst) && savedFirst.Group=="F34" &&
+                    savedFirst.HouseName=="西河" && savedFirst.Ethnicity=="松江" && !savedFirst.Pending,"Incorrect founder after reload");
+                Check(reopenedOrigins.TryOrigin(second.Id,out var savedSecond) && savedSecond.Group=="C41" &&
+                    savedSecond.HouseName=="梁氏" && savedSecond.Ethnicity=="中州" && !savedSecond.Pending,"Family before culture");
+                first.Id=1000943;first.Generation=4;
+                next.CaptureFounder(in first,103,true);
+                Check(!next.TryOrigin(first.Id,out _),"A later generation with missing parents became a founder");
+                first.Generation=1;first.A=27;
+                next.CaptureFounder(in first,103,true);
+                Check(!next.TryOrigin(first.Id,out _),"A single parent became a founder");
+                first.A=-1;first.Clan=-1;first.Family=-1;first.HouseName=null;
+                next.CaptureFounder(in first,104,true);
+                first.Family=490;
+                next.CaptureFounder(in first,105,true);
+                Check(next.TryOrigin(first.Id,out var missingHouse) && !missingHouse.Pending &&
+                    missingHouse.Group==null,"An unknown at transmission was backfilled");
+            }
+            var old=new KinArchive();
+            using(var data=new MemoryStream())
+            using(var w=new BinaryWriter(data))
+            {
+                w.Write(0x314E494B);
+                foreach(long x in new long[]{987,4,-1,6,7,8})w.Write(x);
+                foreach(int x in new int[]{24,82,1,7,8,19,16,3,6})w.Write(x);
+                foreach(string x in new string[]{"祖母","云族","傅家","human"}){
+                    var b=Encoding.UTF8.GetBytes(x);w.Write((ushort)b.Length);w.Write(b);
+                }
+                string first=Convert.ToBase64String(data.ToArray());
+                old.Load(k=>k=="ck3_pedigree_1"?"1":k=="ck3_pedigree_1_0"?first:null,null);
+                Check(old.TryGet(987,out var ancestor) && ancestor.Name=="祖母" && ancestor.Cause==0 &&
+                     ancestor.Culture<0 && ancestor.Household<0 && ancestor.Family==8,"V1 migration");
+            }
+            Check(!old.Add(new KinNote{Id=987}),"V1 ID reused");
+            return "PASS 786432 index checks, historic flags and colors, 257 country histories, 10,001 ancestors, two generations of formats, 4,500 indexed life events, spouses, unknowns, surnames, Unicode, partial saves and damage";
+        }
+    }
+}

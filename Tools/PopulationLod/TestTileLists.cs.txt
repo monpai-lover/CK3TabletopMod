@@ -1,0 +1,82 @@
+using System;
+using System.Collections.Generic;
+
+namespace ListSwapTests
+{
+    sealed class Actor
+    {
+        public WorldTile current_tile;
+        public bool alive;
+        public bool isAlive() { return alive; }
+    }
+    sealed class WorldTile { internal List<Actor> _units = new List<Actor>(); }
+    public static class TileChecks
+    {
+        public static string Check()
+        {
+            var random = new Random(83637);
+            var pool = new ResidentTileLists();
+            var cells = new WorldTile[12000];
+            var old = new List<WorldTile>();
+            var ids = new HashSet<List<Actor>>();
+            for (int i=0;i<cells.Length;i++)
+            {
+                cells[i] = new WorldTile();
+                ids.Add(cells[i]._units);
+            }
+            var orders = new Dictionary<WorldTile,List<Actor>>();
+            var team = new Actor[3000];
+            for (int i=0;i<team.Length;i++) team[i]=new Actor();
+            var population=new List<Actor>(team);
+            var expected=new List<WorldTile>();
+            int held=0, placed=0;
+            for (int tick=0;tick<280;tick++)
+            {
+                foreach (var t in old) t._units.Clear();
+                pool.Begin(old);
+                old.Clear();
+                orders.Clear();
+                expected.Clear();
+                foreach (var a in team)
+                {
+                    var tile=cells[random.Next(tick%17==0 ? 6 : cells.Length)];
+                    a.current_tile=tile;
+                    a.alive=random.Next(96)!=0;
+                    if(!a.alive) continue;
+                    placed++;
+                    if(!orders.TryGetValue(tile,out var list))
+                    {
+                        orders.Add(tile,list=new List<Actor>());
+                        expected.Add(tile);
+                    }
+                    list.Add(a);
+                }
+                System.Threading.Tasks.Task.Run(()=>pool.Fill(population,old)).GetAwaiter().GetResult();
+                if (old.Count!=expected.Count) throw new Exception("Wrong dirty tile count");
+                for(int k=0;k<old.Count;k++)
+                    if(old[k]!=expected[k]) throw new Exception("Changed dirty tile order");
+                pool.End();
+                var check=new HashSet<List<Actor>>();
+                int used=0;
+                foreach (var t in cells)
+                {
+                    if (!check.Add(t._units) || !ids.Contains(t._units)) throw new Exception("Aliased list");
+                    if(t._units.Capacity>0)used++;
+                    if(!orders.TryGetValue(t,out var list))
+                    {
+                        if(t._units.Count!=0) throw new Exception("Stale actor");
+                        continue;
+                    }
+                    if(list.Count!=t._units.Count)throw new Exception("Lost actor");
+                    for(int i=0;i<list.Count;i++) if(list[i]!=t._units[i])throw new Exception("Reordered actor");
+                }
+                held=Math.Max(held,used);
+            }
+            if (held>team.Length || pool.Exchanges < 200000) throw new Exception("Unbounded tile capacity: "+held);
+            pool.End(); // A serial clear or a missing pass cannot borrow a stale list.
+            pool.Reset();
+            if(pool.Exchanges!=0)throw new Exception("Crossed worlds");
+            return "PASS 840000 checks, "+placed+" placed, no list alias, capacity on "+held+" / "+cells.Length+" tiles";
+        }
+    }
+}

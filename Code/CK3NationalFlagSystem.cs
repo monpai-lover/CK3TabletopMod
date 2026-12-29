@@ -26,7 +26,7 @@ namespace CK3TabletopMod
     /// 4) 文明专属宗主—封臣附庸记号（华夏旗杆金带 / 西欧左上盾徽 / 大食草原旗杆楔 / 南亚伞盖金框）
     /// 5) 历代国旗演变史持久化（map_stats["ck3_flag_hist_v1"]，每国最多 12 面）与零 GC 缓存。
     /// </summary>
-    public static class CK3NationalFlagSystem
+    public static partial class CK3NationalFlagSystem
     {
         public static bool Enabled = true;
         public const int FlagWidth = 300;
@@ -54,6 +54,7 @@ namespace CK3TabletopMod
             public Texture2D Tex;
             public Sprite Sprite;
             public int HierarchyVersion;
+            public string RenderedDesign;
             public string Spec;
             public int ArchStyle;
             public int Tier;
@@ -411,6 +412,7 @@ namespace CK3TabletopMod
         {
             DestroyDictionary(LiveCache, LiveOrder);
             DestroyDictionary(RecordCache, RecordOrder);
+            ClearMemorials();
         }
 
         public static string GetFlagDescriptionZh(Kingdom k)
@@ -681,6 +683,10 @@ namespace CK3TabletopMod
                 HeldKingdoms = heldKingdoms,
                 CantonThumb = cantonThumb
             };
+            // Remember the inputs only when a flag has genuinely been drawn.
+            // Family archives can borrow it on an exact match across designs.
+            try { entry.RenderedDesign=KinBanner.Design(ArchiveFlag(k,null)); }
+            catch (Exception) { /* Unfamiliar flag settings still render normally. */ }
             LiveCache[k.id] = entry;
             LiveOrder.Enqueue(k.id);
             return entry;
@@ -920,7 +926,7 @@ namespace CK3TabletopMod
             Color[] px, int w, int h, int civ, int division,
             Color c1, Color c2, Color c3, Color gold, Color ivory, Color deepInk)
         {
-            for (int y = 0; y < h; y++)
+            DrawRows(0,h,y =>
             {
                 float v = (y + 0.5f) / h; // 0=bottom .. 1=top
                 for (int x = 0; x < w; x++)
@@ -952,7 +958,7 @@ namespace CK3TabletopMod
 
                     px[y * w + x] = col;
                 }
-            }
+            });
         }
 
         private static Color EvalEastAsiaField(int div, int x, int y, int w, int h, float u, float v, Color c1, Color c2, Color c3, Color gold, Color deepInk)
@@ -1060,7 +1066,8 @@ namespace CK3TabletopMod
         private static void FillWesternQuarteredField(Color[] px, int w, int h, Color c1, Color c2, Color c3, FlagSpec spec)
         {
             Color alt = Color.Lerp(c3, c2, 0.25f);
-            for (int y = 0; y < h; y++)
+            Color borderGold=CK3WanguoTheme.ColGold;
+            DrawRows(0,h,y =>
             {
                 bool top = y >= h / 2;
                 for (int x = 0; x < w; x++)
@@ -1070,11 +1077,11 @@ namespace CK3TabletopMod
                     Color baseCol = qPrimary ? c1 : alt;
                     if (Math.Abs(x - w / 2) <= 2 || Math.Abs(y - h / 2) <= 2)
                     {
-                        baseCol = CK3WanguoTheme.ColGold;
+                        baseCol = borderGold;
                     }
                     px[y * w + x] = baseCol;
                 }
-            }
+            });
         }
 
         private static Color EvalMenaField(int div, int x, int y, int w, int h, float u, float v, Color c1, Color c2, Color c3, Color gold, Color deepInk)
@@ -1228,7 +1235,7 @@ namespace CK3TabletopMod
             // 精确 1.5px 深墨细描边（杜绝旧版 3.5px 糊灰光晕）
             float outlineStep = 1.6f / Math.Max(1f, radPx);
 
-            for (int y = minY; y <= maxY; y++)
+            DrawRows(minY,maxY+1,y =>
             {
                 float ny = (y - cyPx) / radPx;
                 for (int x = minX; x <= maxX; x++)
@@ -1266,7 +1273,7 @@ namespace CK3TabletopMod
                     }
                     px[y * w + x] = dst;
                 }
-            }
+            });
         }
 
         private static float EvaluateCivEmblemMask(int civ, int emblem, float x, float y)
@@ -1725,7 +1732,7 @@ namespace CK3TabletopMod
         private static void FillRepublicModernField(Color[] px, int w, int h, int division, Color c1, Color c3, Color ivory, Color gold)
         {
             int mode = ((division % 3) + 3) % 3;
-            for (int y = 0; y < h; y++)
+            DrawRows(0,h,y =>
             {
                 float v = (y + 0.5f) / h;
                 int row = y * w;
@@ -1739,7 +1746,7 @@ namespace CK3TabletopMod
                     else
                         px[row + x] = (u < 0.38f && v > 0.45f) ? c1 : (((int)(v * 7f) & 1) == 0 ? c3 : ivory);
                 }
-            }
+            });
             // Subtle civic gold hem
             for (int x = 4; x < w - 4; x++)
             {
@@ -1896,7 +1903,7 @@ namespace CK3TabletopMod
             int maxY = Math.Min(h - 5, (int)(cy + rad * 1.25f));
             float step = 1.5f / Math.Max(1f, rad);
 
-            for (int y = minY; y <= maxY; y++)
+            DrawRows(minY,maxY+1,y =>
             {
                 float ny = (y - cy) / rad;
                 for (int x = minX; x <= maxX; x++)
@@ -1914,7 +1921,7 @@ namespace CK3TabletopMod
                     if (m > 0.02f) dst = Color.Lerp(dst, fg, Mathf.Clamp01(m));
                     px[y * w + x] = dst;
                 }
-            }
+            });
         }
 
         private static float EvalReligionSealMask(string relTypeKey, int civ, float x, float y)

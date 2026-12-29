@@ -1,0 +1,95 @@
+using System;
+using System.Collections.Generic;
+using CK3MetaChecks;
+
+namespace CK3MetaChecks
+{
+    internal sealed class Kingdom { internal bool wild; }
+    internal sealed class Actor
+    {
+        internal bool alive;
+        internal Kingdom kingdom;
+        internal bool isAlive() { return alive; }
+        public override bool Equals(object obj) { return obj is Actor; }
+        public override int GetHashCode() { return 1; }
+    }
+    internal sealed class ActorManager
+    {
+        internal readonly List<Actor> units_only_civ=new List<Actor>();
+        internal readonly List<Actor> units_only_wild=new List<Actor>();
+        internal readonly List<Actor> units_only_alive=new List<Actor>();
+        internal readonly List<Actor> units_only_dying=new List<Actor>();
+        internal bool have_dying_units;
+        internal readonly List<Actor> input=new List<Actor>();
+        internal List<Actor> getSimpleList(){return input;}
+    }
+    public static class MetaCheck
+    {
+        static void Equal(Actor x,List<Actor> list,ref int index)
+        {
+            if(!ReferenceEquals(x,list[index++]))throw new Exception("Live assignment or order changed");
+        }
+        static int Verify(ActorManager m)
+        {
+            int a=0,b=0,c=0,d=0;
+            foreach(var item in m.input)
+            {
+                if(item.isAlive())
+                {
+                    Equal(item,m.units_only_alive,ref a);
+                    if(item.kingdom.wild)Equal(item,m.units_only_wild,ref b);
+                    else Equal(item,m.units_only_civ,ref c);
+                }
+                else Equal(item,m.units_only_dying,ref d);
+            }
+            if(a!=m.units_only_alive.Count || b!=m.units_only_wild.Count || c!=m.units_only_civ.Count ||
+               d!=m.units_only_dying.Count || m.have_dying_units!=(d!=0))throw new Exception("Extra native actors");
+            return a+b+c+d;
+        }
+        static Actor Make(int n)
+        {
+            return new Actor { alive=n%32!=0,kingdom=new Kingdom { wild=n%11==0 } };
+        }
+        public static string Check()
+        {
+            var m=new ActorManager();
+            var list=m.input;
+            var rng=new Random(83701);
+            for(int i=0;i<4096;i++)list.Add(Make(i));
+            long visited=0;
+            for(int step=0;step<2200;step++)
+            {
+                int i=rng.Next(list.Count);
+                switch(step%9)
+                {
+                    case 0: list[i].alive=!list[i].alive;break;
+                    case 1: list[i].kingdom.wild=!list[i].kingdom.wild;break;
+                    case 2: list.Reverse(i,list.Count-i);break;
+                    case 3: list.RemoveAt(i);break;
+                    case 4: list.Insert(i,Make(step));break;
+                    case 5: m.units_only_civ.Clear();break;
+                    case 6: m.units_only_alive.Add(Make(15));break;
+                    case 7: list[i]=Make(i);break;
+                    default: m.have_dying_units=!m.have_dying_units;break;
+                }
+                ResidentMetaLists.Refresh(m);
+                visited+=Verify(m);
+                var old=m.units_only_alive.GetEnumerator();
+                var civ=m.units_only_civ.GetEnumerator();
+                var wild=m.units_only_wild.GetEnumerator();
+                var dying=m.units_only_dying.GetEnumerator();
+                ResidentMetaLists.Refresh(m);
+                try { old.MoveNext(); civ.MoveNext(); wild.MoveNext(); dying.MoveNext(); }
+                catch(InvalidOperationException){throw new Exception("Rewrote unmodified actor lists");}
+            }
+            var size=GC.GetAllocatedBytesForCurrentThread();
+            for(int i=0;i<4096;i++)ResidentMetaLists.Refresh(m);
+            size=GC.GetAllocatedBytesForCurrentThread()-size;
+            if(size>128)throw new Exception("Steady state allocates "+size);
+            list.Clear();
+            ResidentMetaLists.Refresh(m);
+            Verify(m);
+            return "PASS "+visited+" native positions, stale pointers, unchanged lists, "+size+" bytes";
+        }
+    }
+}

@@ -1,0 +1,55 @@
+using System;
+using System.Collections.Generic;
+using CK3TabletopMod;
+public static class OrderedRemovalChecks
+{
+    public static string Check()
+    {
+        var source=new HashSet<object>();
+        var r=new Random(9415);
+        for(int i=0;i<12000;i++)source.Add(new object());
+        var target=new List<object>(source);
+        var edits=new ResidentRemovals<object>();
+        int version=0, ok=0, fallback=0;
+        for(int trial=0;trial<4500;trial++)
+        {
+            int count=trial%7==4 ? 7 : 1+trial%2;
+            int mode=trial%7;
+            if(mode==1 || source.Count<6500)
+            {
+                for(int i=0;i<13;i++){source.Add(new object());version++;}
+                target.Clear();target.AddRange(source);
+            }
+            edits.Remember(target,source,version);
+            var original=target.ToArray();
+            for(int j=0;j<count;j++)
+            {
+                object item;
+                do item=target[r.Next(target.Count)];while(!source.Remove(item));
+                edits.Removed(item);version++;
+            }
+            if(mode==2) {source.Add(new object());version++;}
+            if(mode==3)target.Reverse();
+            if(mode==5)version++;
+            if(mode==6) {source.Remove(target[0]);source.Add(new object());}
+            bool applied=edits.TryApply(target,source,version);
+            bool wanted=mode==0 || mode==1;
+            if(applied!=wanted)throw new Exception("Wrong deletion fallback "+mode);
+            if(!applied)
+            {
+                if(mode==3)target.Reverse();
+                if(target.Count!=original.Length) throw new Exception("Changed rejected list size");
+                for(int j=0;j<original.Length;j++)if(target[j]!=original[j])throw new Exception("Changed rejected list");
+                fallback++;
+                target.Clear();target.AddRange(source);
+            }
+            else ok++;
+            int k=0;
+            foreach(var item in source)if(target[k++]!=item)throw new Exception("Changed hash order");
+            if(k!=target.Count)throw new Exception("Dangling record");
+        }
+        edits.Clear();
+        if(edits.TryApply(target,source,version))throw new Exception("Carried over an old deletion");
+        return "PASS "+ok+" ordered shrink operations, "+fallback+" native fallbacks with raw edits and additions";
+    }
+}

@@ -288,22 +288,31 @@ namespace CK3TabletopMod
             }
         }
 
+        // The capture animation can outlive its attacker. Dispose clears
+        // both data and asset, and the army can still point to that object.
+        // Draw the existing neutral palette until there is a live owner.
+        internal static Kingdom VisibleRealm(Kingdom realm)
+        {
+            return realm != null && realm.data != null && realm.asset != null && realm.isAlive() ? realm : null;
+        }
+
         private void CollectAndQueueArmies(Camera cam, CK3Terrain3DRenderer t3d, float minX, float maxX, float minY, float maxY, float time)
         {
             if (World.world.armies == null || World.world.armies.list == null) return;
             List<Army> armies = World.world.armies.list;
-            Kingdom playerK = CK3LordPlaySystem.GetPlayerKingdom();
+            Kingdom playerK = VisibleRealm(CK3LordPlaySystem.GetPlayerKingdom());
             long selArmyId = CK3LordPlaySystem.SelectedArmyId;
             float scaleMul = Mathf.Lerp(1.0f, TabletopConfig.Building3DScale, 0.35f);
 
             for (int i = 0; i < armies.Count; i++)
             {
                 Army a = armies[i];
-                if (a == null || !a.isAlive() || a.units == null || a.units.Count == 0) continue;
+                if (a == null || a.data == null || !a.isAlive() || a.units == null || a.units.Count == 0) continue;
 
                 Actor rep = a.getCaptain();
                 if (rep == null || !rep.isAlive() || rep.isRekt())
                 {
+                    rep = null;
                     for (int u = 0; u < a.units.Count; u++)
                     {
                         if (a.units[u] != null && a.units[u].isAlive() && !a.units[u].isRekt())
@@ -317,20 +326,20 @@ namespace CK3TabletopMod
 
                 Vector3 p2 = rep.cur_transform_position;
                 bool inView = p2.x >= minX && p2.x <= maxX && p2.y >= minY && p2.y <= maxY;
-                Kingdom k = a.getKingdom();
-                Color kc = (k != null && k.getColor() != null) ? k.getColor().getColorMain() : Color.white;
+                if (!inView && playerK == null) continue;
+                Kingdom k = VisibleRealm(a.getKingdom());
                 bool isOwned = playerK != null && k == playerK;
-                bool isEnemy = playerK != null && k != null && playerK.isEnemy(k);
                 bool isSelected = isOwned && a.id == selArmyId;
 
                 ArmyOrderState ord = default(ArmyOrderState);
                 bool hasOrder = isOwned && CK3LordPlaySystem.TryGetArmyOrder(a.id, out ord);
 
-                float gz = t3d != null ? t3d.SampleEntityZ(p2.x, p2.y) : TabletopStageManager.MapPlaneZ;
-                Vector3 worldPos = new Vector3(p2.x, p2.y, gz);
-
                 if (inView)
                 {
+                    float gz = t3d != null ? t3d.SampleEntityZ(p2.x, p2.y) : TabletopStageManager.MapPlaneZ;
+                    Vector3 worldPos = new Vector3(p2.x, p2.y, gz);
+                    Color kc = k?.getColor()?.getColorMain() ?? Color.white;
+                    bool isEnemy = playerK != null && k != null && playerK.isEnemy(k);
                     VisibleArmies.Add(new VisibleArmyMarker
                     {
                         ArmyId = a.id,
@@ -446,15 +455,16 @@ namespace CK3TabletopMod
                     _battlePointsScratch.Add(cc);
 
                     // Pick attacker culture for East vs West 3D siege engines
-                    Kingdom attacker = c.being_captured_by;
+                    Kingdom attacker = VisibleRealm(c.being_captured_by);
+                    var palette = attacker?.getColor();
                     int arch = CK3InstitutionSystem.GetKingdomArchStyle(attacker);
                     bool east = arch == CK3InstitutionSystem.ArchEastAsia ||
                                 arch == CK3InstitutionSystem.ArchJapanese ||
                                 arch == CK3InstitutionSystem.ArchSEAsia;
 
                     int baseSiegeIdx = east ? ProtoSiegeTgpBallista : ProtoSiegeWestOnager;
-                    Color atkCol = (attacker != null && attacker.getColor() != null)
-                        ? Color.Lerp(attacker.getColor().getColorMain(), Color.white, 0.2f)
+                    Color atkCol = palette != null
+                        ? Color.Lerp(palette.getColorMain(), Color.white, 0.2f)
                         : new Color(0.92f, 0.85f, 0.72f, 1.0f);
 
                     for (int k = 0; k < 3; k++)
@@ -483,8 +493,8 @@ namespace CK3TabletopMod
                     {
                         float prog = Mathf.Clamp01(c.getCaptureTicks() / 100.0f);
                         float pulse = 0.52f + 0.18f * Mathf.Sin(time * 4.0f);
-                        Color ringCol = (attacker != null && attacker.getColor() != null)
-                            ? Color.Lerp(attacker.getColor().getColorMain(), new Color(1.0f, 0.36f, 0.18f, 1.0f), 0.45f)
+                        Color ringCol = palette != null
+                            ? Color.Lerp(palette.getColorMain(), new Color(1.0f, 0.36f, 0.18f, 1.0f), 0.45f)
                             : new Color(0.95f, 0.30f, 0.18f, 1.0f);
                         ringCol.a = Mathf.Clamp01(pulse * (0.65f + 0.35f * prog));
 

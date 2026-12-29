@@ -1,0 +1,17 @@
+using System;
+using CK3TabletopMod;
+public static class ReaderLifeTests
+{
+    public static string Check()
+    {
+        int keep=0;
+        for(int mask=0;mask<256;mask++)
+        {
+            bool yes=ResidentReaderLife.Keep((mask&1)!=0,(mask&2)!=0,(mask&4)!=0,
+                (mask&8)!=0,(mask&16)!=0,(mask&32)!=0,(mask&64)!=0,(mask&128)!=0);
+            if(yes)keep++;
+            if(yes!=(mask==151)) throw new Exception("Reader retention "+mask);
+        }
+        return "PASS 256 reader lifetimes, retained only in "+keep+" healthy state";
+    }
+}

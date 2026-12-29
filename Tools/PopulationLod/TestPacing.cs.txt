@@ -1,0 +1,68 @@
+using System;
+using System.Diagnostics;
+using System.Threading;
+using CK3TabletopMod;
+
+public static class PacingTests
+{
+    public static string Check()
+    {
+        const int frames = 360;
+        var step=Stopwatch.Frequency/60.0;
+        // Simulate 3 ms of extra overhead every sixth tick, two adjacent
+        // missed deadlines, and a load stall. No burst and no lost time
+        // when later frames have adequate room for recovery.
+        double freq=Stopwatch.Frequency;
+        foreach(int extra in new[]{3,5,7})
+        {
+            double clock=step, requested=step, lastTick=0;
+            for(int i=0;i<600;i++)
+            {
+                double interval=i%12<2?step+extra*freq*.001:step-freq*.006;
+                double t=Math.Max(requested,lastTick+interval);
+                if(t-lastTick<step-freq*.00201)throw new Exception("Excess catch-up");
+                requested=ResidentTimer.Next(ref clock,t,step);
+                lastTick=t;
+            }
+            if(Math.Abs(lastTick-600*step)>1)throw new Exception("Drift after brief overruns");
+            double resumed=lastTick+14*step;
+            requested=ResidentTimer.Next(ref clock,resumed,step);
+            if(requested-resumed<step-freq*.00201 || clock<resumed-1)
+                throw new Exception("Long stall should reset the schedule");
+        }
+        foreach (int extra in new[]{22,31,44,49})
+        {
+            // A short render stall, then one second of comfortable headroom.
+            double clock=step, t=step+extra*freq*.001;
+            for(int i=1;i<60;i++)
+            {
+                double next=ResidentTimer.Next(ref clock,t,step);
+                if(next-t<step-freq*.00201 || next-t>step+1)
+                    throw new Exception("Recovery outside allowed interval");
+                t=next;
+            }
+            if(Math.Abs(t-60*step)>1)throw new Exception("Short frame stall shifted every future frame");
+        }
+        var gaps = new double[frames];
+        double total = 0;
+        bool high;
+        using (var timer = new ResidentTimer())
+        {
+            high = timer.Precise;
+            timer.Until(Stopwatch.GetTimestamp()+step);
+            long last=Stopwatch.GetTimestamp();
+            double due=last+step, ideal=due;
+            for(int i=0;i<frames;i++)
+            {
+                long now=timer.Until(due);
+                if(now<due)throw new Exception("Deadline missed early");
+                due=ResidentTimer.Next(ref ideal,now,step);
+                total+=gaps[i]=(now-last)*1000.0/Stopwatch.Frequency;
+                last=now;
+            }
+        }
+        Array.Sort(gaps);
+        if(total<=0 || total<frames*16.60)throw new Exception("Invalid wall time");
+        return "PASS highResolution="+high+" fps="+(frames*1000/total)+" p99="+gaps[356]+" max="+gaps[359];
+    }
+}

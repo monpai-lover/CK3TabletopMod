@@ -1,4 +1,10 @@
 {
+  "CK3TT_POPULATION_FAST_SAVE": "Faster large-world saves",
+  "CK3TT_POPULATION_FAST_SAVE Description": "At 50,000 background residents, encode ordinary citizens in parallel and use lighter compression for manual saves. Files use the same format and may be larger. Turn off to restore native writing and compression.",
+  "CK3TT_POPULATION_PACING": "Smooth 60 FPS in large worlds",
+  "CK3TT_POPULATION_PACING Description": "Pace frames after rendering when population LOD is active and the game is already set to 60 FPS. May use more CPU. Turn off to restore native timing.",
+  "CK3TT_POPULATION_LOD": "Population LOD (reload world)",
+  "CK3TT_POPULATION_LOD Description": "Simulate ordinary citizens in large worlds at lower detail. Select a walker to inspect them. Every citizen is included in the regular save. Disable and reload for native simulation.",
   "CK3TabletopGeneral": "CK3 3D Tabletop",
   "CK3TT_ENABLED": "Enable 3D Antique Tabletop",
   "CK3TT_ENABLED Description": "Toggle the 3D CK3 antique tabletop and perspective camera (Shortcut: F7)",

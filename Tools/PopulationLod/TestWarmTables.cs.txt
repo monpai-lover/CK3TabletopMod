@@ -1,0 +1,45 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using CK3TabletopMod;
+
+public static class WarmTableTests
+{
+    sealed class Person { }
+    sealed class Town { }
+    sealed class Sections
+    {
+        public static int Invoked;
+        public static Func<T> Prepare<T>(T row) where T : class
+        {
+            Invoked++;
+            return () => row;
+        }
+        public static void Capture<T>() where T : class { Invoked++; }
+        public void Complete<T>() where T : class { Invoked++; }
+        public static void Prepare<T,U>() { Invoked++; }
+        public static void Skip<T>() { Invoked++; }
+        public static void Plain() { Invoked++; }
+    }
+
+    public static void Check()
+    {
+        var seen=new HashSet<MethodBase>();
+        int direct=0,delegates=0;
+        int n=ResidentWarmTables.Prepare(typeof(Sections),new[]{typeof(Person),typeof(Town)},m=>
+        {
+            if(m.ContainsGenericParameters || !seen.Add(m))throw new Exception("Open or duplicate method");
+            if(m.DeclaringType==typeof(Sections))
+            {
+                if(m.Name!="Prepare" && m.Name!="Capture" && m.Name!="Complete")
+                    throw new Exception("Unrequested warmup "+m);
+                direct++;
+            }
+            else delegates++;
+            return m.GetMethodBody()!=null && m.MethodHandle.GetFunctionPointer()!=IntPtr.Zero;
+        });
+        if(Sections.Invoked!=0 || n!=seen.Count || direct!=6 || delegates<2)
+            throw new Exception("Closed rows "+n+"/"+direct+"/"+delegates);
+        Console.WriteLine("PASS {0} closed serializers including {1} worker methods, zero calls",direct,delegates);
+    }
+}

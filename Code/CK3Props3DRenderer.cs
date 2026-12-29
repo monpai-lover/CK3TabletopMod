@@ -605,11 +605,87 @@ namespace CK3TabletopMod
         // O(1) Visibility Filter for BuildingManager.fillVisibleObjects Postfix
         // =====================================================================
 
-        /// <summary>
-        /// Ultra-lightweight O(1) predicate: returns true if this building is rendered in 3D by CK3Props3DRenderer
-        /// so BuildingManager.fillVisibleObjects hides its 2D sprite cleanly without any per-frame struct pushing!
-        /// </summary>
+        // A single visibility pass sees the same kingdoms and building assets
+        // hundreds of times. Never cache the state of an individual building
+        // or carry a kingdom's culture or a model decision across passes.
+        sealed class SpriteQueries
+        {
+            internal readonly Dictionary<Kingdom,int> Styles = new Dictionary<Kingdom,int>();
+            internal readonly Dictionary<BuildingAsset,bool>[] Models =
+                new Dictionary<BuildingAsset,bool>[CK3InstitutionSystem.ArchStyleCount];
+            internal void Clear()
+            {
+                Styles.Clear();
+                for (int i = 0; i < Models.Length; i++) Models[i]?.Clear();
+            }
+        }
+        readonly SpriteQueries spriteQueries = new SpriteQueries();
+
+        // Compact straight into WorldBox's own visible buffer in the same
+        // zone, building and draw order as the two-pass path.
+        internal int CollectSprites(List<TileZone> zones, Building[] output, bool natural, bool buildings)
+        {
+            var queries = buildings ? spriteQueries : null;
+            int write = 0;
+            try
+            {
+                for (int i=0; i<zones.Count; i++)
+                {
+                    var visible = zones[i].buildings_render_list;
+                    for (int j=0; j<visible.Count; j++)
+                    {
+                        var b = visible[j];
+                        if (b == null) continue;
+                        if (natural)
+                        {
+                            var asset = b.asset;
+                            if (asset != null)
+                            {
+                                var kind = asset.building_type;
+                                if (kind == BuildingType.Building_Tree)
+                                {
+                                    if (b.chopped || _loadedTreeProtoCount <= 0) output[write++] = b;
+                                    continue;
+                                }
+                                if (kind == BuildingType.Building_Wheat || kind == BuildingType.Building_Fruits)
+                                {
+                                    bool loaded = kind == BuildingType.Building_Wheat ?
+                                        _bushProtos[ProtoBushGrass].Valid : _loadedBushProtoCount > 0;
+                                    if (!loaded || !b.isAlive() || b.isRemoved() || b.isRuin()) output[write++] = b;
+                                    continue;
+                                }
+                            }
+                        }
+                        if (!Replaced(b,natural,buildings,queries)) output[write++] = b;
+                    }
+                }
+                return write;
+            }
+            finally { queries?.Clear(); }
+        }
+
+        internal int FilterReplacedSprites(Building[] input, int count, bool natural, bool buildings)
+        {
+            var queries = ResidentWorld.Enabled && buildings && count > 16 ? spriteQueries : null;
+            int write = 0;
+            try
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    var b = input[i];
+                    if (b != null && !Replaced(b,natural,buildings,queries)) input[write++] = b;
+                }
+                return write;
+            }
+            finally { queries?.Clear(); }
+        }
+
         public bool ShouldHide2DBuilding(Building b, bool replaceNatural, bool replaceBuildings)
+        {
+            return Replaced(b,replaceNatural,replaceBuildings,null);
+        }
+
+        bool Replaced(Building b, bool replaceNatural, bool replaceBuildings, SpriteQueries queries)
         {
             if (b == null || b.asset == null) return false;
             BuildingAsset asset = b.asset;
@@ -658,14 +734,27 @@ namespace CK3TabletopMod
                 bool isTgp = TabletopConfig.Theme == TabletopTheme.EastAsianTGP;
                 City c = b.city;
                 Kingdom k = (c != null && !c.isRekt()) ? c.kingdom : null;
-                int arch = k != null ? CK3InstitutionSystem.GetKingdomArchStyle(k) : (isTgp ? CK3InstitutionSystem.ArchEastAsia : CK3InstitutionSystem.ArchWestern);
+                int arch;
+                if (k == null) arch = isTgp ? CK3InstitutionSystem.ArchEastAsia : CK3InstitutionSystem.ArchWestern;
+                else if (queries == null || !queries.Styles.TryGetValue(k,out arch))
+                {
+                    arch = CK3InstitutionSystem.GetKingdomArchStyle(k);
+                    if (queries != null) queries.Styles[k] = arch;
+                }
+                Dictionary<BuildingAsset,bool> known = null;
+                if (queries != null && arch >= 0 && arch < queries.Models.Length)
+                {
+                    known = queries.Models[arch];
+                    if (known == null) queries.Models[arch] = known = new Dictionary<BuildingAsset,bool>();
+                    bool found;
+                    if (known.TryGetValue(asset,out found)) return found;
+                }
                 float dummySize;
                 bool dummyDock, dummyCardinal, dummyNeutral;
                 int proto = ClassifyBuildingProto(asset, arch, isTgp, out dummySize, out dummyDock, out dummyCardinal, out dummyNeutral);
-                if (proto >= 0 && (_buildingProtos[proto].Valid || ResolveFallbackBuildingProto(proto, isTgp) >= 0))
-                {
-                    return true;
-                }
+                bool replaced = proto >= 0 && (_buildingProtos[proto].Valid || ResolveFallbackBuildingProto(proto, isTgp) >= 0);
+                if (known != null) known[asset] = replaced;
+                return replaced;
             }
 
             return false;
@@ -698,6 +787,14 @@ namespace CK3TabletopMod
             }
             _dirtyChunkQueue.Clear();
             _rollingSweepIndex = 0;
+        }
+
+        internal void AcceptTerrainChanges(int version)
+        {
+            // Changed chunks are already queued. Keep a pending full rebuild
+            // for settings, world changes and any missed terrain generation.
+            if (_hasBakedOnce && _bakedTerrainVersion == version - 1)
+                _bakedTerrainVersion = version;
         }
 
         private bool NeedsFullSpatialRebuild()

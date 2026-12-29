@@ -1,0 +1,65 @@
+// Matches the item fields read by ResidentFavorites. Also exercised on the
+// live manager by -Extra items, including disposal of unfavorited weapons.
+using System;
+using System.Collections.Generic;
+namespace CK3TabletopMod
+{
+    sealed class Item
+    {
+        public object data = new object();
+        public bool Star;
+        internal bool isFavorite() { return Star; }
+        internal bool isAlive() { return data != null; }
+    }
+
+    sealed class ItemManager
+    {
+        public readonly List<Item> list = new List<Item>();
+        public readonly HashSet<Item> _hashset = new HashSet<Item>();
+        internal void Add(Item item) { list.Add(item); _hashset.Add(item); }
+    }
+
+    public static class FavoriteChecks
+    {
+        public static string Check()
+        {
+            var items = new ItemManager();
+            const int count=125000;
+            for (int i=0;i<count;i++) items.Add(new Item());
+            var a=items.list[count-1];
+            var b=items.list[count-2];
+            a.Star=true;
+            ResidentFavorites.Clear();
+            if (!ResidentFavorites.Any(items)) throw new Exception("Missed a loaded favorite");
+            b.Star=true;
+            ResidentFavorites.Changed(b);
+            a.Star=false;
+            ResidentFavorites.Changed(a);
+            if (!ResidentFavorites.Any(items)) throw new Exception("Lost the other favorite");
+            items._hashset.Remove(b);
+            ResidentFavorites.Removed(b);
+            if (ResidentFavorites.Any(items)) throw new Exception("Kept a disposed favorite");
+            b.data=null;
+            // A third-party direct field write has no notification. Reconcile
+            // it in bounded slices, while known user actions stay immediate.
+            a.Star=true;
+            int worst=0;
+            for(int i=0;i<120;i++) worst=Math.Max(worst,ResidentFavorites.Step(items));
+            if (!ResidentFavorites.Any(items)) throw new Exception("Missed direct write");
+            a.Star=false;
+            if (ResidentFavorites.Any(items)) throw new Exception("Stale positive");
+            for (int i=0;i<400;i++)
+            {
+                items.list[20].Star=i%2==0;
+                ResidentFavorites.Changed(items.list[20]);
+                if (ResidentFavorites.Any(items)!=(i%2==0)) throw new Exception("Toggle delay");
+                ResidentFavorites.Step(items);
+            }
+            if (ResidentFavorites.Scans!=1 || worst<=0 || worst>2048)
+                throw new Exception("Unbounded toolbar work "+worst+" scans="+ResidentFavorites.Scans);
+            ResidentFavorites.Clear();
+            if (ResidentFavorites.Any(new ItemManager())) throw new Exception("Stale map");
+            return "PASS favorites, "+count+" items, "+worst+" checks/frame, 400 immediate toggles";
+        }
+    }
+}

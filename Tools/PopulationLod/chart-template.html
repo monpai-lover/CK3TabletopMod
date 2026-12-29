@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CK3 人物 LOD · 逐帧实测</title>
+<style>
+:root{--bg:#f3f2eb;--paper:#fffefa;--ink:#142e31;--hint:#496164;--border:#d9dfd8;--accent:#086b5d;--hot:#aa4728;--gold:#dcb779}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--bg);font:15px/1.6 "Segoe UI","Microsoft YaHei",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header{background:#123236;color:white;border-top:4px solid var(--gold)}
+main,.top{max-width:1260px;margin:auto;padding:0 28px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:24px;padding-top:22px;padding-bottom:25px}
+h1,h2,p{margin:0}h1{font-size:29px;line-height:1.3;letter-spacing:.5px}
+.eyebrow{color:#ecd0a0;font-weight:700;letter-spacing:2.4px;font-size:12px;margin-bottom:5px}
+#summary{font-size:14px;max-width:50%;text-align:right;color:#cfdfd9}
+main{padding-top:20px;padding-bottom:32px}
+h2{font-size:18px}button,select{font:inherit;cursor:pointer;color:inherit}
+button{border:1px solid var(--border);background:var(--paper);border-radius:5px;font-weight:500;padding:6px 13px}
+button:hover{background:#e6f1ec}button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:white}
+select{padding:6px 26px 6px 10px;background:var(--paper);border:1px solid #a8bab6;border-radius:5px;height:40px;max-width:100%;min-width:0}
+label{font-size:13px;color:var(--hint);display:flex;align-items:center;gap:9px}
+nav,.flow,.tools,.key,#phases{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+nav{justify-content:space-between;gap:14px}nav label{flex:auto;max-width:440px}nav select{flex:1;color:var(--ink);font-size:15px;font-weight:600}
+#stats{display:grid;grid-template-columns:repeat(5,1fr);margin:18px 0;gap:1px;border:1px solid var(--border);background:var(--border);border-radius:10px;overflow:hidden}
+#stats div{padding:16px 20px 15px;background:var(--paper)}
+#stats b{font-size:32px;line-height:1.25;display:block;letter-spacing:-.8px;font-weight:650}
+#stats div:first-child b{color:var(--accent)}
+#stats span,.note,#caption{font-size:13px;color:var(--hint)}
+#stats div:nth-child(4) b{color:var(--hot)}
+section{background:var(--paper);border:1px solid var(--border);padding:16px 20px;border-radius:10px;margin-bottom:16px}
+.flow{justify-content:space-between}.tools{gap:10px}#caption{margin:5px 0 0}
+.key{color:var(--hint);font-size:12px;gap:18px}
+.key i{display:inline-block;width:11px;height:11px;border-radius:2px;margin:0 5px 0 0;background:var(--accent);vertical-align:-1px}
+.key span:nth-child(2) i{background:#cc6d39}.key span:nth-child(3) i{background:#a62e36}
+.key span:last-child i{background:#4f4a86;transform:rotate(45deg);width:8px;height:8px}
+.plot{position:relative;margin:8px 0}canvas{width:100%;height:280px;display:block;touch-action:pan-y;cursor:crosshair}
+#tip{pointer-events:none;position:absolute;top:22px;left:0;background:#123236ee;color:white;font-size:13px;white-space:pre-line;border-radius:5px;padding:7px 10px;max-width:95%}
+#cursor{position:absolute;top:14px;bottom:34px;width:1px;background:#122f32;pointer-events:none}
+.scroller{overflow-x:auto;margin-top:8px}table{white-space:nowrap;width:100%;border-collapse:collapse;font-size:14px}
+th,td{font-weight:400;text-align:right;border-bottom:1px solid var(--border);padding:9px 11px}
+th{font-size:12px;color:var(--hint)}th:first-child,td:first-child{text-align:left;padding-left:8px}
+tr.active{background:#e4f2ea;color:#0f6759}td button{color:var(--accent);border:0;font-weight:600;font-size:14px;padding:0;background:transparent;text-align:left}
+td button:hover{text-decoration:underline}
+.small-btn{font-size:13px}
+.metric{display:inline-flex;border:1px solid var(--border);border-radius:7px;gap:2px;background:#f3f4f0;padding:2px}
+.metric button{font-size:14px;font-weight:600;padding:5px 10px;border:none;background:transparent}
+.metric button[aria-pressed=true]{background:var(--accent);color:white}
+.metric button:not([aria-pressed=true]):hover{background:#e1e9e3}
+summary{cursor:pointer;font-weight:600}details{padding:2px 3px;color:var(--hint);font-size:14px}
+details p{margin:.5em 0;max-width:1000px}
+#windowInfo{color:#245553;font-weight:600;font-size:13px;margin-top:7px;overflow-wrap:anywhere}
+button:disabled{opacity:.5;cursor:default}
+#session{font-size:13px;color:var(--hint);margin-top:9px;overflow-wrap:anywhere}
+@media(max-width:950px){#stats div{padding:14px 11px}#stats b{font-size:26px}.tools{gap:6px}label{gap:6px}.top{gap:14px}h1{font-size:24px}}
+@media(max-width:760px){main,.top{padding:14px}.top{display:block}#summary{max-width:none;text-align:left;font-size:13px;margin-top:8px}#stats{grid-template-columns:repeat(2,1fr);margin:12px 0}#stats div:first-child{grid-column:span 2}#stats div{padding:10px 14px}#stats div:first-child b{font-size:32px}#stats div:not(:first-child) b{font-size:23px}section{padding:14px 10px}.tools{width:100%}.tools label{width:100%;justify-content:space-between}.key{gap:5px 12px}button{padding:6px 9px;font-size:13px}select{font-size:13px;height:37px}#phases{gap:5px}nav label{width:100%;max-width:none}nav select{font-size:14px}h1{font-size:22px}h2{font-size:17px}canvas{height:232px}.flow{gap:8px}td:first-child,th:first-child{position:sticky;left:0;background:var(--paper);width:130px;min-width:122px;max-width:148px;white-space:normal;box-shadow:inset -1px 0 var(--border)}tr.active td:first-child{background:#e4f2ea}td button{font-size:13px;line-height:1.45;min-width:96px;max-width:123px}.scroller{overscroll-behavior-inline:contain}#compareHint::after{content:' · 左右滑动查看更多'}}
+</style>
+</head>
+<body>
+<header><div class="top"><div><div class="eyebrow">WORLDBOX　 /　 CK3 TABLETOP</div><h1>人物 LOD 逐帧实测</h1></div><div id="summary"></div></div></header>
+<main>
+<nav><label>测试组<select id="test" aria-label="测试组"></select></label><div id="phases" aria-label="镜头"></div></nav>
+<div id="stats" aria-live="polite"></div>
+<section>
+<div class="flow"><div class="metric" role="group" aria-label="图表指标"><button id="duration" aria-pressed="true">单帧耗时 · ms</button><button id="rate" aria-pressed="false">连续 60 帧 · FPS</button></div>
+<div class="tools"><label>采样点<select id="clock" aria-label="采样点"><option value="0">帧末 · Unity 回调</option><option value="1">主相机 · 渲染后</option><option value="2">LateUpdate</option></select></label>
+<button class="small-btn" id="slowWindow" aria-pressed="false">定位最差 60 帧</button><button class="small-btn" id="worst">定位最长帧</button><button class="small-btn" id="reset">完整时段</button></div></div>
+<p id="caption"></p>
+<div class="plot"><canvas tabindex="0" id="graph" role="img"></canvas><div id="cursor" hidden></div><div id="tip" hidden></div></div>
+<div class="flow"><div class="key" id="key"></div>
+<div class="note">悬停或触摸查看详情，方向键可逐帧移动</div></div>
+<p id="windowInfo" aria-live="polite"></p><div id="session"></div>
+</section>
+<section><div class="flow"><h2 id="compare"></h2><div class="note" id="compareHint">点击组名切换</div></div>
+<div class="scroller"><table><thead><tr><th>测试组</th><th>最低人口</th><th>平均 FPS</th><th>慢 1% FPS</th><th>最慢 60 帧 FPS</th><th>P95 ms</th><th>P99 ms</th><th>最长 ms</th><th>&gt; 33.33 ms</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p id="legend" class="note"></p></section>
+<details open><summary>这些数据怎样解读</summary>
+<p>满 60 FPS 时每帧有 16.67 毫秒。看平均值的同时，也要看连续 60 帧的最低帧率和最长一帧。慢 1% FPS 取最慢 1% 帧的平均耗时再换算帧率。P99 表示 99% 的帧耗时不超过该数值。</p>
+<p>连续窗口每次向前移动一帧，用这 60 帧的实际总耗时计算帧率。窗口可以重叠。达到 59 FPS 的占比描述掉帧频率，目标线仍在 60 FPS。定位最差窗口后，浅金色区域标出该窗口的起止时间。图上方的指标始终对应完整时段。</p>
+<p>帧末记录 Unity 的 WaitForEndOfFrame，主相机记录 onPostRender，LateUpdate 在模拟更新后记录。三种时间点都在游戏进程内，屏幕实际显示时间还受驱动和系统合成影响。早期测试仅记录 LateUpdate。每列画出该时段最慢的一帧，按耗时区间分色。绿色显示前 16.67 毫秒，超出部分用橙色，超过 33.33 毫秒的部分用红色。</p>
+<p>切换到连续 60 帧视图时，横坐标表示窗口的结束时间，每列保留最低帧率。前 59 帧还没有完整窗口。紫色菱形表示这个时间点附近的回收记录。整机 CPU 采样约每 1.5 秒一次，按场景开始日志对齐。该指标覆盖所有程序，只反映附近时段的系统负载，无法单独判断某一帧变慢的原因。</p>
+<p>这些压力地图由玩家存档副本扩充。人口统计沿用游戏面板口径。后台居民有独立记录，分批结算。街上的轻量行人有显示上限，原生角色另外绘制。全图沿用纸地图隐藏人物的规则。四个独立场景各自预热，连续巡游包含镜头切换。保存测试单独报告。</p>
+</details>
+</main>
+<script>
+"use strict";
+const tests=/*DATA*/;
+const scenes={town:"城镇近景",pan:"跨城平移",overview:"全图",zoom:"反复缩放",circuit:"连续巡游"};
+const el=id=>document.getElementById(id), fmt=n=>Number.isFinite(n)?n.toFixed(2):"—", num=n=>Number.isFinite(n)?n.toLocaleString("zh-CN"):"—";
+const graph=el("graph"),ctx=graph.getContext("2d"), any=(name,txt)=>{let e=document.createElement(name);e.textContent=txt;return e;};
+let selected=0, scene=Object.keys(tests[0].scenes)[0], moment=0, trace=[],times=[],range=[],peaks=[],idx=0,span=0,longest=0;
+let rolling=[],slowEnd=-1,inWindow=false,rate=false,system=[];
+function busyAt(time){
+ let nearest=null, delta=2;
+ for(const entry of system){
+   if(Math.abs(entry[0]-time)<=delta){nearest=entry[1];delta=Math.abs(entry[0]-time);}
+ }
+ return nearest==null?"":"\n附近整机 CPU "+nearest.toFixed(1)+"%";
+}
+function keyLabels(){
+ el("duration").setAttribute("aria-pressed",String(!rate));
+ el("rate").setAttribute("aria-pressed",String(rate));
+ el("rate").disabled=slowEnd<59;
+ const labels=rate?["≥ 59 FPS","50–59 FPS","< 50 FPS"]:["≤ 16.67 ms","16.67–33.33 ms","> 33.33 ms"];
+ el("key").replaceChildren();
+ for(const s of [...labels,"附近有垃圾回收"]){
+    const item=any("span",s);item.prepend(document.createElement("i"));el("key").append(item);
+ }
+}
+function makeWindows(){
+ slowEnd=-1;rolling=[];inWindow=false;
+ let sum=0,passed=0;
+ for(let i=0;i<trace.length;i++){
+   sum+=trace[i][moment];if(i>=60)sum-=trace[i-60][moment];
+   if(i<59)continue;
+   const fps=60000/sum;
+   rolling[i]=fps;
+   if(slowEnd===-1||fps<rolling[slowEnd])slowEnd=i;
+   if(fps>=59)passed++;
+ }
+ const button=el("slowWindow");
+ button.disabled=slowEnd<0;
+ if(slowEnd<0){
+   rate=false;button.removeAttribute("data-minimum");el("windowInfo").textContent="此段不足 60 帧。";return;
+ }
+ button.dataset.minimum=String(rolling[slowEnd]);
+ const start=slowEnd===59?0:times[slowEnd-60],end=times[slowEnd];
+ el("windowInfo").textContent=num(trace.length-59)+" 个连续 60 帧窗口中，"+fmt(100*passed/(trace.length-59))+"% 达到 59 FPS。最差窗口在 "+fmt(start)+"–"+fmt(end)+" 秒，折合 "+fmt(rolling[slowEnd])+" FPS。";
+ const load=system.filter(p=>p[0]>=start-2&&p[0]<=end+2).map(p=>p[1]);
+ if(load.length)el("windowInfo").textContent+=" 前后 2 秒内整机 CPU 最高采样 "+Math.max(...load).toFixed(1)+"%。";
+}
+const names=["帧末","主相机","LateUpdate"];
+for(let n=0;n<tests.length;n++){let o=any("option",tests[n].label);o.value=n;el("test").append(o);}
+function read(m,j){
+ if(j===2)return [m.fps,m.slow1fps,m.worstRolling60fps,m.p95,m.p99,m.worst,m.over33];
+ let prefix=j?"camera":"ready";
+ return ["Fps","Slow1","WorstRolling60fps","P95","P99","Worst","Over33"].map(k=>m[prefix+k]);
+}
+function supported(r){return r.metrics.readyFps!==undefined;}
+function render(){
+ let test=tests[selected], all=test.scenes;
+ if(!all[scene])scene=Object.keys(all)[0];
+ el("test").value=selected;
+ el("phases").replaceChildren();
+ Object.keys(all).forEach(name=>{let b=any("button",scenes[name]);b.setAttribute("aria-pressed",name===scene);b.onclick=()=>{scene=name;render();};el("phases").append(b);});
+ const record=all[scene], m=record.metrics;
+ if(!supported(record))moment=2;
+ el("clock").value=moment;el("clock").options[0].disabled=el("clock").options[1].disabled=!supported(record);
+ el("summary").textContent=test.label+"　·　"+test.width+" × "+test.height+"　·　"+(test.target>0?"锁 "+test.target+" FPS":"解锁帧率")+"　·　"+num(test.initial)+" 人开局";
+ const stats=read(m,moment);
+ el("stats").replaceChildren();
+ ["平均 FPS","慢 1% FPS","最慢 60 帧 FPS","最长一帧 / ms","超过 33.33 ms"].forEach((title,i)=>{
+   let d=document.createElement("div");d.append(any("span",title),any("b",i===4?num(stats[6])+" 帧":fmt(stats[[0,1,2,5][i]])));
+   el("stats").append(d);
+ });
+ trace=record.frames;system=record.cpu||[];
+ let total=0;longest=0;
+ times=trace.map((row,i)=>{if(row[moment]>trace[longest][moment])longest=i;total+=row[moment]*.001;return total;});
+ range=[0,total];makeWindows();idx=rate?slowEnd:longest;
+ el("session").textContent="最低人口 "+num(m.minCiv)+"　·　人口采样 "+num(m.populationChecks)+" 次　·　世界时间推进 "+fmt(m.simSeconds)+" 秒　·　垃圾回收 "+num(m.gc)+" 次　·　"+test.id;
+ el("compare").textContent=scenes[scene]+" · "+names[moment]+"对照";
+ el("rows").replaceChildren();
+ let omitted=0;
+ tests.forEach((r,i)=>{
+   let a=r.scenes[scene];if(!a)return;
+   if(!supported(a)&&moment!==2){omitted++;return;}
+   let row=document.createElement("tr");if(i===selected)row.className="active";
+   let first=document.createElement("td"), link=any("button",r.label);
+   link.onclick=()=>{selected=i;render()};first.append(link);row.append(first,any("td",num(a.metrics.minCiv)));
+   read(a.metrics,moment).forEach((v,j)=>row.append(any("td",j===6?num(v):fmt(v))));
+   el("rows").append(row);
+ });
+ el("legend").textContent=omitted?"另有 "+omitted+" 组仅记录了 LateUpdate。切换采样点可查看。":"比较时请留意地图规模、镜头、分辨率和帧率设置。";
+ plot();
+}
+function hide(){el("tip").hidden=el("cursor").hidden=true;}
+function hasGc(i){return trace[i][3]||(moment!==2&&i&&trace[i-1][3]);}
+function plot(){
+ hide();keyLabels();el("slowWindow").setAttribute("aria-pressed",inWindow?"true":"false");let w=graph.clientWidth,h=graph.clientHeight,d=window.devicePixelRatio||1;
+ graph.width=Math.round(w*d);graph.height=Math.round(h*d);ctx.scale(d,d);
+ let top=17,y0=h-30;span=Math.max(1,w-63);
+ peaks=new Array(span);let max=rate?62:1000/60, marks=[];
+ const amount=j=>rate?rolling[j]:trace[j][moment];
+ for(let j=0;j<trace.length;j++){
+   const t=times[j];if(t<range[0]||t>range[1])continue;
+   let col=Math.min(span-1,Math.floor(span*(t-range[0])/(range[1]-range[0])));
+   if(rate&&j<59)continue;
+   if(peaks[col]==null||(rate?amount(j)<amount(peaks[col]):amount(j)>amount(peaks[col])))peaks[col]=j;
+   max=Math.max(max,amount(j));if(hasGc(j))marks.push([col,j]);
+ }
+ const step=[5,10,20,25,50,80,120,200,300,500,1000,2000,5000,10000].find(s=>s*5>=max)||Math.ceil(max/5);
+ max=Math.ceil(max/step)*step;
+ let y=v=>y0-v*(y0-top)/max;
+ if(inWindow&&slowEnd>=59){
+   const left=slowEnd===59?0:times[slowEnd-60], duration=range[1]-range[0];
+   ctx.fillStyle="#f7e3b9";
+   ctx.fillRect(43+span*(left-range[0])/duration,top,span*(times[slowEnd]-left)/duration,y0-top);
+ }
+ ctx.font="12px Segoe UI, sans-serif";ctx.fillStyle="#587072";ctx.textAlign="right";
+ for(let j=0;j<=max;j+=step){ctx.fillText(j,35,y(j)+4);ctx.fillStyle="#e4e9e4";ctx.fillRect(43,y(j),span,1);ctx.fillStyle="#587072";}
+ ctx.textAlign="center";let tick=w<550?3:6;
+ for(let j=0;j<=tick;j++)ctx.fillText((range[0]+(range[1]-range[0])*j/tick).toFixed(range[1]-range[0]<10?1:0)+" s",43+span*j/tick,h-7);
+ let bar=Math.max(1,Math.min(5,.6*span/trace.length*times[times.length-1]/(range[1]-range[0])));
+ const budget=1000/60, second=2*budget;
+ if(rate){
+   let previous=-1;
+   ctx.lineWidth=2;ctx.lineJoin="round";
+   peaks.forEach((j,col)=>{
+     const v=amount(j),color=v<50?"#a62e36":v<59?"#cc6d39":"#0f7967",x=43+col;
+     if(previous!==-1){
+       const start=43+previous,prior=amount(peaks[previous]);
+       ctx.fillStyle="rgba(15,121,103,.075)";
+       ctx.beginPath();ctx.moveTo(start,y0);ctx.lineTo(start,y(prior));ctx.lineTo(x,y(v));ctx.lineTo(x,y0);ctx.fill();
+       ctx.beginPath();ctx.moveTo(start,y(prior));ctx.lineTo(x,y(v));ctx.strokeStyle=color;ctx.stroke();
+     }
+     ctx.fillStyle=color;ctx.fillRect(x-1,y(v)-1,2,2);
+     previous=col;
+   });
+ }else peaks.forEach((j,col)=>{
+   const value=trace[j][moment], x=43+col;
+   function slice(min,limit,color){
+     if(value<=min)return;
+     const end=y(Math.min(value,limit));
+     ctx.fillStyle=color;ctx.fillRect(x,end,bar,y(min)-end);
+   }
+   slice(0,budget,"#0f7967");
+   slice(budget,second,"#cc6d39");
+   slice(second,max,"#a62e36");
+ });
+ ctx.lineWidth=1.6;ctx.strokeStyle="#752c1c";ctx.setLineDash([6,4]);ctx.beginPath();ctx.moveTo(43,y(rate?60:1000/60));ctx.lineTo(43+span,y(rate?60:1000/60));ctx.stroke();
+ marks.forEach(([col,j])=>{ctx.save();ctx.translate(43+col,y(amount(j))-6);ctx.rotate(Math.PI/4);ctx.fillStyle="#514280";ctx.fillRect(-3,-3,6,6);ctx.restore();});
+ const caption=scenes[scene]+"　·　"+num(trace.length)+" 帧　·　"+fmt(range[0])+" – "+fmt(range[1])+" 秒　·　"+(rate?"每列取窗口最低帧率，虚线为 60 FPS":"每列取最慢帧，虚线为 60 FPS 预算")+(inWindow?"　·　金色区间为最差 60 帧":"");
+ el("caption").textContent=caption;graph.setAttribute("aria-label",caption+"。最长一帧 "+fmt(trace[longest][moment])+" 毫秒。");
+}
+function cursor(j){
+ idx=j;
+ const x=43+span*(times[j]-range[0])/(range[1]-range[0]),row=trace[j],tip=el("tip");
+ const n=moment===2?row[4]:row[4]-1;
+ tip.textContent=times[j].toFixed(3)+" s　#"+n+"\n"+row[moment].toFixed(3)+" ms"+(hasGc(j)?"　回收附近":"")+(j>=59?"\n截至此帧的 60 帧 "+fmt(rolling[j])+" FPS":"")+(row[5]>=0?"\n附近人口 "+num(row[5]):"")+busyAt(times[j]);
+ tip.hidden=el("cursor").hidden=false;
+ tip.style.left=Math.max(0,Math.min(graph.clientWidth-tip.offsetWidth,x+9))+"px";
+ el("cursor").style.left=x+"px";
+}
+graph.onpointerdown=graph.onpointermove=e=>{
+ let p=Math.round(e.clientX-graph.getBoundingClientRect().left)-43;
+ if(p<0||p>span){hide();return;}
+ let j=peaks[p];for(let i=1;j==null&&i<=span;i++)j=peaks[p-i]??peaks[p+i];
+ if(j!=null)cursor(j);
+};
+graph.onpointerleave=hide;
+graph.onkeydown=e=>{
+ if(!["ArrowLeft","ArrowRight","Escape"].includes(e.key))return;
+ e.preventDefault();
+ if(e.key==="Escape"){hide();return;}
+ let j=Math.min(trace.length-1,Math.max(rate?59:0,idx+(e.key==="ArrowLeft"?-1:1)));
+ if(times[j]<range[0]||times[j]>range[1]){inWindow=false;range=[0,times[times.length-1]];plot();}
+ cursor(j);
+};
+el("slowWindow").onclick=()=>{
+ if(slowEnd<59)return;
+ inWindow=true;
+ const start=slowEnd===59?0:times[slowEnd-60],end=times[slowEnd],pad=Math.max(.35,.45*(end-start));
+ range=[Math.max(0,start-pad),Math.min(times[times.length-1],end+pad)];
+ plot();cursor(slowEnd);graph.focus({preventScroll:true});
+};
+function metric(value){
+ if(value&&slowEnd<59)return;
+ rate=value;
+ if(!inWindow){range=[0,times[times.length-1]];idx=rate?slowEnd:longest;}
+ plot();
+}
+el("duration").onclick=()=>metric(false);
+el("rate").onclick=()=>metric(true);
+el("worst").onclick=()=>{rate=false;inWindow=false;const t=times[longest];range=[Math.max(0,t-1.6),Math.min(times[times.length-1],t+1.6)];plot();cursor(longest);graph.focus({preventScroll:true});};
+el("reset").onclick=()=>{inWindow=false;range=[0,times[times.length-1]];plot();};
+el("test").onchange=e=>{selected=+e.target.value;moment=0;render();};
+el("clock").onchange=e=>{moment=+e.target.value;render();};
+window.addEventListener("resize",plot);render();
+</script></body></html>

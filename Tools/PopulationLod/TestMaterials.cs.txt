@@ -1,0 +1,71 @@
+using System;
+namespace MaterialsTests
+{
+    sealed class ConstructionCost
+    {
+        internal int wood, common_metals, stone, gold;
+    }
+    sealed class City
+    {
+        internal readonly int[] Stock = new int[4];
+        internal int Reads,Revision;
+        internal int getStorageVersion(){return Revision;}
+        int Read(int n){Reads++; return Stock[n];}
+        internal int amount_wood {get{return Read(0);}}
+        internal int amount_common_metals {get{return Read(1);}}
+        internal int amount_stone {get{return Read(2);}}
+        internal int amount_gold {get{return Read(3);}}
+    }
+    public static class Tests
+    {
+        static bool Read(City c, ConstructionCost k)
+        {
+            return c.amount_wood>=k.wood && c.amount_common_metals>=k.common_metals &&
+                c.amount_stone>=k.stone && c.amount_gold>=k.gold;
+        }
+        public static string Check()
+        {
+            var a=new City();
+            var b=new City();
+            var cost=new ConstructionCost();
+            var books=new ResidentMaterials();
+            var rng=new Random(5568);
+            int queries=0,reads=0,original=0,blocks=0;
+            for(int i=0;i<5200;i++)
+            {
+                var c=(i%7==0)?b:a;
+                // A new invocation must observe destruction or replacement
+                // of a store even at the same city revision.
+                if(i%5==0)books=default;
+                else c.Revision++;
+                if(i==2400)c.Revision=int.MaxValue;
+                for(int j=0;j<4;j++)c.Stock[j]=rng.Next(-2,100);
+                blocks++;
+                for(int j=0;j<45;j++)
+                {
+                    cost.wood=rng.Next(-1,71);
+                    cost.common_metals=rng.Next(0,51);
+                    cost.stone=rng.Next(0,80);
+                    cost.gold=rng.Next(0,96);
+                    int start=c.Reads;
+                    bool wanted=Read(c,cost);
+                    original+=c.Reads-start;
+                    start=c.Reads;
+                    if(books.Enough(c,cost)!=wanted)throw new Exception("candidate changed");
+                    reads+=c.Reads-start;
+                    queries++;
+                }
+            }
+            if(reads>blocks*4 || reads*6>=original)throw new Exception("repeated city storage traversal "+reads+" of "+original);
+            var fork=new ResidentMaterials();
+            var shortage=new ConstructionCost{wood=100};
+            int n=b.Reads;
+            if(fork.Enough(b,shortage)|| b.Reads!=n+1)throw new Exception("did not short circuit");
+            b.Revision=a.Revision;
+            a.Stock[0]=int.MaxValue;
+            a.Stock[1]=a.Stock[2]=a.Stock[3]=0;
+            if(!fork.Enough(a,shortage))throw new Exception("reused across cities");
+            return "PASS "+queries+" building costs, identical, "+original+" native reads vs "+reads;
+        }
+    }
+}

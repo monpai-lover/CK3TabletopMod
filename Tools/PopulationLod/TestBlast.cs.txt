@@ -1,0 +1,95 @@
+using System;
+using System.Collections.Generic;
+namespace BlastTests
+{
+    static partial class ResidentWorld
+    {
+        internal sealed class Identity
+        {
+            internal long Subspecies,Religion,Culture,Language;
+        }
+        internal sealed class Town
+        {
+            internal long Realm;
+            internal int Lost;
+        }
+        static readonly Dictionary<long,int> realms=new Dictionary<long,int>();
+        static readonly Dictionary<long,int> languages=new Dictionary<long,int>();
+        static readonly Dictionary<long,int> religions=new Dictionary<long,int>();
+        static readonly Dictionary<long,int> cultures=new Dictionary<long,int>();
+        static readonly Dictionary<long,int> species=new Dictionary<long,int>();
+        static int writes;
+        static int Read(Dictionary<long,int> map,long id)
+        {
+            return map.TryGetValue(id,out var n)?n:0;
+        }
+        static void Change(Dictionary<long,int> map,long id,int n)
+        {
+            if(id<0)return;
+            writes++;
+            map[id]=Read(map,id)+n;
+        }
+        static int end;
+        static List<(Town home,Identity who)> expected=new List<(Town,Identity)>();
+        static void AccountBlasts(Town t,Identity who,int n)
+        {
+            if(n<=0)throw new Exception("Empty group");
+            t.Lost+=n;
+            for(int j=0;j<n;j++)
+            {
+                var row=expected[end++];
+                if(row.home!=t || row.who!=who)throw new Exception("Out of order attribution");
+            }
+        }
+        internal static void Exercise()
+        {
+            var rng=new Random(235832);
+            var t=new Town {Realm=41};
+            var b=new Town {Realm=41};
+            var origin=new Identity[12];
+            for(int i=0;i<origin.Length;i++)origin[i]=new Identity
+            {Subspecies=i+1,Religion=i%3-1,Language=i%2,Culture=i%5};
+            var since=default(BlastLosses);
+            int[] dead=new int[12];
+            for(int step=0;step<24000;step++)
+            {
+                var town=step%3==0 ? t : b;
+                int k=rng.Next(12);
+                int n=rng.Next(1,53);
+                for(int j=0;j<n;j++)
+                {
+                    if(rng.Next(17)==0)since.Flush();
+                    expected.Add((town,origin[k]));
+                    since.Include(town,origin[k]);
+                    dead[k]++;
+                }
+                if(step%17==0)
+                {
+                    since.Flush();
+                    since.Flush();
+                    if(t.Lost+b.Lost!=expected.Count || Read(realms,41)!=-expected.Count)
+                        throw new Exception("Unpaid change");
+                }
+            }
+            since.Flush();
+            if(end!=expected.Count || Read(religions,-1)!=0 || Read(realms,41)!=-end)
+                throw new Exception("Missing casualties");
+            for(int i=0;i<12;i++)
+            {
+                int lang=0,faith=0,culture=0;
+                for(int j=0;j<12;j++)
+                {
+                    if(i%2==j%2)lang+=dead[j];
+                    if(i%3==j%3)faith+=dead[j];
+                    if(i%5==j%5)culture+=dead[j];
+                }
+                if(Read(species,i+1)!=-dead[i] || Read(languages,i%2)!=-lang ||
+                    Read(cultures,i%5)!=-culture || i%3>0 && Read(religions,i%3-1)!=-faith)
+                    throw new Exception("Group count changed "+i);
+            }
+            if(writes>=end)throw new Exception("Counters still rewritten per loss: "+writes+" updates for "+end);
+            Console.WriteLine("PASS {0} explosion victims, exact affiliations and ordering, {1} counter updates",end,writes);
+        }
+    }
+    public static class Checks { public static void Check(){ResidentWorld.Exercise();} }
+}

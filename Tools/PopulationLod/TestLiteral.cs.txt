@@ -1,0 +1,47 @@
+using System;
+using System.IO;
+using System.Text;
+
+namespace CK3TabletopMod
+{
+    public static class CheckLiteral
+    {
+        public static int Main()
+        {
+            try { Console.WriteLine(Check()); return 0; }
+            catch(Exception e) { Console.Error.WriteLine(e); return 1; }
+        }
+        public static string Check()
+        {
+            using(var output=new MemoryStream())
+            {
+                foreach(int n in new int[]{0,1,4,500,4096,16384,16385,65537,177777})
+                {
+                    output.SetLength(0);
+                    var s=new string('C',n)+"aB7/xY=+";
+                    if(!ResidentLiteral.TryWrite(output,s) || Encoding.UTF8.GetString(output.ToArray())!="\""+s+"\"")
+                        throw new InvalidDataException("Literal mismatch");
+                }
+                foreach(var c in new[]{'\u001F','\n','\t','"','\\','汉','\r','\u2028','\u0085','\uD800'})
+                {
+                    output.SetLength(0);
+                    if(ResidentLiteral.TryWrite(output,new string('b',42000)+c) || output.Position!=0)
+                        throw new InvalidDataException("Partial string escaped");
+                }
+                var block=Convert.ToBase64String(new byte[6144]);
+                output.SetLength(0);
+                ResidentLiteral.TryWrite(output,block);
+                long start=GC.GetAllocatedBytesForCurrentThread();
+                for(int i=0;i<2000;i++)
+                {
+                    output.SetLength(0);
+                    if(!ResidentLiteral.TryWrite(output,block) || output.Length!=block.Length+2)
+                        throw new InvalidDataException("Incomplete literal");
+                }
+                long used=GC.GetAllocatedBytesForCurrentThread()-start;
+                if(used>512)throw new InvalidDataException("Literal allocation "+used);
+                return "PASS 2,000 archive fragments, UTF-8 fallback and boundary checks, allocated "+used+" B";
+            }
+        }
+    }
+}

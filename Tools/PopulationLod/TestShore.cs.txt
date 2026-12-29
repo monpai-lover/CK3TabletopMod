@@ -1,0 +1,53 @@
+using System;
+using System.Collections.Generic;
+namespace ShoreTests
+{
+  sealed class WorldTile{ public WorldTile Type; public bool ground; public int x,y; }
+  sealed class MapBox
+  {
+      internal const int width=57,height=42;
+      public WorldTile[,] field=new WorldTile[width,height];
+      public WorldTile GetTileSimple(int x,int y){ return field[x,y];}
+  }
+  sealed class BuildingFundament {public int left,right,top,bottom,width,height;}
+  public static class Reference
+  {
+      static bool Stock(MapBox w,WorldTile t,BuildingFundament f)
+      {
+          bool shore=false;
+          for(int i=t.x-f.left;i<=t.x+f.right;i++)
+          for(int j=t.y-f.bottom;j<=t.y+f.top;j++)
+          {
+            if(i<0 || i>=MapBox.width || j<0 || j>=MapBox.height || w.field[i,j].ground)return false;
+            if(i>0 && w.field[i-1,j].ground || i+1<MapBox.width && w.field[i+1,j].ground ||
+               j>0 && w.field[i,j-1].ground || j+1<MapBox.height && w.field[i,j+1].ground)shore=true;
+          }
+          return shore;
+      }
+      public static string Check()
+      {
+          var w=new MapBox(); var rand=new Random(711);
+          int total=0,open=0,skip=0;
+          for(int pass=0;pass<32;pass++)
+          {
+            int l=rand.Next(4),b=rand.Next(4),r=rand.Next(4),top=rand.Next(5);
+            var f=new BuildingFundament{left=l,right=r,top=top,bottom=b,width=l+r+1,height=b+top+1};
+            for(int i=0;i<MapBox.width;i++)for(int j=0;j<MapBox.height;j++)
+            {
+               var q=w.field[i,j]=new WorldTile{x=i,y=j,ground=rand.NextDouble()<(pass%8)*.025};
+               q.Type=q;
+            }
+            foreach(var t in w.field)
+            {
+                bool found=Stock(w,t,f), possible=ResidentCoast.Possible(w,t,f);
+                if(!possible && found)throw new Exception("Rejected a real coast");
+                if(found)open++;
+                if(!possible)skip++;
+                total++;
+            }
+          }
+          if(open<1000 || skip<total/2)throw new Exception("Only filtered "+skip+" of "+total);
+          return "PASS coast sites "+total+" retained all "+open+" possible ports; skipped="+skip;
+      }
+  }
+}

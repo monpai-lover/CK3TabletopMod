@@ -1,0 +1,84 @@
+using System;
+using System.Collections.Generic;
+
+namespace PostTests
+{
+    static class Randy
+    {
+        public static Random Random;
+        internal static int randomInt(int low,int high) { return Random.Next(low,high); }
+    }
+    sealed class Job
+    {
+        internal List<int> container=new List<int>();
+        internal Action job_updater;
+        internal int current_skips, random_tick_skips, counter;
+    }
+    class Batch<T>
+    {
+        internal float _elapsed;
+        internal List<int> _cur_container;
+        internal List<Job> jobs_post=new List<Job>();
+    }
+    sealed class BatchActors:Batch<Actor> {}
+    sealed class BatchBuildings:Batch<Building> {}
+    sealed class Actor {}
+    sealed class Building {}
+    public static class CheckPost
+    {
+        public static string Check()
+        {
+            Run<BatchBuildings,Building>(8);
+            Run<BatchActors,Actor>(25);
+            return "PASS 4950000 building + actor post jobs, callbacks, context, skips, counters and RNG";
+        }
+        static void Run<B,T>(int jobs) where B:Batch<T>,new()
+        {
+            int count=jobs*150;
+            var batches=new List<B>();
+            long total=0;
+            for(int b=0;b<150;b++)
+            {
+                var batch=new B();
+                batches.Add(batch);
+                for(int j=0;j<jobs;j++)
+                {
+                    var slot=new Job { random_tick_skips=j==4 ? 7 : 0, current_skips=j%3 };
+                    int k=jobs*b+j;
+                    for(int n=0;n<j;n++)slot.container.Add(k);
+                    slot.job_updater=()=>{
+                        if(batch._elapsed!=.1f || batch._cur_container!=slot.container)
+                            throw new Exception("Stale job context");
+                        total=unchecked(total*31+k);
+                    };
+                    batch.jobs_post.Add(slot);
+                }
+            }
+            var reference=new Random(85);
+            Randy.Random=new Random(85);
+            var skips=new int[count];
+            var counters=new int[count];
+            for(int j=0;j<count;j++) skips[j]=(j%jobs)%3;
+            long hash=0;
+            for(int tick=0;tick<1000;tick++)
+            {
+                for(int k=0;k<count;k++)
+                    if(skips[k]>0)skips[k]--;
+                    else
+                    {
+                        hash=unchecked(hash*31+k);
+                        if(k%jobs==4)skips[k]=reference.Next(0,7);
+                        counters[k]+=k%jobs;
+                    }
+                ResidentPost.Run<B,T>(batches,.1f);
+                if(hash!=total)throw new Exception("Changed order or job skip");
+            }
+            for(int k=0;k<count;k++)
+            {
+                var job=batches[k/jobs].jobs_post[k%jobs];
+                if(job.counter!=counters[k] || job.current_skips!=skips[k])throw new Exception("Counter drift");
+            }
+            if(reference.Next()!=Randy.Random.Next())throw new Exception("Random sequence diverged");
+        }
+    }
+}

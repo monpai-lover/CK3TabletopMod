@@ -1,0 +1,71 @@
+using System;
+using System.Collections.Generic;
+using CK3CampFixture;
+
+namespace CK3CampFixture
+{
+    internal sealed class Species
+    {
+        internal long id;
+        internal List<string> saved_traits;
+    }
+    internal sealed class SavedMap
+    {
+        internal List<Species> subspecies;
+    }
+    internal sealed class Asset
+    {
+        internal bool civ;
+    }
+    internal sealed class Library
+    {
+        internal readonly Dictionary<string,Asset> content=new Dictionary<string,Asset>();
+        internal int Lookups;
+        internal bool has(string key) { Lookups++; return content.ContainsKey(key); }
+        internal Asset get(string key) { return content[key]; }
+    }
+    internal static class AssetManager
+    {
+        internal static Library actor_library=new Library();
+    }
+    internal static partial class ResidentWorld
+    {
+        internal sealed class Identity { internal long Subspecies; internal string Asset; }
+    }
+    public static class CampFixture
+    {
+        public static string Check()
+        {
+            var map=new SavedMap { subspecies=new List<Species>{
+                new Species { id=1, saved_traits=new List<string>{"claws"} },
+                new Species { id=2, saved_traits=new List<string>{"prefrontal_cortex"} }
+            }};
+            var assets=AssetManager.actor_library;
+            assets.content.Add("fish",new Asset { civ=false });
+            assets.content.Add("settler",new Asset { civ=true });
+            var source=new List<ResidentWorld.Identity>();
+            foreach(string asset in new[]{"fish","settler","absent"})
+                for(int i=0;i<3;i++) source.Add(new ResidentWorld.Identity { Asset=asset, Subspecies=i });
+            int n=0,m=0,gone=0;
+            var rules=new ResidentWorld.CampClasses(map);
+            int seen=0;
+            for(int i=0;i<98304;i++)
+            {
+                foreach(var origin in source)
+                {
+                    int want=origin.Asset=="absent" ? -1 : origin.Asset=="settler" || origin.Subspecies==2 ? 1 : 0;
+                    int value=rules.Kind(origin);
+                    if(want!=value) throw new Exception("Census classification changed");
+                    if(value<0)gone++; else if(value==0)m++;else n++;
+                    seen++;
+                }
+            }
+            if(n!=4*98304 || m!=2*98304 || gone!=3*98304 || assets.Lookups!=source.Count)
+                throw new Exception("Displaced census work should depend on distinct origins");
+            map.subspecies[0].saved_traits.Add("prefrontal_cortex");
+            var recent=new ResidentWorld.CampClasses(map);
+            if(rules.Kind(source[1])!=0 || recent.Kind(source[1])!=1)throw new Exception("Incorrect map lifetime");
+            return "PASS camp count "+seen+", civil="+n+", mobs="+m+", missing="+gone;
+        }
+    }
+}

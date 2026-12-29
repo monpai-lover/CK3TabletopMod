@@ -906,9 +906,15 @@ namespace CK3TabletopMod
         [HarmonyPatch(typeof(BuildingManager), nameof(BuildingManager.fillVisibleObjects))]
         public static class Patch_BuildingManager_FillVisibleObjects
         {
-            public static void Postfix(BuildingManager __instance)
+            public static bool Prefix(BuildingManager __instance, out bool __state)
             {
-                if (!TabletopConfig.Enabled || __instance == null) return;
+                __state = ResidentBuildingVisibility.Collect(__instance);
+                return !__state;
+            }
+
+            public static void Postfix(BuildingManager __instance, bool __state)
+            {
+                if (__state || !TabletopConfig.Enabled || __instance == null) return;
 
                 if (PaperMapRenderer.ShouldHide2DEntitiesForPaperMap)
                 {
@@ -926,15 +932,7 @@ namespace CK3TabletopMod
                 int count = __instance._visible_buildings_count;
                 if (arr == null || count <= 0) return;
 
-                int writeIdx = 0;
-                for (int i = 0; i < count; i++)
-                {
-                    Building b = arr[i];
-                    if (b == null) continue;
-                    if (props.ShouldHide2DBuilding(b, replaceNatural, replaceBuildings)) continue;
-                    arr[writeIdx++] = b;
-                }
-                __instance._visible_buildings_count = writeIdx;
+                __instance._visible_buildings_count = props.FilterReplacedSprites(arr, count, replaceNatural, replaceBuildings);
             }
         }
 

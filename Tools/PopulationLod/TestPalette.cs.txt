@@ -1,0 +1,49 @@
+using System;
+using System.Collections.Generic;
+using CK3TabletopMod;
+
+public static class PaletteTests
+{
+    public static void Check()
+    {
+        var ids = new List<string>();
+        var expected = new List<string>();
+        var table = new ResidentPalette(ids);
+        var quickIds = new List<string>();
+        var fast = new ResidentPalette(quickIds);
+        string[] labels = { "rock", "水", "", "stone:top", "tree", "forest🌳", null, "olivine", "olive", "水:tree" };
+        int mixed = 0;
+        var random = new Random(71);
+        for (int i=0; i<1048576; i++)
+        {
+            var bottom = labels[random.Next(labels.Length)];
+            bool overlay = (i%4) != 0;
+            var top = labels[random.Next(labels.Length)];
+            string native = overlay ? bottom+":"+top : bottom;
+            string result = overlay ? table.Pair(bottom,top) : bottom;
+            if (result != native) throw new Exception("Combined tile mismatch");
+            if (!expected.Contains(native)) expected.Add(native);
+            int slot = table.ID(result);
+            if (slot != expected.IndexOf(native) || ids[slot] != native) throw new Exception("Palette order changed");
+            // Force index clashes, including identical labels reached
+            // through a compound ID or a single ID containing a colon.
+            int bucket = (i&3)==0 ? 0 : unchecked((i&7)*int.MaxValue);
+            if (fast.Resolve(bucket,bottom,overlay,top)!=slot ||
+                fast.Resolve(bucket,bottom,overlay,top)!=slot ||
+                quickIds.Count!=ids.Count || quickIds[slot]!=native)
+                throw new Exception("Direct tile lookup disagrees at "+i);
+            if (overlay) mixed++;
+        }
+        if (fast.Hits<1048576) throw new Exception("Direct cache did not reuse repeated keys");
+        if (expected.Count != ids.Count || table.Created > 100 || table.Created < 8)
+            throw new Exception("Need bounded string reuse");
+        for (int i=0; i<8000; i++)
+        {
+            string name = "many"+i;
+            int n = table.ID(table.Pair(name,"a"));
+            if (ids[n] != name+":a") throw new Exception("Unusual palette");
+        }
+        if (table.Created > 4096) throw new Exception("Unbounded overlay cache");
+        Console.WriteLine("PASS tile lookup mixed="+mixed+" distinct="+expected.Count+" cache="+table.Created);
+    }
+}

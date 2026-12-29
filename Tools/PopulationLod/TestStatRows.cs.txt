@@ -1,0 +1,88 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+
+namespace StatTests
+{
+    class BaseStatsContainer { internal string id; internal float value; }
+    class BaseStats
+    {
+        internal List<BaseStatsContainer> _stats_list=new List<BaseStatsContainer>();
+        internal Dictionary<string,BaseStatsContainer> _stats_dict=new Dictionary<string,BaseStatsContainer>();
+        internal void clear() { _stats_list.Clear(); _stats_dict.Clear(); }
+    }
+    public static class VerifyRows
+    {
+        static void Require(bool yes,string error)
+        {
+            if(!yes)throw new Exception(error);
+        }
+        static BaseStatsContainer Set(BaseStats stats,string key,float value)
+        {
+            if(stats._stats_dict.TryGetValue(key,out var existing))
+            {
+                existing.value=value;
+                return existing;
+            }
+            var entry=ResidentStatRows.Create(stats,key);
+            entry.id=key;
+            entry.value=value;
+            stats._stats_list.Add(entry);
+            stats._stats_dict.Add(key,entry);
+            return entry;
+        }
+        public static string Check()
+        {
+            var rng=new Random(4460);
+            var stats=new BaseStats();
+            var other=new BaseStats();
+            int hits=0;
+            string[] names=new string[128];
+            for(int i=0;i<names.Length;i++)names[i]="key"+i;
+            for(int tick=0;tick<4000;tick++)
+            {
+                var before=stats._stats_list.ToArray();
+                int count=rng.Next(10,125);
+                if(tick%3==0)count=60;
+                ResidentStatRows.Reset(stats,true);
+                Require(stats._stats_list.Count==0,"Reset missed");
+                other.clear();
+                for(int i=0;i<count;i++)
+                {
+                    var key=names[tick%9==0 ? (i+2)%128 : i];
+                    var extra=Set(other,key,-1);
+                    var row=Set(stats,key,i+tick);
+                    Require(row!=extra && row.id==key && row.value==tick+i,"Wrong row");
+                    if(i<before.Length && key==before[i].id && tick>0)
+                    {
+                        Require(row==before[i],"Allocated unchanged row");
+                        hits++;
+                    }
+                    else Require(Array.IndexOf(before,row)<0,"Reused for another stat");
+                    Require(stats._stats_list.Count==i+1 && stats._stats_dict[key]==row,"Order changed");
+                }
+                ResidentStatRows.Finish();
+            }
+            var held=stats._stats_list[0];
+            ResidentStatRows.Publish(stats);
+            ResidentStatRows.Reset(stats,true);
+            Require(Set(stats,held.id,-100)!=held && held.value>=0,"Observed row was reused");
+            ResidentStatRows.Finish();
+            var owner=new BaseStats();
+            var prev=Set(owner,"strength",10);
+            ResidentStatRows.Reset(owner,false);
+            Require(Set(owner,"strength",11)!=prev,"Disabled path used recycled row");
+            ResidentStatRows.Finish();
+            var third=new BaseStats();
+            var nested=new BaseStats();
+            var old=Set(third,"speed",7);
+            ResidentStatRows.Reset(third,true);
+            ResidentStatRows.Reset(nested,true);
+            Require(Set(nested,"speed",1)!=old,"Nested invocation stole a row");
+            ResidentStatRows.Finish();
+            ResidentStatRows.Finish();
+            Require(Set(third,"speed",9)!=old,"Exited invocation leaked");
+            return "PASS "+hits+" unchanged stat rows, reorder, cross-owner, published and nested cases";
+        }
+    }
+}

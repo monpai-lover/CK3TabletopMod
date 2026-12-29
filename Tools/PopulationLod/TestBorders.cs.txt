@@ -1,0 +1,240 @@
+using System;
+using System.Linq;
+using System.Collections.Generic;
+using BorderTests;
+namespace BorderTests
+{
+    class Kingdom
+    {
+        public City capital;
+        public int Rebuilds;
+        public bool hasCapital(){return capital!=null;}
+        public void calculateNeighbourCities(){Rebuilds++;}
+    }
+    class TileZone { public TileZone[] neighbours_all=Array.Empty<TileZone>(); public City city; public Cell centerTile=new Cell(); }
+    class Cell { public (int x,int y) pos=(0,0); }
+    static class Toolbox { public static int SquaredDistVec2(){return 0;} }
+    class City
+    {
+        public Kingdom kingdom;
+        public List<TileZone> zones=new List<TileZone>();
+        public Cell getTile(){ return null; }
+        public sealed class Counter : IEqualityComparer<TileZone>
+        {
+            internal int Calls;
+            public bool Equals(TileZone a,TileZone b){return ReferenceEquals(a,b);}
+            public int GetHashCode(TileZone item){Calls++;return item.GetHashCode();}
+        }
+        public readonly Counter hash=new Counter();
+        public readonly HashSet<TileZone> neighbour_zones,border_zones;
+        public City()
+        {
+            neighbour_zones=new HashSet<TileZone>(hash);
+            border_zones=new HashSet<TileZone>(hash);
+        }
+        public void recalculateNeighbourZones()
+        {
+            border_zones.Clear();
+            neighbour_zones.Clear();
+            for(int i=0;i<zones.Count;i++)
+            {
+                var z=zones[i];
+                foreach(var n in z.neighbours_all)
+                {
+                    if(n.city==this)continue;
+                    border_zones.Add(z);
+                    neighbour_zones.Add(n);
+                }
+            }
+        }
+        public HashSet<City> neighbours_cities=new HashSet<City>();
+        public HashSet<City> neighbours_cities_kingdom=new HashSet<City>();
+        public HashSet<Kingdom> neighbours_kingdoms=new HashSet<Kingdom>();
+        public void recalculateNeighbourCities()
+        {
+            neighbours_cities.Clear();neighbours_cities_kingdom.Clear();neighbours_kingdoms.Clear();
+            foreach(var edge in neighbour_zones)
+            {
+                var other=edge.city;
+                if(other==null || this==other)continue;
+                neighbours_cities.Add(other);
+                if(other.kingdom==kingdom)neighbours_cities_kingdom.Add(other);
+                else neighbours_kingdoms.Add(other.kingdom);
+            }
+        }
+        public bool isConnectedToCapital(){return false;}
+        public void Dispose(){}
+    }
+    class HarmonyPatch : Attribute { public HarmonyPatch(Type type,string name){} }
+    static class Config { public static bool worldLoading=false; }
+    static class CK3NativeEngine { public static bool IsActive=false; }
+    static class ResidentWorld { public static bool Enabled=true; }
+    static class ResidentGrid { public static bool Unmodified(Type type,string name){return true;} }
+    public class BorderCheck
+    {
+
+        static bool Reference(City source,City target)
+        {
+            var seen=new HashSet<City>();
+            var current=new HashSet<City>();
+            var next=new HashSet<City>(source.neighbours_cities_kingdom);
+            for(int distance=1; distance<=31 && next.Count>0; distance++)
+            {
+                current.UnionWith(next);
+                next.Clear();
+                foreach(var node in current)
+                {
+                    if(node==target)return true;
+                    seen.Add(node);
+                    foreach(var other in node.neighbours_cities_kingdom)
+                        if(!seen.Contains(other))next.Add(other);
+                }
+            }
+            return false;
+        }
+
+        static void Links()
+        {
+            var realm=new Kingdom();
+            var v=Enumerable.Range(0,68).Select(i=>new City {kingdom=realm}).ToArray();
+            for(int i=1;i<v.Length;i++)v[i-1].neighbours_cities_kingdom.Add(v[i]);
+            bool connected=true;
+            if(ResidentBorders.Links.Prefix(v[0],ref connected) || connected || realm.Rebuilds!=0)
+                throw new Exception("Capital absent");
+            realm.capital=v[0];
+            if(ResidentBorders.Links.Walk(v[0],v[0]) || !ResidentBorders.Links.Walk(v[0],v[31]) ||
+                ResidentBorders.Links.Walk(v[0],v[32]))throw new Exception("Depth");
+            v[6].neighbours_cities_kingdom.Add(v[0]);
+            if(!ResidentBorders.Links.Walk(v[0],v[0])) throw new Exception("Cycle");
+            v[6].neighbour_zones.Add(new TileZone{city=v[0]});
+            if(ResidentBorders.Links.Prefix(v[6],ref connected) || !connected || realm.Rebuilds!=1)
+                throw new Exception("Lost rebuild");
+            int checks=0;
+            var rng=new Random(1782);
+            for(int round=0;round<480;round++)
+            {
+                foreach(var node in v)
+                {
+                    var edges=node.neighbours_cities_kingdom;
+                    edges.Clear();
+                    int deg=rng.Next(round%8+1);
+                    for(int j=0;j<deg;j++)edges.Add(v[rng.Next(v.Length)]);
+                }
+                var source=v[rng.Next(v.Length)];
+                foreach(var target in v)
+                {
+                    if(ResidentBorders.Links.Walk(source,target)!=Reference(source,target))
+                        throw new Exception("Directed graph "+round);
+                    checks++;
+                }
+            }
+            Config.worldLoading=true;
+            if(!ResidentBorders.Links.Prefix(v[1],ref connected))throw new Exception("Missing load guard");
+            Config.worldLoading=false;
+            ResidentBorders.Clear();
+            Console.WriteLine("PASS {0} capital checks, asymmetric links, depth, cycles and rebuilds",checks);
+        }
+
+        static bool BuildPerimeter(City city)
+        {
+            return !ResidentBorders.Perimeter.Prefix(city);
+        }
+
+        static void Perimeter()
+        {
+            var random=new Random(95809);
+            var c=new City();
+            var other=new City();
+            var map=Enumerable.Range(0,172).Select(i=>new TileZone{city=i<96 ? c : other}).ToArray();
+            for(int i=0;i<96;i++)
+            {
+                var z=map[i];
+                z.neighbours_all=Enumerable.Range(0,8).Select(j=>map[(i+j*11)%map.Length]).ToArray();
+                c.zones.Add(z);
+            }
+            ResidentBorders.Clear();
+            int checks=0,hits=0;
+            for(int step=0;step<12000;step++)
+            {
+                if(step%37==0)c.zones.Reverse();
+                if(step%11==0)
+                {
+                    var t=map[random.Next(map.Length)];
+                    t.city=step%3==0 ? null : (t.city==c?other:c);
+                }
+                if(step%79==0)map[random.Next(96)].neighbours_all[random.Next(8)]=map[random.Next(map.Length)];
+                if(step%111==0)c.border_zones.Clear();
+                if(step%83==0)c.neighbour_zones.Add(map[0]);
+                if(step%53==0 && c.neighbour_zones.Count>1)
+                {
+                    var k=c.neighbour_zones.First();
+                    var a=c.neighbour_zones.Last();
+                    c.neighbour_zones.Remove(k);
+                    c.neighbour_zones.Remove(a);
+                    c.neighbour_zones.Add(k);
+                    c.neighbour_zones.Add(a);
+                }
+                if(step%13==0)ResidentBorders.Clear();
+                c.hash.Calls=0;
+                if(!BuildPerimeter(c))c.recalculateNeighbourZones();
+                if(c.hash.Calls==0)hits++;
+                var inner=c.border_zones.ToArray();
+                var outer=c.neighbour_zones.ToArray();
+                c.recalculateNeighbourZones();
+                if(!inner.SequenceEqual(c.border_zones) || !outer.SequenceEqual(c.neighbour_zones))
+                    throw new Exception("Zone membership/order changed at "+step);
+                checks++;
+            }
+            if(hits<7000)throw new Exception("Unchanged borders still reinserted into the sets: reused "+hits);
+            Config.worldLoading=true;
+            if(BuildPerimeter(c))throw new Exception("Load guard");
+            Config.worldLoading=false;
+            ResidentBorders.Clear();
+            Console.WriteLine("PASS {0} live perimeters with direct edits, ownership changes and reordering, {1} without rehash",checks,hits);
+        }
+
+        public static void Check()
+        {
+            Perimeter();
+            var rng=new Random(831);
+            var realms=Enumerable.Range(0,6).Select(i=>i==0?null:new Kingdom()).ToArray();
+            var cities=Enumerable.Range(0,21).Select(i=>i==0?null:new City{kingdom=realms[i%realms.Length]}).ToArray();
+            var zones=Enumerable.Range(0,184).Select(i=>new TileZone{city=cities[i%cities.Length]}).ToArray();
+            var owner=cities[1];
+            foreach(var z in zones.Take(96))owner.neighbour_zones.Add(z);
+            int checks=0;
+            for(int frame=0;frame<22000;frame++)
+            {
+                if(frame%7==1)zones[rng.Next(zones.Length)].city=cities[rng.Next(cities.Length)];
+                if(frame%11==0)cities[rng.Next(1,cities.Length)].kingdom=realms[rng.Next(realms.Length)];
+                if(frame%13==2)
+                {
+                    var z=zones[rng.Next(zones.Length)];
+                    if(!owner.neighbour_zones.Remove(z))owner.neighbour_zones.Add(z);
+                    owner.neighbour_zones.Add(zones[rng.Next(zones.Length)]);
+                }
+                if(frame%47==0)owner.neighbours_kingdoms.Clear();
+                if(frame%131==0)
+                {
+                    if(owner.neighbours_cities.Count!=0)owner.neighbours_cities.Remove(owner.neighbours_cities.First());
+                    owner.neighbours_cities.Add(owner);
+                }
+                if(frame%333==3)ResidentBorders.Clear();
+                bool native=ResidentBorders.Prefix(owner);
+                if(native)owner.recalculateNeighbourCities();
+                var a=owner.neighbours_cities.ToArray();
+                var b=owner.neighbours_cities_kingdom.ToArray();
+                var k=owner.neighbours_kingdoms.ToArray();
+                owner.recalculateNeighbourCities();
+                if(!a.SequenceEqual(owner.neighbours_cities) || !b.SequenceEqual(owner.neighbours_cities_kingdom) ||
+                    !k.SequenceEqual(owner.neighbours_kingdoms)) throw new Exception("Changed neighbours "+frame);
+                if(!native)checks++;
+            }
+            if(checks<20000)throw new Exception("No optimized path");
+            Links();
+            Config.worldLoading=true;
+            if(!ResidentBorders.Prefix(owner))throw new Exception("Load guard");
+            Console.WriteLine("PASS {0} comparisons, ordered borders, ownership and direct modifications",checks);
+        }
+    }
+}

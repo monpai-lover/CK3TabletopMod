@@ -944,7 +944,7 @@ namespace CK3TabletopMod
             _slowTickDirty = true;
             StateVersion++;
             if (PaperMapRenderer.Instance != null) PaperMapRenderer.Instance.ForcePoliticalRefresh();
-            if (CK3MapNameRenderer.Instance != null) CK3MapNameRenderer.Instance.MarkDirty();
+            if (CK3MapNameRenderer.Instance != null) CK3MapNameRenderer.Instance.MarkInstitutionsDirty();
         }
 
         /// <summary>
@@ -1288,7 +1288,7 @@ namespace CK3TabletopMod
                     ApplyPrimaryTitleInternal(k, info, pTier, pIdx, pt);
                     StateVersion++;
                     FlushToMapStats();
-                    if (CK3MapNameRenderer.Instance != null) CK3MapNameRenderer.Instance.MarkDirty();
+                    if (CK3MapNameRenderer.Instance != null) CK3MapNameRenderer.Instance.MarkInstitutionsDirty();
                     if (PaperMapRenderer.Instance != null) PaperMapRenderer.Instance.ForcePoliticalRefresh();
                     msg = L(string.Format("✓ 国名已同步为主头衔：{0}", pt.Display), string.Format("Synced realm name to {0}", pt.Display));
                     return true;
@@ -1466,7 +1466,7 @@ namespace CK3TabletopMod
             }
             StateVersion++;
             FlushToMapStats();
-            if (CK3MapNameRenderer.Instance != null) CK3MapNameRenderer.Instance.MarkDirty();
+            if (CK3MapNameRenderer.Instance != null) CK3MapNameRenderer.Instance.MarkInstitutionsDirty();
             return true;
         }
 
@@ -1964,7 +1964,7 @@ namespace CK3TabletopMod
 
             StateVersion++;
             FlushToMapStats();
-            if (CK3MapNameRenderer.Instance != null) CK3MapNameRenderer.Instance.MarkDirty();
+            if (CK3MapNameRenderer.Instance != null) CK3MapNameRenderer.Instance.MarkInstitutionsDirty();
             msg = L(string.Format("★ {0} 成功创立【{1}】！（天命 +{2}）", k.name, t.Display, rewardM),
                     string.Format("★ {0} created {1}! (+{2} Mandate)", k.name, t.Display, rewardM));
             return true;
@@ -2030,7 +2030,7 @@ namespace CK3TabletopMod
 
             StateVersion++;
             FlushToMapStats();
-            if (CK3MapNameRenderer.Instance != null) CK3MapNameRenderer.Instance.MarkDirty();
+            if (CK3MapNameRenderer.Instance != null) CK3MapNameRenderer.Instance.MarkInstitutionsDirty();
             msg = L(string.Format("⚔ {0} 篡夺了【{1}】！（天命 +{2}，原主 -15）", k.name, t.Display, rewardM),
                     string.Format("⚔ {0} usurped {1}! (+{2} Mandate)", k.name, t.Display, rewardM));
             return true;
@@ -2056,7 +2056,7 @@ namespace CK3TabletopMod
             ApplyPrimaryTitleInternal(k, info, tier, idx, t);
             StateVersion++;
             FlushToMapStats();
-            if (CK3MapNameRenderer.Instance != null) CK3MapNameRenderer.Instance.MarkDirty();
+            if (CK3MapNameRenderer.Instance != null) CK3MapNameRenderer.Instance.MarkInstitutionsDirty();
             if (PaperMapRenderer.Instance != null) PaperMapRenderer.Instance.ForcePoliticalRefresh();
             msg = L(string.Format("★ {0} 已切换主要头衔为【{1}】！", k.name, t.Display),
                     string.Format("★ Switched Primary Title to {0}!", t.Display));
@@ -2503,7 +2503,7 @@ namespace CK3TabletopMod
             StateVersion++;
             MapModeBridge.ClearHover();
             if (PaperMapRenderer.Instance != null) PaperMapRenderer.Instance.ForcePoliticalRefresh();
-            if (CK3MapNameRenderer.Instance != null) CK3MapNameRenderer.Instance.MarkDirty();
+            if (CK3MapNameRenderer.Instance != null) CK3MapNameRenderer.Instance.MarkInstitutionsDirty();
         }
 
         public static void CycleDeJureMode()
@@ -3419,7 +3419,7 @@ namespace CK3TabletopMod
                 SyncAllCityNamesWithCounties();
             }
 
-            // 5. Yearly de jure drift & staggered 6-frame yearly subsystem ticks (eliminates 100-300ms annual spikes!)
+            // 5. Yearly de jure drift and staggered yearly subsystem ticks.
             int year = curYear;
             int dy = 0;
             if (_lastYear < 0) _lastYear = year;
@@ -3458,74 +3458,66 @@ namespace CK3TabletopMod
             _lastSlowTickStateVersion = StateVersion;
         }
 
-        /// <summary>
-        /// Executes 1 of 6 staggered yearly stages per frame from CK3InstitutionRuntime.Update(),
-        /// smoothing the 12 annual simulation &amp; snapshot tasks across 6 frames with zero stutter spikes.
-        /// </summary>
+        // Preserve the six existing stage boundaries on small maps. On large
+        // maps, process one subsystem at a time in the very same order.
+        internal static bool YearInProgress { get { return _pendingYearlyStage > 0; } }
         public static void StepPendingYearlyStage()
         {
             if (_pendingYearlyStage <= 0 || !_ready || !TabletopConfig.EnableInstitutions) return;
             if (SmoothLoader.isLoading() || World.world == null || World.world.kingdoms == null) return;
 
-            int stage = _pendingYearlyStage;
-            try
+            do
             {
-                switch (stage)
+                int stage = _pendingYearlyStage++;
+                try { AdvanceYear(stage); }
+                catch (Exception ex)
                 {
-                    case 1:
-                    {
-                        int dy = _pendingYearlyDelta > 0 ? _pendingYearlyDelta : 1;
-                        _pendingYearlyDelta = 0;
-                        for (int i = 0; i < Counties.Count; i++) if (Counties[i].HolderId != 0L) Counties[i].HoldYears += dy;
-                        for (int i = 0; i < Marquessates.Count; i++) if (Marquessates[i].HolderId != 0L) Marquessates[i].HoldYears += dy;
-                        for (int i = 0; i < Kingdoms.Count; i++) if (Kingdoms[i].HolderId != 0L) Kingdoms[i].HoldYears += dy;
-                        for (int i = 0; i < Empires.Count; i++) if (Empires[i].HolderId != 0L) Empires[i].HoldYears += dy;
-                        for (int i = 0; i < Hegemonies.Count; i++) if (Hegemonies[i].HolderId != 0L) Hegemonies[i].HoldYears += dy;
-                        if (AdvanceDrift(dy))
-                        {
-                            RefreshDisplayNames();
-                            StateVersion++;
-                        }
-                        CK3TributarySystem.YearlyTick();
-                        break;
-                    }
-                    case 2:
-                        CK3PersonalDiplomacySystem.YearlyTick();
-                        CK3UprisingEventSystem.YearlyTick();
-                        break;
-                    case 3:
-                        CK3WarSystem.YearlyTick();
-                        CK3DecreeSystem.YearlyTick();
-                        break;
-                    case 4:
-                        CK3CourtDramaSystem.YearlyTick();
-                        CK3GrandStrategyExtras.YearlyTick();
-                        break;
-                    case 5:
-                        CK3KingdomArchive.SnapshotAllRealms();
-                        CK3HistoryBookSystem.SampleCurrentYear(false);
-                        CK3DynastySystem.YearlyTick();
-                        CK3WanguoMetaSystem.YearlyTick();
-                        CK3NationalFlagSystem.YearlySyncFlagHistory();
-                        break;
-                    case 6:
-                        CK3MapReplaySystem.CaptureSnapshotNow(false);
-                        CK3NationWikiSystem.SnapshotActiveWars();
-                        break;
+                    Debug.LogWarning("[CK3TabletopMod] Yearly stage " + stage + " warning: " + ex.Message);
                 }
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning("[CK3TabletopMod] Yearly stage " + stage + " warning: " + ex.Message);
-            }
+                if (stage == 15)
+                {
+                    _pendingYearlyStage = _pendingYearlyDelta > 0 ? 1 : 0;
+                    break;
+                }
+                if (ResidentWorld.Enabled || stage == 2 || stage == 4 || stage == 6 || stage == 8 || stage == 13)
+                    break;
+            } while (true);
+        }
 
-            if (stage >= 6)
+        private static void AdvanceYear(int stage)
+        {
+            switch (stage)
             {
-                _pendingYearlyStage = _pendingYearlyDelta > 0 ? 1 : 0;
-            }
-            else
-            {
-                _pendingYearlyStage = stage + 1;
+                case 1:
+                {
+                    int dy = _pendingYearlyDelta > 0 ? _pendingYearlyDelta : 1;
+                    _pendingYearlyDelta = 0;
+                    for (int i = 0; i < Counties.Count; i++) if (Counties[i].HolderId != 0L) Counties[i].HoldYears += dy;
+                    for (int i = 0; i < Marquessates.Count; i++) if (Marquessates[i].HolderId != 0L) Marquessates[i].HoldYears += dy;
+                    for (int i = 0; i < Kingdoms.Count; i++) if (Kingdoms[i].HolderId != 0L) Kingdoms[i].HoldYears += dy;
+                    for (int i = 0; i < Empires.Count; i++) if (Empires[i].HolderId != 0L) Empires[i].HoldYears += dy;
+                    for (int i = 0; i < Hegemonies.Count; i++) if (Hegemonies[i].HolderId != 0L) Hegemonies[i].HoldYears += dy;
+                    if (AdvanceDrift(dy))
+                    {
+                        RefreshDisplayNames();
+                        StateVersion++;
+                    }
+                    break;
+                }
+                case 2: CK3TributarySystem.YearlyTick(); break;
+                case 3: CK3PersonalDiplomacySystem.YearlyTick(); break;
+                case 4: CK3UprisingEventSystem.YearlyTick(); break;
+                case 5: CK3WarSystem.YearlyTick(); break;
+                case 6: CK3DecreeSystem.YearlyTick(); break;
+                case 7: CK3CourtDramaSystem.YearlyTick(); break;
+                case 8: CK3GrandStrategyExtras.YearlyTick(); break;
+                case 9: CK3KingdomArchive.SnapshotAllRealms(); break;
+                case 10: CK3HistoryBookSystem.SampleCurrentYear(false); break;
+                case 11: CK3DynastySystem.YearlyTick(); break;
+                case 12: CK3WanguoMetaSystem.YearlyTick(); break;
+                case 13: CK3NationalFlagSystem.YearlySyncFlagHistory(); break;
+                case 14: CK3MapReplaySystem.CaptureSnapshotNow(false); break;
+                case 15: CK3NationWikiSystem.SnapshotActiveWars(); break;
             }
         }
 
@@ -4528,7 +4520,7 @@ namespace CK3TabletopMod
             if (oldGov >= 0 && oldGov != gov) LogGovReform(k.name, oldGov, gov);
             StateVersion++;
             if (PaperMapRenderer.Instance != null) PaperMapRenderer.Instance.ForcePoliticalRefresh();
-            if (CK3MapNameRenderer.Instance != null) CK3MapNameRenderer.Instance.MarkDirty();
+            if (CK3MapNameRenderer.Instance != null) CK3MapNameRenderer.Instance.MarkInstitutionsDirty();
         }
 
         public static void GodRestoreAutoGov(Kingdom k)
@@ -4548,7 +4540,7 @@ namespace CK3TabletopMod
             }
             StateVersion++;
             if (PaperMapRenderer.Instance != null) PaperMapRenderer.Instance.ForcePoliticalRefresh();
-            if (CK3MapNameRenderer.Instance != null) CK3MapNameRenderer.Instance.MarkDirty();
+            if (CK3MapNameRenderer.Instance != null) CK3MapNameRenderer.Instance.MarkInstitutionsDirty();
         }
 
         public static void GodSetCrownAuthority(Kingdom k, int auth)
@@ -4878,7 +4870,7 @@ namespace CK3TabletopMod
     }
 
     /// <summary>
-    /// Runtime host: world init, 2.5s slow tick, 6-frame staggered yearly execution and native hook registration.
+    /// Runtime host for world init, the 2.5s slow tick, yearly execution and native hooks.
     /// </summary>
     public class CK3InstitutionRuntime : MonoBehaviour
     {
@@ -4887,6 +4879,7 @@ namespace CK3TabletopMod
         private const float SlowTickInterval = 2.5f;
         private float _timer;
         private float _hookRetry;
+        private int _annualWait, _periodicWait;
 
         private void Awake()
         {
@@ -4921,11 +4914,11 @@ namespace CK3TabletopMod
                 CK3MapReplaySystem.UpdateReplayTick(Time.unscaledDeltaTime);
             }
 
-            // Advance at most 1 staggered yearly stage per frame (6 frames total per year)
-            CK3InstitutionSystem.StepPendingYearlyStage();
+            if (CK3InstitutionSystem.YearInProgress && ResidentSchedule.Take(ref _annualWait, 2))
+                CK3InstitutionSystem.StepPendingYearlyStage();
 
             _timer += Time.unscaledDeltaTime;
-            if (_timer >= SlowTickInterval)
+            if (_timer >= SlowTickInterval && ResidentSchedule.Take(ref _periodicWait, 4))
             {
                 _timer = 0.0f;
                 CK3InstitutionSystem.SlowTick();

@@ -42,6 +42,9 @@ namespace CK3TabletopMod
     {
         public int ConfigVersion = 8;
         public bool Enabled = true;
+        public bool PopulationLod = true;
+        public bool PopulationPacing = true;
+        public bool PopulationFastSave = true;
         public TabletopTheme Theme = TabletopTheme.EastAsianTGP;
         public TabletopDisplayMode DisplayMode = TabletopDisplayMode.Always3D;
 
@@ -837,6 +840,30 @@ namespace CK3TabletopMod
         public static void OnNmlEnabledChanged(bool value)
         {
             Enabled = value;
+        }
+
+        public static void OnNmlPopulationLodChanged(bool value)
+        {
+            // ResidentWorld latches this once per world. A running save always
+            // writes its complete population, even after the switch is changed.
+            if (_current.PopulationLod == value) return;
+            _current.PopulationLod = value;
+            SaveAndNotify();
+        }
+
+        public static void OnNmlPopulationFastSaveChanged(bool value)
+        {
+            if (_current.PopulationFastSave == value) return;
+            _current.PopulationFastSave = value;
+            SaveAndNotify();
+        }
+
+        public static void OnNmlPopulationPacingChanged(bool value)
+        {
+            if (_current.PopulationPacing == value) return;
+            _current.PopulationPacing = value;
+            if (!value) ResidentPacing.Release();
+            SaveAndNotify();
         }
 
         public static void OnNmlThemeChanged(int index)

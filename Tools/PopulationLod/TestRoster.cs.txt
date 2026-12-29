@@ -1,0 +1,61 @@
+using System;
+using System.Collections.Generic;
+
+namespace CK3TabletopMod
+{
+    internal sealed class ActorData
+    {
+        internal long id, cityID, lover=-1;
+        internal int health=100;
+        internal double died_time=0;
+    }
+    internal static partial class ResidentWorld
+    {
+        const int ScoutLimit=96;
+        static int Target(int n,int total,int cities) { return 3; }
+    }
+
+    public static class RosterCheck
+    {
+        public static string Check()
+        {
+            var kept=new List<ActorData>(2097152);
+            for(int i=0;i<102500;i++)kept.Add(new ActorData{id=i});
+            var before=kept[2499];
+            ResidentWorld.KeepNative(kept,2500);
+            if(kept.Count!=2500 || kept[2499]!=before || kept.Capacity>5000)
+                throw new Exception("Loaded roster still holds "+kept.Capacity+" references");
+            for(int i=0;i<kept.Count;i++)if(kept[i].id!=i)throw new Exception("Order");
+            int allocated=kept.Capacity;
+            ResidentWorld.KeepNative(kept,2499);
+            if(kept.Capacity!=allocated || kept.Count!=2499)throw new Exception("Small roster resized");
+            ResidentWorld.KeepNative(kept,0);
+            if(kept.Count!=0)throw new Exception("Empty roster");
+            int checkedIds=0;
+            for (int run=0;run<24;run++)
+            {
+                var sizes = new Dictionary<long,int> { [-1]=200,[1]=60,[2]=9,[3]=60,[4]=65 };
+                var list=new List<ActorData>();
+                foreach (var pair in sizes)
+                    for (int j=0;j<pair.Value;j++)
+                        list.Add(new ActorData{id=pair.Key*1000+1000+j,cityID=pair.Key});
+                var keep = new HashSet<long>();
+                for(int i=0;i<run;i++)keep.Add(2000+i);
+                keep.Add(4001);
+                keep.Add(4004);
+                var lead=list.Find(a=>a.id==5000);
+                var partner=list.Find(a=>a.id==5001);
+                lead.lover=partner.id;
+                partner.lover=lead.id;
+                ResidentWorld.CompleteRoster(list,sizes,keep,1000000);
+                int count(long city) { return list.FindAll(a=>a.cityID==city && keep.Contains(a.id)).Count; }
+                if(count(-1)!=48 || count(1)!=Math.Max(3,run+1) || count(2)!=9 ||
+                    count(3)!=3 || count(4)!=3 || !keep.Contains(5000) || !keep.Contains(5001))
+                    throw new Exception("Incorrect initial roster #"+run);
+                for(int i=0;i<run;i++)if(!keep.Contains(2000+i))throw new Exception("Discarded protected citizen");
+                checkedIds+=list.Count;
+            }
+            return "PASS "+checkedIds+" roster checks, protected, married, small towns and independent groups";
+        }
+    }
+}

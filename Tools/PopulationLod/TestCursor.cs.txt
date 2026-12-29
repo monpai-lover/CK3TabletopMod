@@ -1,0 +1,51 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using CK3TabletopMod;
+
+public static class CursorTests
+{
+    class Part {}
+    sealed class Derived:Part {}
+    static int Compare(HashSet<Derived> data,int depth)
+    {
+        var it=ResidentCursor<Derived>.Open(data);
+        IEnumerator<Part> cursor=it;
+        int count=0;
+        using(cursor)
+        {
+            foreach(Part entry in data)
+            {
+                if(!cursor.MoveNext() || !ReferenceEquals(cursor.Current,entry))throw new Exception("Order");
+                if(depth>0 && count==1)count+=Compare(data,depth-1);
+                count++;
+            }
+            if(cursor.MoveNext())throw new Exception("Length");
+        }
+        return count;
+    }
+    public static string Check()
+    {
+        var data=new HashSet<Derived>{null};
+        for(int i=0;i<128;i++) data.Add(new Derived());
+        int count=Compare(data,7);
+        bool failed=false;
+        using(var it=ResidentCursor<Derived>.Open(data))
+        {
+            it.MoveNext();
+            data.Add(new Derived());
+            try {it.MoveNext();} catch(InvalidOperationException) {failed=true;}
+        }
+        if (!failed)throw new Exception("Mutation must be detected");
+        var row=ResidentCursor<Derived>.Open(data);
+        using(row){row.MoveNext();}
+        using(var second=ResidentCursor<Derived>.Open(data))
+            if(!ReferenceEquals(row,second))throw new Exception("Did not reuse");
+        for(int i=0;i<10;i++)count+=Compare(data,0);
+        long before=GC.GetAllocatedBytesForCurrentThread();
+        for(int i=0;i<25000;i++)count+=Compare(data,0);
+        long bytes=GC.GetAllocatedBytesForCurrentThread()-before;
+        if(bytes>128)throw new Exception("Cursor allocation: "+bytes);
+        return "PASS "+count+" ordered handles, no boxing, nested loops, mutation, early exit, "+bytes+" B";
+    }
+}

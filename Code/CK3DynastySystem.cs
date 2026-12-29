@@ -121,7 +121,7 @@ namespace CK3TabletopMod
     /// - Tracks full generational trees, monarch reigns, visual appearance fingerprints (for dead/reloaded grayscale portraits),
     ///   cross-house marriages, renown tiers, and extinct houses forever in map_stats.custom_data["ck3_dynasty_v1"].
     /// </summary>
-    public static class CK3DynastySystem
+    public static partial class CK3DynastySystem
     {
         // Role bitmask constants
         public const int RoleKing = 1;
@@ -825,7 +825,7 @@ namespace CK3TabletopMod
                         Kingdom k = FindKingdomForClan(cl);
                         int style = GetOrAssignCultureNamingStyle(cult, k);
 
-                        if (!cl.data.custom_name && (IsAsciiGibberish(cl.name) || IsMismatchedHuaxiaName(cl.name, style)))
+                        if (!cl.data.custom_name && !HousesById.ContainsKey(cl.id) && !KinNames.Trusted(cl.name))
                         {
                             string spId = (cl.units != null && cl.units.Count > 0 && cl.units[0] != null && cl.units[0].asset != null)
                                 ? cl.units[0].asset.id : "human";
@@ -862,7 +862,7 @@ namespace CK3TabletopMod
                 // 3. Ensure every living city leader (小领主/县伯) has a real Clan + DynastyHouseRecord
                 SyncAllCityLeadersHaveClans(curYear, recordEvents: false);
 
-                // 4. Also smooth-migrate living kings/city leaders who may have ASCII names without a clan
+                // 4. Refresh rulers without renaming imported people based on their alphabet.
                 if (World.world.kingdoms != null && World.world.kingdoms.list != null)
                 {
                     List<Kingdom> ks = World.world.kingdoms.list;
@@ -882,12 +882,8 @@ namespace CK3TabletopMod
                                     UpsertMemberFromLiveActor(king, h, curYear);
                                 }
                             }
-                            else if (king.data != null && !king.data.custom_name && IsAsciiGibberish(king.getName()))
-                            {
-                                int st = GetOrAssignCultureNamingStyle(king.culture, k);
-                                string nm = GenerateUnitName(st, string.Empty, king.data.sex, king.id, true);
-                                if (!string.IsNullOrEmpty(nm)) king.setName(nm, pTrack: false);
-                            }
+                            else if (king.data != null && !king.data.custom_name && string.IsNullOrEmpty(king.data.name))
+                                king.getName();
                         }
                     }
                 }
@@ -2035,7 +2031,7 @@ namespace CK3TabletopMod
             {
                 HouseId = matchedClanId > 0L ? matchedClanId : -Math.Max(1L, family.id),
                 Name = famName,
-                Surname = StripHouseSuffix(famName),
+                Surname = string.Empty, // Household captions do not establish personal surnames.
                 NamingStyle = style,
                 CultureId = sampleCult != null ? sampleCult.id : -1L,
                 CultureName = (sampleCult != null && !string.IsNullOrEmpty(sampleCult.name)) ? sampleCult.name : GetNamingStyleLabelZh(style),
@@ -2305,6 +2301,11 @@ namespace CK3TabletopMod
                     Clan cl = World.world.clans.get(pRec.HouseId);
                     if (cl != null && cl.isAlive()) return cl;
                 }
+                if (CK3KinRegister.Lookup(pid, out var parent) != CK3KinRegister.Source.Unknown && parent.Clan > 0)
+                {
+                    var cl = World.world.clans.get(parent.Clan);
+                    if (cl != null && cl.isAlive()) return cl;
+                }
             }
             return null;
         }
@@ -2324,7 +2325,7 @@ namespace CK3TabletopMod
                 Generation = 1,
                 IsFemale = actor.data.sex == ActorSex.Female,
                 IsDead = !actor.isAlive() || actor.isRekt(),
-                BirthYear = Math.Max(1, curYear - Math.Max(0, age)),
+                BirthYear = CK3KinRegister.BirthYear(actor.id, actor.data.created_time, actor.data.age_overgrowth),
                 DeathYear = 0,
                 FinalAge = age,
                 Kills = actor.data.kills,
@@ -2475,7 +2476,7 @@ namespace CK3TabletopMod
 
                     if (pType == MetaType.Clan)
                     {
-                        string preferredSurname = ExtractSurnameFromActorName(pActor.getName(), style);
+                        string preferredSurname = ForFounder(pActor, ref style);
                         string hn = PickUniqueHouseName(style, seed, preferredSurname, speciesId);
                         if (!string.IsNullOrEmpty(hn))
                         {
@@ -2499,9 +2500,11 @@ namespace CK3TabletopMod
 
                     // MetaType.Unit
                     ActorSex sex = pSex != ActorSex.None ? pSex : (pActor.data != null ? pActor.data.sex : ActorSex.Male);
-                    string surname = ResolveInheritedSurname(pActor, ref style);
-                    bool isNoble = !string.IsNullOrEmpty(surname) || pActor.isKing() || pActor.hasClan();
-                    string unitName = GenerateUnitName(style, surname, sex, seed, isNoble, speciesId);
+                    if (pActor.data == null || pActor.data.custom_name) return true;
+                    bool isNoble = pActor.isKing() || pActor.hasClan();
+                    bool commit = string.IsNullOrEmpty(pActor.data.name) && World.world?.map_stats != null &&
+                        pSeed == unchecked(World.world.map_stats.life_dna + pActor.id * 543);
+                    string unitName = NameFor(pActor.data, pActor.clan?.id ?? -1, style, sex, seed, isNoble, speciesId, commit);
                     if (!string.IsNullOrEmpty(unitName))
                     {
                         __result = unitName;
@@ -2577,9 +2580,9 @@ namespace CK3TabletopMod
                     Culture cult = __result.getClanCulture() ?? pFounder.culture;
                     int style = GetOrAssignCultureNamingStyle(cult, pFounder.kingdom);
 
-                    if (__result.data != null && !__result.data.custom_name && IsAsciiGibberish(__result.name))
+                    if (__result.data != null && !__result.data.custom_name && !KinNames.Trusted(__result.name))
                     {
-                        string pref = ExtractSurnameFromActorName(pFounder.getName(), style);
+                        string pref = ForFounder(pFounder, ref style);
                         string hn = PickUniqueHouseName(style, __result.id, pref);
                         if (!string.IsNullOrEmpty(hn))
                         {
@@ -2643,7 +2646,11 @@ namespace CK3TabletopMod
         {
             public static void Postfix(Actor __instance, Clan pObject)
             {
-                if (!TabletopConfig.Enabled || __instance == null || pObject == null || !__instance.isSapient()) return;
+                // ActorManager.finalizeActor attaches the clan before kingdom,
+                // culture and stats exist. OnWorldReadySync visits these once loaded.
+                if (!TabletopConfig.Enabled || __instance == null || pObject == null ||
+                    __instance.kingdom == null || !__instance.isSapient() ||
+                    (deliveryDepth > 0 && __instance.data?.parent_id_1 >= 0 && __instance.data.created_time == World.world.getCurWorldTime())) return;
                 try
                 {
                     EnsureLoaded();
@@ -3037,8 +3044,14 @@ namespace CK3TabletopMod
             if (HousesById.TryGetValue(cl.id, out h) && h != null)
             {
                 if (!string.IsNullOrEmpty(cl.name)) h.Name = cl.name;
-                string sn = StripHouseSuffix(h.Name);
-                if (!string.IsNullOrEmpty(sn)) h.Surname = sn;
+                string verified = PlaceLine(cl);
+                if (verified != null && (string.IsNullOrEmpty(h.Surname) || h.Surname == StripHouseSuffix(h.Name) || h.Surname == verified))
+                {
+                    h.Surname = verified;
+                    if (verified.Length != 0) h.NamingStyle = StyleHuaxia;
+                }
+                else if (!cl.data.custom_name && !KinNames.Trusted(h.Surname) && KinNames.Trusted(h.Name))
+                    h.Surname = StripHouseSuffix(h.Name);
                 h.IsAlive = cl.isAlive();
                 Culture c = cl.getClanCulture();
                 if (c != null)
@@ -3052,7 +3065,9 @@ namespace CK3TabletopMod
             }
 
             string houseName = !string.IsNullOrEmpty(cl.name) ? cl.name : PickUniqueHouseName(style, cl.id, null);
-            string surname = StripHouseSuffix(houseName);
+            string localLine = PlaceLine(cl);
+            string surname = cl.data.custom_name ? string.Empty : localLine ?? StripHouseSuffix(houseName);
+            if (!string.IsNullOrEmpty(localLine)) style = StyleHuaxia;
             Culture cult = cl.getClanCulture();
             ColorAsset colorAsset = cl.getColor();
             string colorHex = colorAsset != null ? ColorUtility.ToHtmlStringRGB(colorAsset.getColorMain32()) : "C8A85A";
@@ -3109,7 +3124,7 @@ namespace CK3TabletopMod
                     ParentActorId = ResolveParentId(a, targetHouseId),
                     IsFemale = a.data.sex == ActorSex.Female,
                     IsDead = false,
-                    BirthYear = Math.Max(1, curYear - Math.Max(0, age)),
+                    BirthYear = CK3KinRegister.BirthYear(a.id, a.data.created_time, a.data.age_overgrowth),
                     FinalAge = age
                 };
                 m.Generation = ComputeGeneration(m, house);
@@ -3671,12 +3686,14 @@ namespace CK3TabletopMod
         private static string PickUniqueHouseName(int style, long seed, string preferredSurname, string speciesId = "human")
         {
             int s = Mathf.Clamp(style, 0, StyleCount - 1);
-            if (!string.IsNullOrEmpty(preferredSurname))
+            if (KinNames.Trusted(preferredSurname))
             {
-                string clean = StripHouseSuffix(preferredSurname);
-                if (!string.IsNullOrEmpty(clean) && !IsAsciiGibberish(clean) && !IsMismatchedHuaxiaName(clean, s))
+                string clean = preferredSurname.Trim();
+                string cand = clean + "氏";
+                if (!UsedHouseNames.Contains(cand)) return cand;
+                for (int branch=2; ; branch++)
                 {
-                    string cand = clean + "氏";
+                    cand = KinNames.Branch(clean,branch);
                     if (!UsedHouseNames.Contains(cand)) return cand;
                 }
             }
@@ -3713,7 +3730,7 @@ namespace CK3TabletopMod
 
         private static string GenerateFamilyName(int style, Actor actor, long seed, string speciesId = "human")
         {
-            string sn = ResolveInheritedSurname(actor, ref style);
+            string sn = ForFounder(actor, ref style);
             if (!string.IsNullOrEmpty(sn)) return sn + "门";
             int s = Mathf.Clamp(style, 0, StyleCount - 1);
             string libSn = CK3WordLibraryLoader.PickSurname(s, speciesId, seed);
@@ -3721,54 +3738,6 @@ namespace CK3TabletopMod
             string[] pool = SurnamePools[s];
             string pick = pool[(int)(Hash64(seed, 53L) % (ulong)pool.Length)];
             return pick + "家";
-        }
-
-        private static string ResolveInheritedSurname(Actor actor, ref int style)
-        {
-            if (actor == null) return string.Empty;
-
-            // 1. Own Clan
-            if (actor.hasClan() && actor.clan != null)
-            {
-                DynastyHouseRecord h;
-                if (HousesById.TryGetValue(actor.clan.id, out h) && h != null)
-                {
-                    style = h.NamingStyle;
-                    if (!string.IsNullOrEmpty(h.Surname)) return h.Surname;
-                }
-                string fromClan = StripHouseSuffix(actor.clan.name);
-                if (!string.IsNullOrEmpty(fromClan) && !IsAsciiGibberish(fromClan))
-                    return fromClan;
-            }
-
-            // 2. Parent's Clan / Recorded House
-            if (actor.data != null)
-            {
-                long[] pids = { actor.data.parent_id_1, actor.data.parent_id_2 };
-                for (int i = 0; i < pids.Length; i++)
-                {
-                    long pid = pids[i];
-                    if (pid <= 0L) continue;
-                    DynastyMemberRecord prec;
-                    if (MembersByActorId.TryGetValue(pid, out prec) && prec != null && prec.HouseId > 0L)
-                    {
-                        DynastyHouseRecord ph;
-                        if (HousesById.TryGetValue(prec.HouseId, out ph) && ph != null && !string.IsNullOrEmpty(ph.Surname))
-                        {
-                            style = ph.NamingStyle;
-                            return ph.Surname;
-                        }
-                    }
-                    Actor pLive = TryFindLiveActor(pid);
-                    if (pLive != null && pLive.hasClan() && pLive.clan != null)
-                    {
-                        string sn = StripHouseSuffix(pLive.clan.name);
-                        if (!string.IsNullOrEmpty(sn) && !IsAsciiGibberish(sn)) return sn;
-                    }
-                }
-            }
-
-            return string.Empty;
         }
 
         private static string GenerateUnitName(int style, string surname, ActorSex sex, long seed, bool isNoble, string speciesId = "human")
@@ -3810,52 +3779,9 @@ namespace CK3TabletopMod
             return given + "·" + surname;
         }
 
-        private static void SyncActorNameWithHouse(Actor actor, DynastyHouseRecord house)
-        {
-            if (actor == null || actor.data == null || house == null || actor.data.custom_name) return;
-            if (string.IsNullOrEmpty(house.Surname)) return;
-
-            string cur = actor.getName() ?? string.Empty;
-            bool hasSurname = !string.IsNullOrEmpty(cur) && cur.IndexOf(house.Surname, StringComparison.Ordinal) >= 0;
-            if (!IsAsciiGibberish(cur) && hasSurname) return;
-
-            string newName = GenerateUnitName(house.NamingStyle, house.Surname, actor.data.sex, actor.id, true);
-            if (!string.IsNullOrEmpty(newName) && !string.Equals(cur, newName, StringComparison.Ordinal))
-            {
-                actor.setName(newName, pTrack: false);
-            }
-        }
-
-        private static string ExtractSurnameFromActorName(string name, int style)
-        {
-            if (string.IsNullOrEmpty(name) || IsAsciiGibberish(name)) return string.Empty;
-            string n = name.Trim();
-            int dot = n.IndexOf('·');
-            if (dot > 0 && dot < n.Length - 1)
-            {
-                return StripHouseSuffix(n.Substring(dot + 1));
-            }
-            if (style == StyleHuaxia || style == StyleJapanese)
-            {
-                string[] pool = SurnamePools[Mathf.Clamp(style, 0, StyleCount - 1)];
-                for (int i = 0; i < pool.Length; i++)
-                {
-                    if (n.StartsWith(pool[i], StringComparison.Ordinal) && n.Length > pool[i].Length)
-                        return pool[i];
-                }
-            }
-            return string.Empty;
-        }
-
         private static string StripHouseSuffix(string name)
         {
-            if (string.IsNullOrEmpty(name)) return string.Empty;
-            string s = name.Trim();
-            if (s.Length > 1 && (s.EndsWith("氏", StringComparison.Ordinal) || s.EndsWith("家", StringComparison.Ordinal) || s.EndsWith("族", StringComparison.Ordinal)))
-            {
-                s = s.Substring(0, s.Length - 1).Trim();
-            }
-            return s;
+            return KinNames.Strip(name);
         }
 
         private static bool IsAsciiGibberish(string name)

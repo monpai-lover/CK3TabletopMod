@@ -256,7 +256,7 @@ namespace CK3TabletopMod
             }
         }
 
-        private static Sprite BuildSyntheticRecordSprite(DynastyMemberRecord rec)
+        internal static Sprite BuildSyntheticRecordSprite(DynastyMemberRecord rec)
         {
             try
             {

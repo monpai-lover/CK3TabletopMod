@@ -1,0 +1,106 @@
+using System;
+using System.Collections.Generic;
+
+namespace TenantChecks
+{
+    public enum BuildingState { Normal, Ruins, Removed, Building }
+    public enum BuildingOwnershipState { World,Other }
+    public enum BuildingAnimationState { Idle, OnRemove }
+    public class Building
+    {
+        public bool _alive=true;
+        public int city;
+        public Building current_tile { get { return this; } }
+        public Building zone { get { return this; } }
+        public Building asset, data;
+        public bool city_building=true;
+        public BuildingState state;
+        public BuildingOwnershipState state_ownership=BuildingOwnershipState.Other;
+        public BuildingAnimationState animation_state;
+        public Building(int i) { asset=data=this; city=i; }
+        public bool Usable() { return _alive && state!=BuildingState.Ruins && state!=BuildingState.Removed &&
+            animation_state!=BuildingAnimationState.OnRemove && !(city_building && state_ownership==BuildingOwnershipState.World); }
+    }
+    public class Actor { public int city; public Building home_building,inside_building; }
+
+    public static class CheckTenants
+    {
+        public static string Check()
+        {
+            var plan=new ResidentTenants();
+            var rng=new Random(554);
+            var list=new List<Actor>();
+            var homes=new Building[180];
+            var dirty=new HashSet<Building>();
+            for(int i=0;i<homes.Length;i++)homes[i]=new Building(i%9);
+            for(int i=0;i<5250;i++)
+            {
+                var h=homes[rng.Next(homes.Length)];
+                list.Add(new Actor{home_building=i%7==0?null:h,city=h.city,
+                    inside_building=i%5==0?homes[rng.Next(homes.Length)]:null});
+            }
+            int calls=0,firstFaults=0,found=0,accepted=0;
+            var wanted=new List<int>();
+            for(int cycle=0;cycle<1600;cycle++)
+            {
+                if(cycle==100)list.RemoveRange(3000,2250);
+                int n=cycle%19==0 ? 160 : cycle%12;
+                dirty.Clear();
+                Building first=null, second=null;
+                for(int i=0;i<n;i++)
+                {
+                    var h=homes[(i*7+cycle)%homes.Length];
+                    if(i==0)first=h;
+                    if(i==1)second=h;
+                    dirty.Add(h);
+                }
+                var b=homes[rng.Next(homes.Length)];
+                switch(cycle%10)
+                {
+                    case 0: b._alive=false; break;
+                    case 1: b.state=BuildingState.Ruins; break;
+                    case 2: b.state=BuildingState.Removed; break;
+                    case 3: b.animation_state=BuildingAnimationState.OnRemove; break;
+                    case 4: b.state_ownership=BuildingOwnershipState.World; break;
+                    case 5: b.city+=400;break;
+                    case 6: b.city_building=false; b.city+=400; b.state_ownership=BuildingOwnershipState.World;break;
+                }
+                wanted.Clear();
+                int stop=0;
+                while(stop<list.Count)
+                {
+                    var actor=list[stop];
+                    var home=actor.home_building;
+                    var inner=actor.inside_building;
+                    if(home!=null && (!home.Usable() || (home.city_building && home.city!=actor.city)))break;
+                    if(inner!=null && !inner.Usable())break;
+                    if(home!=null && dirty.Contains(home))wanted.Add(stop);
+                    stop++;
+                }
+                if(stop<list.Count)firstFaults++;
+                plan.Begin(list,dirty,first,second);
+                // Reversed completion must not reorder memberships.
+                for(int lane=ResidentTenants.Parts-1;lane>=0;lane--)plan.Scan(lane);
+                plan.End();
+                int count=0;
+                for(int lane=0;lane<ResidentTenants.Parts;lane++)
+                {
+                    for(int j=0;j<plan.Rows[lane].Count;j++)
+                        if(plan.Rows[lane].Positions[j]!=wanted[count++])throw new Exception("Order");
+                    if(plan.Rows[lane].Next<list.Count)
+                    {
+                        if(plan.Rows[lane].Next!=stop)throw new Exception("Unsafe prefix");
+                        break;
+                    }
+                }
+                if(count!=wanted.Count)throw new Exception("Lost occupant");
+                calls+=list.Count;found+=count;accepted+=stop;
+                b.city%=400;b._alive=true;b.city_building=true;
+                b.state=BuildingState.Normal;b.animation_state=BuildingAnimationState.Idle;
+                b.state_ownership=BuildingOwnershipState.Other;
+            }
+            if(firstFaults<800 || found<50000)throw new Exception("No coverage");
+            return "PASS "+calls+" tenants, "+accepted+" safe validations, "+found+" in order, "+firstFaults+" ownership, removal or interior boundaries";
+        }
+    }
+}

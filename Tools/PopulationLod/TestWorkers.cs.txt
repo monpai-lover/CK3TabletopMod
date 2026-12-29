@@ -1,0 +1,139 @@
+using System;
+using System.Threading;
+using CK3TabletopMod;
+
+public static class StreetWorkerTests
+{
+    public static string Check()
+    {
+        int[] seen = new int[777];
+        int passes = 0;
+        using (var w = new ResidentWorkers(3))
+        {
+            for (int n = 0; n < 4000; n++)
+            {
+                int count = (n * 577) % seen.Length;
+                w.Run(count,i => Interlocked.Increment(ref seen[i]),CancellationToken.None);
+                for (int i = 0; i < count; i++)
+                    if (Interlocked.Exchange(ref seen[i],0) != 1)
+                        throw new Exception("Duplicate or missing batch at " + n + "/" + i);
+                passes += count;
+            }
+            using (var stop = new CancellationTokenSource())
+            {
+                try
+                {
+                    w.Run(1024,i => { if (i == 10) stop.Cancel(); },stop.Token);
+                    throw new Exception("Missed cancellation");
+                }
+                catch (OperationCanceledException) {}
+            }
+            try
+            {
+                w.Run(1024,i => { if (i == 8) throw new DivideByZeroException(); },CancellationToken.None);
+                throw new Exception("Missed exception");
+            }
+            catch (DivideByZeroException) {}
+            int caller=Thread.CurrentThread.ManagedThreadId, extra=0;
+            using (var started = new ManualResetEventSlim(false))
+            using (var released = new ManualResetEventSlim(false))
+            {
+                w.Run(1,i => {
+                    started.Set();
+                    if (!released.Wait(3000)) throw new Exception("Workers blocked on writer");
+                },CancellationToken.None,() => {
+                    if (!started.Wait(3000)) throw new Exception("No overlap");
+                    if (caller!=Thread.CurrentThread.ManagedThreadId) throw new Exception("File left owner thread");
+                    extra++;
+                    released.Set();
+                });
+            }
+            if (extra!=1) throw new Exception("Writer invoked more than once");
+            try
+            {
+                w.Run(7,i => Thread.SpinWait(16),CancellationToken.None,
+                    () => { throw new System.IO.IOException("test write failure"); });
+                throw new Exception("Write failure swallowed");
+            }
+            catch (System.IO.IOException) {}
+            int after = 0;
+            w.Run(100,i => Interlocked.Increment(ref after),CancellationToken.None);
+            if (after != 100) throw new Exception("Failure affected next dispatch");
+            int bad=0, completed=0, busy=0;
+            Action<int> unit=i=>{
+                Interlocked.Increment(ref busy);
+                try { if((i&1)==0) Thread.SpinWait(240); Interlocked.Increment(ref completed); }
+                finally { Interlocked.Decrement(ref busy); }
+            };
+            int total=0;
+            for(int i=1;i<=24000;i++)
+            {
+                int n=(i*5)%7;
+                total+=n;
+                w.Run(n,unit,CancellationToken.None);
+                if(Volatile.Read(ref busy)!=0 || completed!=total)bad++;
+            }
+            if(bad!=0)throw new Exception("A worker wrote after the owner returned");
+            using(var stop=new CancellationTokenSource())
+            {
+                stop.Cancel();
+                try { w.Run(2,unit,stop.Token,()=>bad++);throw new Exception("Accepted pre-cancelled work"); }
+                catch(OperationCanceledException) {}
+                if(bad!=0 || completed!=total)throw new Exception("Ran cancelled work");
+            }
+            try
+            {
+                w.Run(1,unit,CancellationToken.None,()=>w.Run(2,unit,CancellationToken.None));
+                throw new Exception("Accepted nested dispatch");
+            }
+            catch(InvalidOperationException ex)
+            {
+                if(ex.Message!="Nested batch dispatch") throw;
+            }
+            w.Run(1,unit,CancellationToken.None);
+            Console.WriteLine("PASS 24000 adjacent dispatches, owner barrier, nested and pre-cancelled work");
+        }
+        using (var w = new ResidentWorkers(5))
+        {
+            int helpers=0, done=0, calls=0;
+            int owner=Thread.CurrentThread.ManagedThreadId;
+            for(int loop=0;loop<3000;loop++)
+            {
+                int limit=(loop*5)%6;
+                int n=13+(loop%11);
+                w.Run(n,i=>{
+                    bool worker=Thread.CurrentThread.ManagedThreadId!=owner;
+                    if(worker && Interlocked.Increment(ref helpers)>limit) throw new Exception("Excess worker");
+                    Thread.SpinWait(32);
+                    if(worker)Interlocked.Decrement(ref helpers);
+                    Interlocked.Increment(ref done);
+                },CancellationToken.None,null,limit);
+                calls+=n;
+                if(done!=calls || helpers!=0)throw new Exception("Worker outlived mixed dispatch");
+            }
+            Console.WriteLine("PASS 3000 mixed worker limits, calls="+calls);
+        }
+        for (int warm=0; warm<=12; warm++)
+        {
+            var w = new ResidentWorkers(11,true);
+            try
+            {
+                if (w.Started!=0) throw new Exception("Reader pool started early");
+                for(int i=1;i<=warm;i++)
+                {
+                    w.PrepareNext();
+                    if(w.Started!=Math.Min(11,i)) throw new Exception("Expected one prepared reader per tick");
+                }
+                if (warm==7) continue;
+                int finished=0;
+                w.Run(555,i=>Interlocked.Increment(ref finished),CancellationToken.None);
+                if (w.Started!=11 || finished!=555) throw new Exception("Incomplete capture on short warmup");
+            }
+            finally { w.Dispose(); }
+            try { w.PrepareNext(); throw new Exception("Started reader after disposal"); }
+            catch(ObjectDisposedException) {}
+        }
+        Console.WriteLine("PASS 13 early, complete, interrupted and cancelled reader preparations");
+        return "PASS batches=" + passes + " cancelled, rethrew and reused";
+    }
+}

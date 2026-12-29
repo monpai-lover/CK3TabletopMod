@@ -1,0 +1,52 @@
+using System;
+namespace CandidateCheck
+{
+    public static class Verify
+    {
+        public static string Check()
+        {
+            var b=new ResidentCandidates();
+            int checkedPoints=0;
+            var r=new Random(327);
+            for(int trial=0;trial<172;trial++)
+            {
+                int n=trial<70?trial+1:r.Next(229,9650);
+                int x=r.Next(1024),y=r.Next(1024);
+                b.Sight(x,y,n);
+                for(int i=0;i<n;i++)
+                {
+                    b.X[i]=r.Next(2048);b.Y[i]=r.Next(1024);
+                    if(i>0 && i%16==0){b.X[i]=b.X[i-1];b.Y[i]=b.Y[i-1];}
+                }
+                var d=new int[n];
+                int lo=int.MaxValue;
+                for(int i=0;i<n;i++)
+                {
+                    int dx=x-b.X[i],dy=y-b.Y[i];
+                    d[i]=dx*dx+dy*dy;
+                    lo=Math.Min(lo,d[i]);
+                }
+                for(int j=b.Blocks-1;j>=0;j--)b.Distances(j);
+                int lowest=int.MaxValue;
+                for(int i=0;i<n;i++)
+                {
+                    if(d[i]!=b.D2[i])throw new Exception("Wrong distance");
+                    lowest=Math.Min(lowest,b.Best[i/ResidentCandidates.Stripe]);
+                }
+                if(lowest!=lo)throw new Exception("Wrong lower bound");
+                int u=r.Next(3072),v=r.Next(3072);
+                float length=(float)Math.Sqrt((x-u)*(x-u)+(y-v)*(y-v))*(trial%2==0?.99f:1.75f);
+                b.Line(x+.5f,y+.5f,u+.5f,v+.5f,length);
+                for(int j=b.Blocks-1;j>=0;j--)b.Project(j);
+                for(int i=0;i<=length;i++)
+                {
+                    float t=i/length;
+                    if(b.X[i]!=(int)(float)(x+.5f+(u-x)*t) || b.Y[i]!=(int)(float)(y+.5f+(v-y)*t))
+                        throw new Exception("Projection mismatch");
+                }
+                checkedPoints+=n+b.Size;
+            }
+            return "PASS "+checkedPoints+" squared distances and straight path projections in reversed worker order";
+        }
+    }
+}

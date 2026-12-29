@@ -1,0 +1,70 @@
+using System;
+using System.Collections.Generic;
+namespace CK3DistanceTests
+{
+    public class TileZone
+    {
+        public int id;
+        public Ground centerTile;
+    }
+    public class Ground { public Point pos; }
+    public struct Point { public int x, y; }
+
+    public static class DistrictTests
+    {
+        public static int Distance(TileZone z,int x,int y)
+        {
+            int dx=z.centerTile.pos.x-x, dy=z.centerTile.pos.y-y;
+            return dx*dx+dy*dy;
+        }
+        public static List<TileZone> New(int n)
+        {
+            var result=new List<TileZone>();
+            for(int i=0;i<n;i++)result.Add(new TileZone{
+                id=i*2,centerTile=new Ground{pos=new Point{x=(i%16-8)*8,y=(i/16-8)*8}}});
+            return result;
+        }
+
+        public static string Check()
+        {
+            var random=new Random(2519);
+            var cache=new ResidentDistanceOrder();
+            int checks=0,repeat=0,swaps=0;
+            foreach(int n in new[]{0,1,2,5,15,16,17,28,60,64,100,125,192,221,384,520,1000,4096})
+            {
+                var list=New(n);
+                int cx=0,cy=0;
+                for(int pass=0;pass<256;pass++)
+                {
+                    if(pass%37==0) { cx=random.Next(-2,3)*8;cy=random.Next(-3,4)*8; }
+                    if(pass%40==5) list.Reverse();
+                    if(n>2)
+                    {
+                        if(pass%10==3)list[n-1].id=-3;
+                        if(pass%10==4)list[n-2].id=list[0].id;
+                        if(pass%31==1)
+                        {
+                            int a=random.Next(n);
+                            var p=list[a].centerTile.pos;
+                            list[a].centerTile.pos=new Point{x=-p.x,y=p.y};
+                        }
+                        if(pass%13==11)list[random.Next(n)]=list[random.Next(n)];
+                        if(pass%13==12)list=New(n);
+                    }
+                    var expected=new List<TileZone>(list);
+                    int x=cx,y=cy;
+                    expected.Sort((a,b)=>Distance(a,x,y).CompareTo(Distance(b,x,y)));
+                    if(cache.Sort(list,x,y))repeat++;
+                    for(int i=0;i<n;i++)
+                    {
+                        if(expected[i]!=list[i])throw new Exception("Zone order mismatch "+n+"/"+pass+"/"+i);
+                        checks++;
+                        if(i>0 && Distance(list[i-1],x,y)==Distance(list[i],x,y))swaps++;
+                    }
+                }
+            }
+            if(repeat<500 || swaps<20000)throw new Exception("No tie or cached-order coverage");
+            return "PASS "+checks+" city zones incl. "+swaps+" equal ranks, "+repeat+" reused sorts";
+        }
+    }
+}

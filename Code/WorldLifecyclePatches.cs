@@ -47,6 +47,8 @@ namespace CK3TabletopMod
             {
                 CK3InstitutionSystem.OnWorldReady();
                 CK3LordPlaySystem.OnWorldReady();
+                ResidentWorld.BeginLife();
+                ResidentWorld.PrepareStreets();
                 if (TabletopCameraController.Instance != null)
                 {
                     TabletopCameraController.Instance.OnWorldReady(preserveCameraPosition: true);

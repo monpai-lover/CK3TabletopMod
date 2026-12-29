@@ -1,0 +1,64 @@
+using System;
+using CK3TabletopMod;
+public static class SpreadTests
+{
+    static int First(ref float left,float step,float period)
+    {
+        int count=0;
+        do { left-=step; count++; }while(left>0);
+        left=period;
+        return count;
+    }
+    public static string Check()
+    {
+        foreach(float dt in new[] {.02f,.02f*5})
+        foreach(float period in new[] {10f,40f,50f})
+        {
+            int[] hits=new int[501];
+            float duration=period;
+            int next=First(ref duration,dt,period);
+            int maxTick=0;
+            for(int i=0;i<1000;i++)
+            {
+                float t=ResidentSpread.First(i);
+                if (t<0 || t>=10 || t!=ResidentSpread.First(i))throw new Exception("Spread range");
+                int trigger=First(ref t,dt,period);
+                hits[trigger]++;
+                maxTick=Math.Max(maxTick,trigger);
+                for(int n=0;n<4;n++)
+                    if (First(ref t,dt,period)!=next)throw new Exception("Interval changed");
+            }
+            int active=0;
+            foreach(var z in hits){if(z>0)active++; if(z>10)throw new Exception("Crowded sweep");}
+            if(active<100 || maxTick<100) throw new Exception("Bunched spread");
+        }
+        foreach(int count in new[]{26,171,326,3000})
+        {
+            int[] hits=new int[52];
+            for(int i=0;i<count;i++)
+            {
+                float first=ResidentSpread.Town(i);
+                if(first<0 || first>=5)throw new Exception("City phase out of range");
+                int tick=First(ref first,.02f*5,5f);
+                hits[tick]++;
+                if(First(ref first,.02f*5,5f)!=51)throw new Exception("Build cadence changed");
+            }
+            foreach(int perTick in hits)
+                if(perTick>(count+49)/50)throw new Exception("Bunched building checks: "+perTick+" of "+count);
+        }
+        foreach(int n in new[]{26,171,326,3000})
+        {
+            var overlap=new int[20];
+            for(int i=0;i<n;i++)
+            {
+                float timer=ResidentSpread.Loyalty(i,2f);
+                if(timer<=0 || timer>2 || ResidentSpread.Loyalty(i,.019f)>.019f)
+                    throw new Exception("Late loyalty check");
+                int tick=First(ref timer,.02f*5,2f);
+                if(++overlap[tick-1]>(n+19)/20)throw new Exception("Bunched loyalty checks");
+                if(First(ref timer,.02f*5,2f)!=20)throw new Exception("Repeated loyalty period");
+            }
+        }
+        return "PASS 6000 vegetation timers, 24000 unchanged repeats and 3523 town and loyalty phases at x1/x5";
+    }
+}

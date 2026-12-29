@@ -1,0 +1,56 @@
+using System;
+using System.Collections.Generic;
+namespace CK3TabletopMod
+{
+    public static class RayTests
+    {
+        static readonly List<int> expected=new List<int>(),found=new List<int>();
+        static void Verify(float ox,float oy,int ax,int ay,int bx,int by,float mod)
+        {
+            float x=ox+ax,y=oy+ay,tx=ox+bx,ty=oy+by;
+            float n=(float)Math.Sqrt((ax-bx)*(ax-bx)+(ay-by)*(ay-by))*mod;
+            expected.Clear();
+            found.Clear();
+            if(n==0)return;
+            int prev=-1;
+            for(int j=0;j<=n;j++)
+            {
+                float t=Math.Min(1,Math.Max(0,j/n));
+                int a=(int)Math.Floor((float)(x+(tx-x)*t));
+                int b=(int)Math.Floor((float)(y+(ty-y)*t));
+                int id=b*4032+a;
+                if(id!=prev)expected.Add(id);
+                prev=id;
+            }
+            var ray=new ResidentRay(x,y,tx,ty,n);
+            while(ray.Take(out int row,out int col))found.Add(col*4032+row);
+            if(expected.Count!=found.Count)throw new Exception("Wrong density");
+            for(int i=0;i<found.Count;i++)if(expected[i]!=found[i])throw new Exception("Different floor "+i);
+        }
+
+        public static string Check()
+        {
+            // WorldBox Mono previously emitted an extra cell at index
+            // 259. These coordinates also occur in the in-game probe.
+            Verify(.5f,.5f,806,704,369,551,.99f);
+            if(found.Count!=445 || found[259]!=614*4032+550)
+                throw new Exception("Missing rounding to a Unity coordinate");
+            Verify(.5f,.5f,376,469,82,997,.99f);
+            Verify(.5f,.5f,591,59,702,587,.99f);
+            Verify(.5f,.5f,611,671,507,576,.99f);
+            var r=new Random(21221);
+            int steps=0;
+            for(int i=0;i<36000;i++)
+            {
+                int x=r.Next(3840), y=r.Next(3840);
+                int a=r.Next(4)==2 ? x : Math.Max(0,Math.Min(3839,x+r.Next(-700,701)));
+                int b=r.Next(4)==1 ? y : Math.Max(0,Math.Min(3839,y+r.Next(-700,701)));
+                if(a==x && b==y)a=x+1;
+                float mod=new[]{.99f,1f,.64f,1.2f,2f}[i%5];
+                Verify(i%3==0 ? 0f : .5f,i%2==0 ? .125f : .999f,x,y,a,b,mod);
+                steps+=found.Count;
+            }
+            return "PASS "+steps+" straight path coordinates including repeats, edges and offsets";
+        }
+    }
+}

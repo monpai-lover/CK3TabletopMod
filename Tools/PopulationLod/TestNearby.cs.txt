@@ -1,0 +1,69 @@
+using System;
+namespace LocalSiteTests
+{
+    public class City {}
+    public class Zone { public City city; }
+    public class MapRegion { public object island; }
+    public class TileType { public bool block,ground,damage_units,damaged_when_walked,liquid,lava; }
+    public class WorldTile
+    {
+        public int x,y;
+        public object building;
+        public TileType Type=new TileType{ground=true};
+        public MapRegion region;
+        public Zone zone;
+        public bool Fire,Target;
+        public bool isTargeted(){return Target;}
+        public bool isOnFire(){return Fire;}
+    }
+    public class MapBox
+    {
+        public WorldTile[,] all=new WorldTile[9,9];
+        public int calls;
+        public WorldTile GetTile(int x,int y)
+        {
+            calls++;
+            return x<0||x>8||y<0||y>8 ? null : all[x,y];
+        }
+    }
+    public static class LocalTests
+    {
+        public static string Check()
+        {
+            var rnd=new Random(195701);
+            int yes=0,none=0;
+            var city=new City();
+            var inTown=new Zone{city=city};
+            var island=new MapRegion{island=new object()};
+            var map=new MapBox();
+            for(int x=0;x<=8;x++) for(int y=0;y<=8;y++)map.all[x,y]=new WorldTile{x=x,y=y};
+            for(int p=0;p<4800;p++)
+            {
+                long id=p%5==0 ? long.MaxValue-p : (long)rnd.Next()*57L;
+                var o=map.all[rnd.Next(9),rnd.Next(9)];
+                int legal=0;
+                foreach(var t in map.all)
+                {
+                    int i=(t==o)?0:rnd.Next(p%4==0?1:0,15);
+                    t.zone=i==1?null:i==2?new Zone():inTown;
+                    t.region=i==3?null:i==4?new MapRegion():island;
+                    t.Type=new TileType { ground=i!=5,block=i==6,damage_units=i==7,liquid=i==8,lava=i==9,damaged_when_walked=i==10 };
+                    t.Fire=i==11;t.Target=i==12;t.building=i==13?city:null;
+                    if ((i==0||i==14)&&t!=o&&Math.Abs(t.x-o.x)<=3&&Math.Abs(t.y-o.y)<=3)legal++;
+                }
+                map.calls=0;
+                var b=ResidentNearby.Find(map,o,city,id);
+                if(map.calls>49 || b==o || (b==null)!=(legal==0))throw new Exception("Missed usable ground");
+                if(b==null){none++;continue;}
+                if(b.zone!=inTown || b.region!=island || b.building!=null || b.Target || b.Fire ||
+                    b.Type.block || b.Type.damage_units || b.Type.damaged_when_walked || !b.Type.ground ||
+                    b.Type.liquid || b.Type.lava || Math.Abs(b.x-o.x)>3 || Math.Abs(b.y-o.y)>3)
+                    throw new Exception("Unsafe destination");
+                if(ResidentNearby.Find(map,o,city,id)!=b)throw new Exception("Inconsistent destination");
+                yes++;
+            }
+            if(yes<3000||none<100)throw new Exception("Coverage");
+            return "PASS "+(yes+none)+" local searches, "+yes+" available and "+none+" native fallbacks";
+        }
+    }
+}

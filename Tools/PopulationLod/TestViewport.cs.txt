@@ -1,0 +1,90 @@
+using System;
+using System.Collections.Generic;
+
+namespace CK3TabletopMod
+{
+    internal class MapChunk { internal int id; }
+    internal class Tile { internal int y; }
+    internal class TileZone {
+        internal MapChunk chunk;
+        internal bool visible, visible_main_centered;
+        internal Tile top_left_corner_tile;
+    }
+    internal class ZoneCalculator {
+        internal int zones_total_x, zones_total_y;
+        internal TileZone[,] map;
+    }
+    internal class ZoneCamera {
+        internal ZoneCalculator _zone_manager;
+        internal List<TileZone> _visible_zones = new List<TileZone>();
+        internal HashSet<MapChunk> _set_visible_chunks = new HashSet<MapChunk>();
+        internal List<MapChunk> _list_visible_chunks = new List<MapChunk>();
+    }
+
+    public static class VisibleTest
+    {
+        public static string Check()
+        {
+            var rng = new Random(145);
+            var c = new ZoneCamera();
+            var reference = new HashSet<MapChunk>();
+            const int w=93, h=69;
+            var calc = c._zone_manager = new ZoneCalculator {
+                map = new TileZone[w,h], zones_total_x=w, zones_total_y=h
+            };
+            var chunks = new MapChunk[143];
+            for (int j=0; j<chunks.Length; j++) chunks[j]=new MapChunk { id=j };
+            for(int x=0; x<w; x++)
+                for(int y=0; y<h; y++)
+                    calc.map[x,y] = new TileZone {
+                        chunk=chunks[(y/7)*14+x/7],
+                        top_left_corner_tile=new Tile { y=8*y+rng.Next(2,9) }
+                    };
+            ResidentViewport.Prepare(calc,chunks);
+            int n=0, probes=0;
+            for(int test=0; test<1700; test++)
+            {
+                int x=rng.Next(0,w), y=rng.Next(0,h), width=rng.Next(6,w), height=rng.Next(6,h);
+                int center=x+rng.Next(0,4);
+                float bar = rng.Next(-10,400);
+                if(!ResidentViewport.TryFill(c,x,y,width,height,center,bar))
+                    throw new Exception("rectangle not accepted");
+                int cursor=0;
+                reference.Clear();
+                for(int dx=0; dx<=width; dx++)
+                    for(int dy=0; dy<=height; dy++)
+                    {
+                        int left=x+dx, bottom=y+dy;
+                        if(left>=w||bottom>=h)continue;
+                        var z=calc.map[left,bottom];
+                        if(!z.visible || z.visible_main_centered !=
+                           (left>=center && dx<width && dy<height && z.top_left_corner_tile.y >= bar) ||
+                            c._visible_zones[cursor++]!=z)throw new Exception("visibility or order");
+                        reference.Add(z.chunk);
+                        z.visible=z.visible_main_centered=false;
+                    }
+                if (c._visible_zones.Count!=cursor || c._list_visible_chunks.Count!=reference.Count ||
+                    !reference.SetEquals(c._set_visible_chunks)) throw new Exception("size or chunks");
+                n+=cursor;
+                cursor=0;
+                foreach(var chunk in reference)
+                    if (c._list_visible_chunks[cursor++]!=chunk) throw new Exception("chunk order");
+                probes+=cursor;
+                c._visible_zones.Clear();
+                c._set_visible_chunks.Clear();
+                c._list_visible_chunks.Clear();
+            }
+            if(ResidentViewport.TryFill(c,0,0,w,h,0,0)) throw new Exception("native full-map order");
+            var old = calc.map;
+            calc.map=(TileZone[,])old.Clone();
+            if(ResidentViewport.TryFill(c,1,1,12,16,0,0)) throw new Exception("stale layout");
+            calc.map = old;
+            ResidentViewport.Clear();
+            if(ResidentViewport.TryFill(c,1,1,12,16,0,0)) throw new Exception("stale camera");
+            chunks[0].id = 1;
+            ResidentViewport.Prepare(calc,chunks);
+            if(ResidentViewport.TryFill(c,1,1,12,16,0,0)) throw new Exception("invalid chunk index");
+            return "PASS visible order and flags="+n+" chunk insertions="+probes+" in 1700 rectangles";
+        }
+    }
+}

@@ -55,6 +55,7 @@ namespace CK3TabletopMod
         private MetaType _lastBuiltMapMode = MetaType.None;
         private CustomMapMode _lastBuiltCustomMode = CustomMapMode.None;
         private bool _forceRebuild = true;
+        private int _nameWait;
         private bool _fontTextureRebuilt;
         private bool _fontsPrewarmed;
         private int _activeRealmCount;
@@ -95,6 +96,7 @@ namespace CK3TabletopMod
             public Font BoundFont;
             public string CachedName;
             public int CachedZoneCount;
+            public int CachedShape;
             public int CachedColorId;
         }
 
@@ -152,6 +154,15 @@ namespace CK3TabletopMod
             _lastSignature = -1;
         }
 
+        public void MarkInstitutionsDirty()
+        {
+            // Titles, colours and territory can change without invalidating
+            // every mesh. Keep full invalidation for settings and font UVs.
+            if (!ResidentWorld.Enabled) { MarkDirty(); return; }
+            _refreshTimer = RefreshInterval;
+            _lastSignature = -1;
+        }
+
         public void RebuildForWorld()
         {
             EnsureRootAndResources();
@@ -200,13 +211,13 @@ namespace CK3TabletopMod
             // Phase 7: Process at most MaxIncrementalRebuildsPerFrame (2) queued dirty entities per frame (<0.4ms!)
             if (_pendingSliceQueue.Count > 0 && !_forceRebuild)
             {
-                ProcessTimeSlicedQueue(MaxIncrementalRebuildsPerFrame);
+                ProcessTimeSlicedQueue(ResidentWorld.Enabled ? 1 : MaxIncrementalRebuildsPerFrame);
                 UpdateGlobalAlpha(alpha, paperLerp, true);
                 return;
             }
 
             _refreshTimer += Time.unscaledDeltaTime;
-            if (_forceRebuild || _refreshTimer >= RefreshInterval)
+            if (_forceRebuild || (_refreshTimer >= RefreshInterval && ResidentSchedule.Take(ref _nameWait, 4)))
             {
                 _refreshTimer = 0.0f;
                 long sig = ComputeRealmNameSignature();
@@ -274,6 +285,13 @@ namespace CK3TabletopMod
             public string Name;
             public ColorAsset Color;
             public List<TileZone> Zones = new List<TileZone>(32);
+            public int Shape;
+
+            public void Append(TileZone zone, int index)
+            {
+                Shape = unchecked((Zones.Count == 0 ? 17 : Shape) * 31 + index);
+                Zones.Add(zone);
+            }
         }
 
         private void ReleaseAllActiveSlotsToPool()
@@ -349,6 +367,7 @@ namespace CK3TabletopMod
                 {
                     slot.CachedName = grp.Name;
                     slot.CachedZoneCount = grp.Zones.Count;
+                    slot.CachedShape = grp.Shape;
                     slot.CachedColorId = colorId;
                     if (!slot.Obj.activeSelf) slot.Obj.SetActive(true);
                     existing.Add(slot);
@@ -391,6 +410,8 @@ namespace CK3TabletopMod
             }
             return GetOrCreateSlot(_meshSlots.Count);
         }
+
+        private readonly MapModeBridge.ZoneOwners _resolvedOwners = new MapModeBridge.ZoneOwners();
 
         private void RebuildAllRealmNames(bool forceFull)
         {
@@ -440,6 +461,7 @@ namespace CK3TabletopMod
             _groupsScratch.Clear();
             _groupsByKeyScratch.Clear();
 
+            _resolvedOwners.Begin(activeMode,activeAsset);
             List<TileZone> allWorldZones = World.world.zone_calculator.zones;
             for (int i = 0; i < allWorldZones.Count; i++)
             {
@@ -470,12 +492,12 @@ namespace CK3TabletopMod
                         _groupsByKeyScratch[ck] = cgrp;
                         _groupsScratch.Add(cgrp);
                     }
-                    cgrp.Zones.Add(tz);
+                    cgrp.Append(tz, i);
                     continue;
                 }
 
                 MetaType resolvedType;
-                IMetaObject meta = MapModeBridge.ResolveZoneMetaObject(tz, activeMode, activeAsset, out resolvedType);
+                IMetaObject meta = _resolvedOwners.Get(tz, out resolvedType);
                 if (meta == null) continue;
 
                 NanoObject nano = meta as NanoObject;
@@ -504,7 +526,7 @@ namespace CK3TabletopMod
                     _groupsByKeyScratch[key] = grp;
                     _groupsScratch.Add(grp);
                 }
-                grp.Zones.Add(tz);
+                grp.Append(tz, i);
             }
 
             // Remove vanished entities from _slotsByEntityKey
@@ -539,7 +561,7 @@ namespace CK3TabletopMod
                 if (grp.Zones.Count < MinComponentZones || string.IsNullOrEmpty(grp.Name)) continue;
                 int colorId = grp.ColorId;
 
-                if (!forceFull && IsEntitySlotCacheUpToDate(grp.Key, grp.Name, grp.Zones.Count, colorId))
+                if (!forceFull && IsEntitySlotCacheUpToDate(grp.Key, grp.Name, grp.Zones.Count, colorId, grp.Shape))
                 {
                     continue;
                 }
@@ -592,7 +614,7 @@ namespace CK3TabletopMod
                     if (grp.Zones.Count < MinComponentZones) continue;
                     int colorId = grp.ColorId;
 
-                    if (IsEntitySlotCacheUpToDate(grp.Key, grp.Name, grp.Zones.Count, colorId))
+                    if (IsEntitySlotCacheUpToDate(grp.Key, grp.Name, grp.Zones.Count, colorId, grp.Shape))
                     {
                         continue;
                     }
@@ -608,16 +630,16 @@ namespace CK3TabletopMod
                     if (_groupsScratch[i] == null) _groupsScratch.RemoveAt(i);
                 }
 
-                ProcessTimeSlicedQueue(MaxIncrementalRebuildsPerFrame);
+                if (!ResidentWorld.Enabled) ProcessTimeSlicedQueue(MaxIncrementalRebuildsPerFrame);
             }
         }
 
-        private bool IsEntitySlotCacheUpToDate(long key, string name, int zoneCount, int colorId)
+        private bool IsEntitySlotCacheUpToDate(long key, string name, int zoneCount, int colorId, int shape)
         {
             List<RealmMeshSlot> existing;
             if (!_slotsByEntityKey.TryGetValue(key, out existing) || existing.Count == 0) return false;
             RealmMeshSlot first = existing[0];
-            return first.CachedZoneCount == zoneCount &&
+            return first.CachedZoneCount == zoneCount && first.CachedShape == shape &&
                    first.CachedColorId == colorId &&
                    string.Equals(first.CachedName, name, StringComparison.Ordinal);
         }

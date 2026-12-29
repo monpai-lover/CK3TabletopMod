@@ -1,0 +1,151 @@
+using System;
+using System.Collections.Generic;
+
+namespace BufferTests
+{
+    sealed class ObjectContainer<T>
+    {
+        public HashSet<T> _to_remove=new HashSet<T>(), _to_add=new HashSet<T>(), _hashSet=new HashSet<T>();
+        public bool _dirty_array,_dirty_list,_dirty_container;
+        public void Put(T item,bool insert)
+        {
+            (insert?_to_add:_to_remove).Add(item);
+            (insert?_to_remove:_to_add).Remove(item);
+            _dirty_container=true;
+        }
+        internal List<T> committed=new List<T>();
+        public void checkSimpleListDirty()
+        {
+            if(!_dirty_list)return;
+            committed.Clear();
+            committed.AddRange(_hashSet);
+            _dirty_list=false;
+        }
+        public void PrepareNative() { Native();checkSimpleListDirty(); }
+        public void Native()
+        {
+            if(_to_add.Count>0)
+            {
+                if(_hashSet.Count==0)
+                {
+                    var old=_hashSet; _hashSet=_to_add; _to_add=old;
+                }
+                else { _hashSet.UnionWith(_to_add); _to_add.Clear(); }
+                _dirty_array=_dirty_list=true;
+            }
+            if(_to_remove.Count>0)
+            {
+                _hashSet.ExceptWith(_to_remove); _to_remove.Clear();
+                _dirty_array=_dirty_list=true;
+            }
+            _dirty_container=false;
+        }
+    }
+
+    public static class CheckBuffers
+    {
+        static long Measure(bool fast)
+        {
+            var c=new ObjectContainer<int>();
+            for(int j=0;j<15000;j++)
+            {
+                c.Put(1,true); c.Put(9,true); c.Put(8,false);
+                if(fast)ResidentBuffers.Apply(c);
+                else c.Native();
+            }
+            long start = GC.GetAllocatedBytesForCurrentThread();
+            for(int j=0;j<50000;j++)
+            {
+                c.Put(1,true); c.Put(9,true); c.Put(8,false);
+                if(fast)ResidentBuffers.Apply(c);
+                else c.Native();
+            }
+            return GC.GetAllocatedBytesForCurrentThread()-start;
+        }
+        static void CheckPreparation()
+        {
+            var a=new ObjectContainer<int>();
+            var b=new ObjectContainer<int>();
+            var rng=new Random(73423);
+            int n=0;
+            for(int k=0;k<120000;k++)
+            {
+                if(k%5213==0)
+                {
+                    a._hashSet.Clear(); b._hashSet.Clear();
+                    a._dirty_list=b._dirty_list=true;
+                }
+                if(k%17==0)
+                {
+                    int count=rng.Next(0,30);
+                    for(int j=0;j<count;j++)
+                    {
+                        int id=rng.Next(150);
+                        bool add=rng.Next(2)==0;
+                        a.Put(id,add); b.Put(id,add);
+                    }
+                    // Exercise the native fallback when a mod has put
+                    // records straight into an internal pending set.
+                    if(k%13==0)a._dirty_container=b._dirty_container=false;
+                }
+                if(k%5==0)a._dirty_array=b._dirty_array=false;
+                if(k%19==0)a._dirty_container=b._dirty_container=true;
+                a.PrepareNative();
+                ResidentBuffers.Prepare(b);
+                if(b._dirty_container || b._dirty_list || a._dirty_array!=b._dirty_array ||
+                    b._to_add.Count!=0 || b._to_remove.Count!=0 || b.committed.Count!=a.committed.Count)
+                    throw new Exception("Container refresh lost a change");
+                for(int i=0;i<a.committed.Count;i++)
+                    if(a.committed[i]!=b.committed[i])throw new Exception("Committed order mismatch");
+                n+=a.committed.Count;
+            }
+            Console.WriteLine("PASS 120000 dirty / clean transitions and "+n+" ordered records");
+        }
+        public static string Check()
+        {
+            CheckPreparation();
+            var a=new ObjectContainer<int>();
+            var b=new ObjectContainer<int>();
+            var rng=new Random(314);
+            int events=0;
+            for(int k=0;k<10000;k++)
+            {
+                if(k%231==0){a._hashSet.Clear(); b._hashSet.Clear();}
+                if(k%3==0) a._dirty_array=b._dirty_array=false;
+                if(k%2==0) a._dirty_list=b._dirty_list=false;
+                int n=rng.Next(0,50);
+                for(int j=0;j<n;j++)
+                {
+                    int id=rng.Next(0,257);
+                    bool put=rng.Next(2)==1;
+                    a.Put(id,put); b.Put(id,put); events++;
+                }
+                a.Native(); ResidentBuffers.Apply(b);
+                if(a._dirty_container!=b._dirty_container || a._dirty_list!=b._dirty_list ||
+                   a._dirty_array!=b._dirty_array || b._to_remove.Count!=0 || b._to_add.Count!=0)
+                    throw new Exception("Pending state drift");
+                var incoming = b._hashSet.GetEnumerator();
+                foreach(int v in a._hashSet)
+                    if(!incoming.MoveNext() || incoming.Current!=v)throw new Exception("Batch order drift");
+                if(incoming.MoveNext()) throw new Exception("Extra unit");
+            }
+            // Exclude allocations from the PowerShell host's own callbacks.
+            // Keep the limit on every steady-state run, including the first.
+            long before=0, after=0;
+            Exception error=null;
+            var worker=new System.Threading.Thread(delegate() {
+                try
+                {
+                    before=Measure(false);
+                    for(int k=0;k<3;k++)after=Math.Max(after,Measure(true));
+                }
+                catch(Exception e) { error=e; }
+            });
+            worker.Start();
+            worker.Join();
+            if(error!=null)throw error;
+            if(after>1024)throw new Exception("Allocated "+after);
+            return "PASS "+events+" additions/removals, same order and flags, native="+before+" test="+after;
+        }
+    }
+}

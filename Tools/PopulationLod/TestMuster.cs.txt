@@ -1,0 +1,92 @@
+using System;
+using System.Collections.Generic;
+namespace MusterTest
+{
+    public static class Tests
+    {
+        public static string Check()
+        {
+            int n=0,alerts=0;
+            for(int x=-2;x<=2;x++)for(int y=-2;y<=2;y++)
+            {
+                var plan=new ResidentFormation();
+                plan.Design(183,209,183+x,209+y);
+                var seats=new HashSet<long>();
+                for(int i=0;i<48;i++)
+                {
+                    plan.Seat(i,out int u,out int v);
+                    if(!seats.Add((long)u*8192+v) || (u==183+x && v==209+y) ||
+                        Math.Abs(183+x-u)>7 || Math.Abs(209+y-v)>7)
+                        throw new Exception("Duplicate or outside formation");
+                    int along=x*(u-183-x)+y*(v-209-y);
+                    if(x==0 && y!=0 && along>=0 || y==0 && x!=0 && along>=0)throw new Exception("Advance guard out of place");
+                    n++;
+                }
+            }
+            for(long troop=200;troop<=288;troop++)for(long id=5;id<600;id++)
+            {
+                int actual=0;
+                for(int frame=0;frame<8;frame++)
+                {
+                    bool hold=ResidentFormation.Hold(troop,id,frame,true,true,true);
+                    if(!hold)actual++;
+                    if(ResidentFormation.Hold(troop,id,frame,false,true,true) ||
+                       ResidentFormation.Hold(troop,id,frame,true,false,true) ||
+                       ResidentFormation.Hold(troop,id,frame,true,true,false))
+                        throw new Exception("Missed contact, camera or individual wake");
+                    alerts+=3;
+                }
+                if(actual!=2)throw new Exception("Garrison cadence");
+            }
+            // An army larger than six ranks used to wrap onto its first eight
+            // soldiers. Also check all alternate positions in smaller groups.
+            int allocations=0;
+            for(int size=2;size<=192;size++)
+            {
+                var file=new ResidentFormation();
+                file.Design(26,0,20,0);
+                var seen=new HashSet<long>();
+                for(int j=0;j<size;j++)for(int attempt=0;attempt<4;attempt++)
+                {
+                    int ordinal=j+size*attempt;
+                    if(ordinal>=192)break;
+                    file.Seat(ordinal,out int u,out int v);
+                    if(!seen.Add((long)u*8192+v) || u<=20 || u>32 || v==0 || Math.Abs(v)>8)
+                        throw new Exception("Shared or misplaced rank "+ordinal+" in army "+size);
+                    allocations++;
+                }
+            }
+            var ring=new HashSet<int>();
+            for(int slot=0;slot<ResidentFormation.Capacity;slot++)
+            {
+                ResidentFormation.Watch(slot,out int x,out int y);
+                int r=Math.Max(Math.Abs(x),Math.Abs(y));
+                int before=(2*r-1)*(2*r-1)-1;
+                if(r<1 || r>7 || slot<before || slot>=before+8*r || !ring.Add((x+8)*100+y+8))
+                    throw new Exception("Duplicate or out-of-order garrison post "+slot);
+            }
+            for(int guard=0;guard<8;guard++)
+            {
+                bool assigned=(guard&1)!=0,hungry=(guard&2)!=0,titled=(guard&4)!=0;
+                bool share=ResidentFormation.Rally(assigned,hungry,titled);
+                if(share!=(assigned || !hungry && !titled))
+                    throw new Exception("Wrong order or idle gates "+guard);
+            }
+            int options=0;
+            for(int test=0;test<64;test++)
+            {
+                bool follow=(test&1)!=0,idle=(test&2)!=0,hungry=(test&4)!=0;
+                bool noble=(test&8)!=0,starving=(test&16)!=0,combat=(test&32)!=0;
+                bool allowed=ResidentFormation.Allowed(follow,idle,hungry,noble,starving,combat);
+                if(allowed!=(!starving && !combat && (follow || idle || (!hungry && !noble))))
+                    throw new Exception("Meal or urgent order deferred "+test);
+                options++;
+            }
+            for(int distance=0;distance<=256;distance++)
+            for(int next=0;next<=256;next++)
+                if(ResidentFormation.Shorter(distance,next)!=(distance>=100 && next>0 && next<distance))
+                    throw new Exception("Longer or unnecessary garrison step");
+            return "PASS "+options+" decision priorities, 66049 distances, "+ring.Count+" garrison posts, "+n+" formation positions, "+allocations+" alternate seats and "+alerts+" wake checks";
+        }
+    }
+}

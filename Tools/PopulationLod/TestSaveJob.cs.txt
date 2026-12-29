@@ -1,0 +1,146 @@
+using System;
+using System.IO;
+using System.Threading;
+using CK3TabletopMod;
+
+public static class SaveJobTests
+{
+    static void Must(bool ok,string message)
+    {
+        if (!ok) throw new InvalidOperationException(message);
+    }
+
+    static string PathOf(ResidentSaveJob job,string name)
+    {
+        return Path.Combine(job.Stage,name);
+    }
+
+    static void Extras(ResidentSaveJob job)
+    {
+        foreach (var file in new[] { "map.meta", "preview.png", "preview_small.png", "map_stats.s3db" })
+            File.WriteAllText(PathOf(job,file),"test");
+    }
+
+    public static string Check()
+    {
+        int owner=Thread.CurrentThread.ManagedThreadId, other=owner;
+        string root=Path.Combine(Path.GetTempPath(),"CK3-transaction-"+Guid.NewGuid().ToString("N"));
+        string folder=Path.Combine(root,"autosaves");
+        string first=Path.Combine(folder,"101"), second=Path.Combine(folder,"102");
+        Directory.CreateDirectory(folder);
+        string raw=Path.Combine(first,"map.wbax");
+        using (var gate=new ManualResetEvent(false))
+        {
+            // Build previews on the same owned job. Nothing can be
+            // published until both the PNGs and the map are complete.
+            var j=new ResidentSaveJob(first);
+            File.WriteAllText(PathOf(j,"map.meta"),"test");
+            Must(!j.Prepared(false) && !j.Prepared(),"missing statistics");
+            j.Start(stream=>{
+                other=Thread.CurrentThread.ManagedThreadId;
+                if (!gate.WaitOne(5000)) throw new TimeoutException();
+                stream.WriteByte(37);
+            }, stage=>{
+                Must(Thread.CurrentThread.ManagedThreadId!=owner && stage==j.Stage,"preview owner");
+                File.WriteAllText(PathOf(j,"preview.png"),"image");
+                File.WriteAllText(PathOf(j,"preview_small.png"),"small");
+            },()=>{
+                Must(Thread.CurrentThread.ManagedThreadId!=owner && !j.Prepared(false),"statistics owner");
+                File.WriteAllText(PathOf(j,"map_stats.s3db"),"test");
+                Must(j.Prepared(false) && !j.Prepared(),"two-phase readiness");
+            });
+            Must(!j.Finish(false) && !Directory.Exists(first),"partial map published");
+            gate.Set();
+            Must(j.Finish(true) && j.Error==null && other!=owner && !Directory.Exists(j.Stage),"join");
+            Must(File.ReadAllBytes(raw)[0]==37,"bad map");
+            Must(j.Finish(false) && j.Error==null,"repeated poll");
+        }
+        var detached=new ResidentSaveJob(second);
+        Extras(detached);
+        File.Delete(PathOf(detached,"map.meta"));
+        const string expected="{\"seed\":\"单人·城镇🌲\",\"population\":1200000}";
+        Must(detached.Prepared(false,true) && !detached.Prepared(false),"metadata staging");
+        detached.Start(s=>s.WriteByte(11),dir=>{
+            Must(File.ReadAllText(Path.Combine(dir,"map.meta"))==expected,"UTF8 metadata mismatch");
+        },null,expected);
+        Must(detached.Finish(true) && detached.Error==null,"metadata save failed");
+        var expectedBytes=System.Text.Encoding.UTF8.GetBytes(expected);
+        var currentBytes=File.ReadAllBytes(Path.Combine(second,"map.meta"));
+        Must(Convert.ToBase64String(currentBytes)==Convert.ToBase64String(expectedBytes),"metadata encoding");
+        foreach (string name in new[]{"map.wbax","map.meta","preview.png","preview_small.png","map_stats.s3db"})
+            File.Delete(Path.Combine(second,name));
+        Directory.Delete(second);
+        for(int pass=0; pass<11; pass++)
+        {
+            var j=new ResidentSaveJob(second);
+            Extras(j);
+            if(pass==0)
+            {
+                j.Start(stream=>{stream.WriteByte(9);throw new IOException("simulated write failure");});
+            }
+            else if(pass==1)j.Start(stream=>{});
+            else if(pass==2)
+            {
+                File.Delete(PathOf(j,"preview_small.png"));
+                j.Start(stream=>stream.WriteByte(9));
+            }
+            else if(pass==3)
+            {
+                j.Start(stream=>stream.WriteByte(9));
+                Directory.CreateDirectory(second);
+                File.WriteAllText(Path.Combine(second,"map.wbax"),"external");
+            }
+            else if(pass==4)
+            {
+                File.Delete(PathOf(j,"preview.png"));
+                j.Start(stream=>stream.WriteByte(9),stage=>{});
+            }
+            else if(pass==5)
+            {
+                j.Start(stream=>stream.WriteByte(9),stage=>{throw new IOException("bad PNG");});
+            }
+            else if(pass==6)
+            {
+                j.Start(stream=>stream.WriteByte(9),null,()=>{throw new IOException("statistics failed");});
+            }
+            else if(pass==7)
+            {
+                File.Delete(PathOf(j,"map_stats.s3db"));
+                j.Start(stream=>stream.WriteByte(9),null,()=>{});
+            }
+            else if(pass==8)
+            {
+                File.Delete(PathOf(j,"map.meta"));
+                j.Start(stream=>stream.WriteByte(9),null,null,"");
+            }
+            else if(pass==9)
+            {
+                j.Start(stream=>stream.WriteByte(9),null,null,"must not replace an existing file");
+            }
+            else
+            {
+                j.Abandon();
+                Must(!Directory.Exists(j.Stage),"unstarted cleanup");
+                continue;
+            }
+            Must(j.Finish(true) && j.Error!=null,"failed stage was committed");
+            Must(!Directory.Exists(j.Stage),"temporary files retained");
+            if(pass==3)
+            {
+                string path=Path.Combine(second,"map.wbax");
+                Must(File.ReadAllText(path)=="external","collision overwrite");
+                File.Delete(path);
+                Directory.Delete(second);
+            }
+            else Must(!Directory.Exists(second),"visible incomplete publication");
+            Must(File.ReadAllBytes(raw)[0]==37,"previous save touched");
+        }
+        bool rejected=false;
+        try { new ResidentSaveJob(first); } catch(IOException) { rejected=true; }
+        Must(rejected && File.ReadAllBytes(raw)[0]==37,"existing target");
+        foreach (string name in new[]{"map.wbax","map.meta","preview.png","preview_small.png","map_stats.s3db"})
+            File.Delete(Path.Combine(first,name));
+        Directory.Delete(first); Directory.Delete(folder); Directory.Delete(root);
+        return "PASS detached UTF8 metadata, collisions, delayed publication, join, failure, zero bytes, two-phase preview, missing preview, failed PNG, missing or failed statistics, collision, abort and previous save";
+    }
+}

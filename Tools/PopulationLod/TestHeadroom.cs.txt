@@ -1,0 +1,49 @@
+using System;
+using CK3TabletopMod;
+
+public static class HeadroomChecks
+{
+    static void Equal(int value, int low, int high)
+    {
+        if(value<low || value>high)throw new Exception("Unexpected deadline forecast "+value);
+    }
+    public static string Check()
+    {
+        long count=0;
+        foreach(long frequency in new long[]{1000000,10000000,1000000000})
+        {
+            var timing=new ResidentHeadroom(frequency);
+            double scale=frequency/1000.0, now=frequency;
+            Equal(timing.Plan(30000,now+6*scale,now),-1,-1);
+            timing.Finished(25000,now+scale);
+            timing.Rendered(now+5*scale);
+            Equal(timing.Plan(30000,now+6*scale,now),45000,45000);
+            Equal(timing.Plan(30000,now+4.15*scale,now),0,1);
+            Equal(timing.Plan(30000,now+5.15*scale,now),24998,25001);
+            Equal(timing.Plan(30000,now-scale,now),0,0);
+            Equal(timing.Plan(30000,0,now),-1,-1);
+            timing.Finished(100,now+900*scale);
+            timing.Rendered(now+904*scale);
+            Equal(timing.Plan(30000,now+5.15*scale,now),24998,25001);
+            // A very long stop must have a bounded effect.
+            timing.Finished(25000,now+800*scale);
+            timing.Rendered(now+1210*scale);
+            Equal(timing.Plan(30000,now+6*scale,now),27000,28000);
+            var rng=new Random(385);
+            for(int i=0;i<100000;i++)
+            {
+                int n=rng.Next(2000,250000);
+                double dt=scale*rng.NextDouble()*17;
+                int grant=timing.Plan(n,now+dt,now);
+                Equal(grant,0,n+n/2);
+                timing.Finished(grant,now+grant*0.00004*scale);
+                timing.Rendered(now+(grant*0.00004+3+rng.NextDouble()*4)*scale);
+                now+=16.667*scale;
+                count++;
+            }
+            timing.Reset();
+            Equal(timing.Plan(30000,now+6*scale,now),-1,-1);
+        }
+        return "PASS "+count+" deadline estimates, render time, GC spike and reset";
+    }
+}

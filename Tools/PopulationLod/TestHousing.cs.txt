@@ -1,0 +1,209 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+
+namespace HousingTests
+{
+    [AttributeUsage(AttributeTargets.Class)]
+    sealed class HarmonyPatch : Attribute { public HarmonyPatch(Type t,string name) { } }
+    static class ResidentWorld { internal static bool Enabled=true; }
+    static class Config { internal static bool worldLoading=false; }
+    static class CK3NativeEngine { internal static bool IsActive=false; }
+
+    enum BuildingState { Normal, Ruins, Removed }
+    enum BuildingOwnershipState { Other, World }
+    enum BuildingAnimationState { Idle, OnRemove }
+    sealed class Docks {}
+    sealed class NanoObject {}
+    static class ResidentGrid { internal static bool Unmodified(Type t,string name){return true;} }
+    static class AccessTools { internal static MethodInfo Method(Type type,string name,Type[] args){return type.GetMethod(name,args);} }
+    sealed class Harmony
+    {
+        internal readonly List<string> Owners=new List<string>();
+        internal static Harmony GetPatchInfo(MethodInfo method){return null;}
+    }
+    static class ResidentDispatch
+    {
+        internal static bool Enabled=true;
+        internal static bool RunBlocks(int count,Action<int> work,Action owner)
+        {
+            if(!Enabled)return false;
+            System.Threading.Tasks.Parallel.For(0,count,work);
+            return true;
+        }
+    }
+    sealed class Building
+    {
+        public Building data { get{return this;} }
+        public Building current_tile { get{return this;} }
+        public Building zone { get{return this;} }
+        public bool _alive { get{return !bad;} }
+        public BuildingState state=BuildingState.Normal;
+        public BuildingOwnershipState state_ownership=BuildingOwnershipState.Other;
+        public BuildingAnimationState animation_state=BuildingAnimationState.Idle;
+        public bool city_building=true;
+        public int city=1;
+        public Building asset,component_docks;
+        public bool docks,bad;
+        public int boats;
+        public static int hashes;
+        public override int GetHashCode(){ hashes++; return base.GetHashCode(); }
+        public readonly HashSet<long> residents=new HashSet<long>();
+        public Building(int id) { asset=component_docks=this; docks=id%16==0; }
+        public bool canBeOccupied(){ return true; }
+        public bool isUsable(){ return !bad; }
+        public bool isAbandoned(){ return bad; }
+        public void clearBoatCounter(){boats=0;}
+        public void increaseBoatCounter(Actor a){boats++;}
+    }
+    sealed class Actor
+    {
+        public int city=1;
+        public readonly Actor data;
+        public readonly int id;
+        public Building home_building,inside_building;
+        public Actor(int i){data=this;id=i;}
+        public void setHomeBuilding(Building b)
+        {
+            if(home_building!=null)clearHomeBuilding();
+            Checks.Mark(b);
+            home_building=b;
+            b.residents.Add(id);
+        }
+        public void clearHomeBuilding(){Checks.Mark(home_building);home_building=null;}
+        public void checkHomeBuilding(){if(home_building!=null && home_building.bad)clearHomeBuilding();}
+        public void exitBuilding(){inside_building=null;}
+        public void cancelAllBeh(){}
+    }
+    sealed class ActorManager : List<Actor>
+    {
+        internal int reads;
+        public new Actor this[int i]{get{reads++;return base[i];}}
+        public ActorManager getSimpleList(){return this;}
+    }
+    sealed class BuildingManager
+    {
+        public bool event_houses=true;
+        public HashSet<Building> occupied_buildings=new HashSet<Building>();
+    }
+    sealed class MapBox
+    {
+        public readonly ActorManager units=new ActorManager();
+        public readonly BuildingManager buildings=new BuildingManager();
+    }
+
+    public static class Checks
+    {
+        const BindingFlags flags=BindingFlags.Static|BindingFlags.NonPublic;
+        static readonly Func<MapBox,bool> run=(Func<MapBox,bool>)Delegate.CreateDelegate(typeof(Func<MapBox,bool>),
+            typeof(ResidentHousing).GetMethod("Prefix",flags));
+        internal static readonly Action<Building> Mark=(Action<Building>)Delegate.CreateDelegate(typeof(Action<Building>),
+            typeof(ResidentHousing).GetMethod("Mark",flags));
+
+        static int Validate(MapBox w)
+        {
+            w.buildings.event_houses=true;
+            w.units.reads=0;
+            if(run(w))
+            {
+                foreach(var house in w.buildings.occupied_buildings)
+                {
+                    house.residents.Clear();
+                    house.boats=0;
+                }
+                foreach(var a in w.units)
+                {
+                    a.checkHomeBuilding();
+                    var h=a.home_building;
+                    if(h!=null){if(h.docks)h.boats++;else h.residents.Add(a.id);}
+                    if(a.inside_building!=null && a.inside_building.bad)a.exitBuilding();
+                }
+                w.buildings.event_houses=false;
+            }
+            if(w.buildings.event_houses)throw new Exception("Unconsumed house event");
+            int reads=w.units.reads,total=0,expected=0;
+            foreach(var house in w.buildings.occupied_buildings)
+            {
+                int prior=-1;
+                if(!house.docks && house.boats!=0 || house.docks && house.residents.Count!=0)
+                    throw new Exception("Dock mixed with housing");
+                foreach(long id in house.residents)
+                {
+                    if(id<=prior || w.units[(int)id].home_building!=house)throw new Exception("Order or association");
+                    prior=(int)id;
+                }
+                total+=house.residents.Count+house.boats;
+            }
+            foreach(var a in w.units)
+            {
+                var h=a.home_building;
+                if(a.inside_building?.bad==true || h?.bad==true)throw new Exception("Invalid building");
+                if(h==null)continue;
+                if(!h.docks && !h.residents.Contains(a.id))throw new Exception("Lost membership");
+                expected++;
+            }
+            if(total!=expected)throw new Exception("House total");
+            return reads;
+        }
+        public static void Check()
+        {
+            var w=new MapBox();
+            ResidentHousing.Clear();
+            var homes=new Building[64];
+            for(int i=0;i<homes.Length;i++)w.buildings.occupied_buildings.Add(homes[i]=new Building(i));
+            for(int i=0;i<512;i++)
+            {
+                var a=new Actor(i);
+                a.setHomeBuilding(homes[i%homes.Length]);
+                w.units.Add(a);
+            }
+            Validate(w);
+            w.units[20].setHomeBuilding(homes[2]);
+            Building.hashes=0;
+            if(Validate(w)!=w.units.Count)throw new Exception("Routine move traversed the roster twice");
+            if(Building.hashes>2)throw new Exception("Routine move hashed unrelated houses "+Building.hashes);
+            Mark(homes[2]);Mark(homes[2]);Mark(homes[9]);Mark(homes[2]);
+            Building.hashes=0;
+            if(Validate(w)!=w.units.Count || Building.hashes>2)throw new Exception("Duplicate events evicted the second house");
+            w.units[9].clearHomeBuilding();
+            if(Validate(w)!=w.units.Count)throw new Exception("Routine departure traversed the roster twice");
+            var r=new Random(12476);
+            for(int i=0;i<4096;i++)
+            {
+                var a=w.units[r.Next(w.units.Count)];
+                var h=homes[r.Next(homes.Length)];
+                if(i%5==0)a.clearHomeBuilding();
+                else a.setHomeBuilding(h);
+                if(i%7==0){a.setHomeBuilding(homes[0]);a.clearHomeBuilding();}
+                var broken=homes[r.Next(homes.Length)];
+                if(i%11==0){broken.bad=true;w.units[39].inside_building=broken;}
+                Validate(w);
+                broken.bad=false;
+            }
+            for(int i=w.units.Count;i<2640;i++)
+            {
+                var extra=new Actor(i);
+                extra.setHomeBuilding(homes[i%homes.Length]);
+                w.units.Add(extra);
+            }
+            Validate(w);
+            for(int i=0;i<96;i++)
+            {
+                ResidentDispatch.Enabled=i%9!=0;
+                w.units[r.Next(w.units.Count)].setHomeBuilding(homes[r.Next(homes.Length)]);
+                var broken=homes[r.Next(homes.Length)];
+                if(i%11==0)
+                {
+                    broken.bad=true;
+                    w.units[2000].inside_building=broken;
+                }
+                Validate(w);
+                broken.bad=false;
+            }
+            if(ResidentHousing.Checked==0 || ResidentHousing.Deferred==0)
+                throw new Exception("No shared validation or invalidation");
+            ResidentHousing.Clear();
+            Console.WriteLine("PASS 4096 serial and 96 parallel/fallback home and dock events including mid-scan invalidations and ordered ID sets");
+        }
+    }
+}

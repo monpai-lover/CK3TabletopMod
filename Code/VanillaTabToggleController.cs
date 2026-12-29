@@ -99,6 +99,7 @@ namespace CK3TabletopMod
 
         private void Awake()
         {
+            useGUILayout = false; // This overlay draws with explicit Rects only.
             Instance = this;
         }
 

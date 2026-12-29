@@ -1,0 +1,70 @@
+using System;
+using System.Collections.Generic;
+
+namespace CK3TabletopMod
+{
+    struct ResourceContainer
+    {
+        public readonly string id;
+        public int amount;
+        public ResourceContainer(string label,int count){ id=label;amount=count; }
+    }
+    class ActorBag { public Dictionary<string,ResourceContainer> dict; }
+    class ActorData
+    {
+        public string name,asset_id,favorite_food;
+        public List<string> saved_traits;
+        public ActorBag inventory;
+    }
+
+    public static class VocabularyTests
+    {
+        static string Duplicate(string s){ return new string(s.ToCharArray()); }
+        static ActorData NewActor()
+        {
+            return new ActorData { name=Duplicate("王福"),asset_id=Duplicate("human"),
+                favorite_food=Duplicate("bread"), saved_traits=new List<string>{Duplicate("strong"),null},
+                inventory=new ActorBag{dict=new Dictionary<string,ResourceContainer>{
+                    {Duplicate("bread"),new ResourceContainer(Duplicate("bread"),7)} }} };
+        }
+        public static string Check()
+        {
+            var table=new ResidentVocabulary();
+            var first=NewActor();
+            table.Share(first);
+            for(int i=0;i<50000;i++)
+            {
+                var next=NewActor();
+                table.Share(next);
+                var bag=next.inventory.dict;
+                if(!ReferenceEquals(first.asset_id,next.asset_id) ||
+                    !ReferenceEquals(first.favorite_food,next.favorite_food) ||
+                    !ReferenceEquals(first.saved_traits[0],next.saved_traits[0]) ||
+                    next.saved_traits[1]!=null || ReferenceEquals(first.name,next.name) ||
+                    next.inventory==first.inventory || bag==first.inventory.dict ||
+                    bag["bread"].amount!=7 || next.saved_traits==first.saved_traits)
+                    throw new Exception("Mutable object, name or shared spelling changed");
+                foreach(var pair in bag)
+                    if(!ReferenceEquals(pair.Key,pair.Value.id))throw new Exception("Repeated resource label");
+                bag.Clear();
+                next.saved_traits.Clear();
+                if(first.inventory.dict.Count!=1 || first.saved_traits.Count!=2)throw new Exception("Aliased actors");
+            }
+            var custom=NewActor();
+            custom.inventory.dict["bread"]=new ResourceContainer("BREAD",8);
+            table.Share(custom);
+            if(custom.inventory.dict["bread"].id!="BREAD")throw new Exception("Merged distinct resource ids");
+            custom.asset_id=null;
+            custom.saved_traits=null;
+            custom.inventory=null;
+            for(int i=0;i<16384;i++)
+            {
+                string word=i.ToString();
+                custom.favorite_food=word;
+                table.Share(custom);
+                if(custom.favorite_food!=word || table.Count>4096)throw new Exception("Vocabulary bounds");
+            }
+            return "PASS 50000 independent inventories and trait lists, 16384 distinct labels and case-sensitive IDs";
+        }
+    }
+}

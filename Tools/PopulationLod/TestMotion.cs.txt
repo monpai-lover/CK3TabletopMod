@@ -1,0 +1,83 @@
+using System;
+using MotionTest;
+namespace MotionTest
+{
+    struct Vector2 { internal float x,y; }
+    sealed class WorldTile { internal Vector2 pos; }
+    static class Mathf { internal static float Min(float a,float b) {return a<b?a:b;} }
+
+    public static class CheckMotion
+    {
+        public static void Check()
+        {
+            var rand=new Random(3893);
+            long n=0,away=0,blocked=0,over=0;
+            for(int r=0;r<1554;r++)
+            {
+                int len=rand.Next(1,192);
+                var path=new WorldTile[len+1];
+                int x=1000,y=1000;
+                for(int j=0;j<=len;j++)
+                {
+                    int d=rand.Next(4);
+                    x+=d==0?-1:d==1?1:0;
+                    y+=d==2?-1:d==3?1:0;
+                    path[j]=new WorldTile{pos=new Vector2{x=x,y=y}};
+                }
+                float speed=1.1f+rand.Next(128)*.009f;
+                float offset=rand.Next(4096)*.071f;
+                float lateral=(rand.Next(64)-32)*.008f;
+                float face=r%2==0?-1:1;
+                float px=0,py=0;
+                bool walking=false;
+                int edge=0;
+                WorldTile tile=null;
+                var used=new ResidentMotion {Facing=face};
+                double now=rand.Next(175000), departure=0;
+                for(int j=0;j<350;j++)
+                {
+                    now+=j%49==0?-391.25:j%13==1?0:j%23==4?1872.5:.1;
+                    var prediction=used;
+                    bool found=prediction.Advance(len,now,speed,offset,out float fraction,out bool back);
+                    bool reject=(j%13==0);
+                    if(found && !reject)prediction.Place(path,fraction,back,lateral);
+                    if(j%11==3){over++;continue;}
+                    used=prediction;
+                    double clock=now*speed+offset;
+                    double elapsed=clock-departure;
+                    if(elapsed<0 || elapsed>=2*len+7)
+                    {
+                        elapsed=clock%(2*len+7);
+                        if(elapsed<0)elapsed+=2*len+7;
+                        departure=clock-elapsed;
+                    }
+                    bool outdoor=elapsed<2*len+2;
+                    if(outdoor)
+                    {
+                        bool returning=elapsed>=len+2;
+                        walking=elapsed<len || returning;
+                        float f=returning?(float)(2*len+2-elapsed):Math.Min(len,(float)elapsed);
+                        edge=Math.Min((int)f,len-1);
+                        if(!reject)
+                        {
+                            var a=path[edge];var b=path[edge+1];
+                            float k=f-edge;
+                            tile=k<.5f?a:b;
+                            float dx=b.pos.x-a.pos.x,dy=b.pos.y-a.pos.y;
+                            px=a.pos.x+dx*k+lateral;
+                            py=a.pos.y+dy*k+lateral*.4f;
+                            if(dx!=0)face=returning?-dx:dx;
+                        }
+                        else blocked++;
+                    }
+                    else away++;
+                    if(found!=outdoor || used.Facing!=face || used.Moving!=walking ||
+                        used.Position.x!=px || used.Position.y!=py || used.Edge!=edge ||
+                        used.Tile!=tile || used.Departure!=departure)throw new Exception("Path changed "+r+" "+j);
+                    n++;
+                }
+            }
+            Console.WriteLine("PASS {0} positions, {1} indoor, {2} invalid and {3} predictions left uncommitted",n,away,blocked,over);
+        }
+    }
+}

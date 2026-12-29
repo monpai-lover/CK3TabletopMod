@@ -6,7 +6,7 @@
     <RootNamespace>CK3TabletopMod</RootNamespace>
     <AssemblyName>CK3TabletopMod</AssemblyName>
     <TargetFramework>net48</TargetFramework>
-    <LangVersion>7.3</LangVersion>
+    <LangVersion>8.0</LangVersion>
     <ImplicitUsings>disable</ImplicitUsings>
     <FileAlignment>512</FileAlignment>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
@@ -40,6 +40,22 @@
       <HintPath>$(NewModDir)\0Harmony.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="Mono.Cecil">
+      <HintPath>$(WorldBoxManaged)\..\StreamingAssets\mods\NML\Assemblies\Mono.Cecil.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="MonoMod.Utils">
+      <HintPath>$(WorldBoxManaged)\..\StreamingAssets\mods\NML\Assemblies\MonoMod.Utils.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="C5">
+      <HintPath>$(WorldBoxManaged)\C5.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SQLite">
+      <HintPath>$(WorldBoxManaged)\SQLite.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <Reference Include="Newtonsoft.Json">
       <HintPath>$(WorldBoxManaged)\Newtonsoft.Json.dll</HintPath>
       <Private>false</Private>
@@ -53,6 +69,10 @@
     </Reference>
     <Reference Include="UnityEngine.CoreModule">
       <HintPath>$(WorldBoxManaged)\UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.AnimationModule">
+      <HintPath>$(WorldBoxManaged)\UnityEngine.AnimationModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.InputLegacyModule">

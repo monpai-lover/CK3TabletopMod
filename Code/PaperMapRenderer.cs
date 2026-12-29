@@ -14,7 +14,7 @@ namespace CK3TabletopMod
     ///   without EVER triggering a political map rebuild!
     /// - Half-res (max 512/axis) async Task.Run _PoliticalTex & _CityBorderTex (4x-6x fewer pixels, <0.3ms upload).
     /// </summary>
-    public class PaperMapRenderer : MonoBehaviour
+    public partial class PaperMapRenderer : MonoBehaviour
     {
         public static PaperMapRenderer Instance { get; private set; }
 
@@ -79,6 +79,7 @@ namespace CK3TabletopMod
         private readonly Dictionary<long, Color32> _ownerColorMap = new Dictionary<long, Color32>(64);
         private long[] _smoothHighlightOwner;
         private Color32[] _highlightPixels;
+        private readonly ResidentSiegeMask _siegeMask = new ResidentSiegeMask();
 
         // Isolated async worker buffers (allocated lazily only if runtime async rebuild is triggered)
         private Color32[] _bgTerrainPixels;
@@ -127,6 +128,7 @@ namespace CK3TabletopMod
         private float _politicalCheckTimer;
         private float _terrainDirtyCheckTimer;
         private float _terrainRefreshTimer;
+        private int _politicsWait, _terrainWait, _paintWait;
         private bool _terrainDirtyFlag;
         private bool _forceImmediatePolitical;
         private int _lastWorldSeedId = -1;
@@ -253,7 +255,19 @@ namespace CK3TabletopMod
             if (World.world == null || MapBox.width <= 0 || MapBox.height <= 0) return;
 
             _worldGenToken++;
+            // A previous world's worker may still finish after a quick reload.
+            // Retire its buffers instead of letting it write into the new map.
+            if (_terrainWorkerTask != null) _bgTerrainPixels = null;
             _terrainWorkerTask = null;
+            ResetTileCache();
+            if (_politicalWorkerTask != null)
+            {
+                _bgPolPixels = null;
+                _bgZoneOwnerKeys = null;
+                _bgOwnerColorMap = null;
+                _bgOpenWaterRef = null;
+                _bgSmoothHighlightOwner = null;
+            }
             _politicalWorkerTask = null;
             _politicalRebuildQueued = false;
 
@@ -284,6 +298,7 @@ namespace CK3TabletopMod
         public void MarkTerrainDirty()
         {
             _terrainDirtyFlag = true;
+            _forceTerrainSnapshot = true;
         }
 
         public void ForcePoliticalRefresh()
@@ -340,8 +355,7 @@ namespace CK3TabletopMod
                 int zh = World.world.zone_calculator.zones_total_y;
                 float sx = (float)_hlTexWidth / zw;
                 float sy = (float)_hlTexHeight / zh;
-                int totalPx = _hlTexWidth * _hlTexHeight;
-                byte[] occRaw = new byte[totalPx];
+                _siegeMask.Begin(_hlTexWidth, _hlTexHeight);
                 bool anyOcc = false;
 
                 List<City> cities = World.world.cities.list;
@@ -363,40 +377,11 @@ namespace CK3TabletopMod
                         int x1 = Mathf.Clamp(Mathf.CeilToInt((z.x + 1) * sx), x0 + 1, _hlTexWidth);
                         int y0 = Mathf.Clamp(Mathf.FloorToInt(z.y * sy), 0, _hlTexHeight - 1);
                         int y1 = Mathf.Clamp(Mathf.CeilToInt((z.y + 1) * sy), y0 + 1, _hlTexHeight);
-                        for (int py = y0; py < y1; py++)
-                        {
-                            int row = py * _hlTexWidth;
-                            for (int px = x0; px < x1; px++)
-                            {
-                                if (val > occRaw[row + px]) occRaw[row + px] = val;
-                            }
-                        }
+                        _siegeMask.Add(x0, y0, x1, y1, val);
                     }
                 }
 
-                if (anyOcc)
-                {
-                    // Single fast 3x3 smoothing pass eliminates staircase box edges!
-                    for (int py = 1; py < _hlTexHeight - 1; py++)
-                    {
-                        int row = py * _hlTexWidth;
-                        for (int px = 1; px < _hlTexWidth - 1; px++)
-                        {
-                            int idx = row + px;
-                            int sum = occRaw[idx] * 4
-                                    + occRaw[idx - 1] + occRaw[idx + 1]
-                                    + occRaw[idx - _hlTexWidth] + occRaw[idx + _hlTexWidth]
-                                    + (occRaw[idx - _hlTexWidth - 1] + occRaw[idx - _hlTexWidth + 1] + occRaw[idx + _hlTexWidth - 1] + occRaw[idx + _hlTexWidth + 1]) / 2;
-                            byte smoothed = (byte)Mathf.Min(185, sum / 10);
-                            if (smoothed > 0)
-                            {
-                                Color32 p = _highlightPixels[idx];
-                                p.b = smoothed;
-                                _highlightPixels[idx] = p;
-                            }
-                        }
-                    }
-                }
+                if (anyOcc) _siegeMask.Paint(_highlightPixels);
             }
 
             _highlightTex.SetPixels32(_highlightPixels);
@@ -432,7 +417,11 @@ namespace CK3TabletopMod
             float dt = Time.unscaledDeltaTime;
 
             // Zero false terrain rebuilds: inspect tiles_dirty only for structural changes (height/water/lava/mountain/hill/snow/sand)
-            if (!_terrainDirtyFlag && _terrainWorkerTask == null)
+            if (_sourceTiles != null)
+            {
+                DrainTileChanges();
+            }
+            else if (!_terrainDirtyFlag && _terrainWorkerTask == null)
             {
                 _terrainDirtyCheckTimer += dt;
                 if (_terrainDirtyCheckTimer >= TerrainDirtyCheckInterval)
@@ -458,7 +447,8 @@ namespace CK3TabletopMod
 
             // Throttled passive political polling (0.90s); manual MapMode switches trigger immediately!
             _politicalCheckTimer += dt;
-            if (_forceImmediatePolitical || _politicalCheckTimer >= PoliticalCheckInterval)
+            if (_forceImmediatePolitical || (_politicalCheckTimer >= PoliticalCheckInterval &&
+                ResidentSchedule.Take(ref _politicsWait, 4)))
             {
                 _politicalCheckTimer = 0.0f;
                 bool immediate = _forceImmediatePolitical;
@@ -518,7 +508,8 @@ namespace CK3TabletopMod
 
         private void PollAsyncWorkers()
         {
-            if (_terrainWorkerTask != null && _terrainWorkerTask.IsCompleted)
+            if (_terrainWorkerTask != null && _terrainWorkerTask.IsCompleted &&
+                ResidentSchedule.Take(ref _terrainWait, 3))
             {
                 bool ok = !_terrainWorkerTask.IsFaulted && !_terrainWorkerTask.IsCanceled && _terrainWorkerGen == _worldGenToken;
                 if (_terrainWorkerTask.IsFaulted && _terrainWorkerTask.Exception != null)
@@ -542,12 +533,14 @@ namespace CK3TabletopMod
                     _smoothColorTex.Apply(false, false);
 
                     _terrainVersion++;
+                    NotifyChangedChunks();
                     _terrainRebuildCount++;
                     _lastPoliticalSignature = -1; // refresh political coast masks asynchronously if terrain changed
                 }
             }
 
-            if (_politicalWorkerTask != null && _politicalWorkerTask.IsCompleted)
+            if (_politicalWorkerTask != null && _politicalWorkerTask.IsCompleted &&
+                (_forceImmediatePolitical || ResidentSchedule.Take(ref _paintWait, 3)))
             {
                 bool ok = !_politicalWorkerTask.IsFaulted && !_politicalWorkerTask.IsCanceled && _politicalWorkerGen == _worldGenToken;
                 if (_politicalWorkerTask.IsFaulted && _politicalWorkerTask.Exception != null)
@@ -948,8 +941,15 @@ namespace CK3TabletopMod
                 dstTreeMask[idx] = hasTree ? (byte)1 : (byte)0;
                 dstColorA[idx] = new Color32(groundColor.r, groundColor.g, groundColor.b, 255);
                 dstTerrainPixels[idx] = new Color32(heightClamped, biomeCode, 128, 0);
+                if (_sourceTiles != null)
+                    _sourceTiles[idx] = new TileInput { Ground = dstColorA[idx], Terrain = dstTerrainPixels[idx],
+                        Biome = dstRawBiome[idx], Tree = dstTreeMask[idx], Water = dstIsWater[idx] };
             }
+            CaptureVolcanoes(outVolcanoes);
+        }
 
+        private static void CaptureVolcanoes(List<Vector2Int> outVolcanoes)
+        {
             outVolcanoes.Clear();
             if (AssetManager.buildings != null)
             {
@@ -976,6 +976,12 @@ namespace CK3TabletopMod
             if (World.world.tiles_list.Length < total) return;
 
             List<Vector2Int> volcanoes = new List<Vector2Int>(4);
+            if (ResidentWorld.Enabled && total >= 256 * 256)
+            {
+                _sourceTiles = new TileInput[total];
+                _inQueue = new bool[total];
+                EnsureAsyncTerrainBuffers(total);
+            }
             SnapshotRawTerrainMainThread(w, h, total, _rawElevation, _rawBiome, _isWaterMask, _smoothColorA, _terrainPixels, _treeMask, volcanoes);
 
             ComputeTerrainBakeCore(
@@ -1005,19 +1011,48 @@ namespace CK3TabletopMod
 
             EnsureAsyncTerrainBuffers(total);
             List<Vector2Int> volcanoes = new List<Vector2Int>(4);
-            SnapshotRawTerrainMainThread(w, h, total, _bgRawElev, _bgRawBiome, _bgIsWater, _bgColorA, _bgTerrainPixels, _bgTreeMask, volcanoes);
+            if (_sourceTiles == null || _forceTerrainSnapshot)
+            {
+                SnapshotRawTerrainMainThread(w, h, total, _bgRawElev, _bgRawBiome, _bgIsWater, _bgColorA, _bgTerrainPixels, _bgTreeMask, volcanoes);
+                _forceTerrainSnapshot = false;
+                _wholeMapChanged = true;
+            }
+            else CaptureVolcanoes(volcanoes);
 
-            int gen = _worldGenToken;
-            _terrainWorkerGen = gen;
+            // All arrays are captured by value. Workers never touch WorldTile
+            // objects or mutable renderer fields, even during a world change.
+            var source = _sourceTiles;
+            var elevation = _bgRawElev;
+            var biome = _bgRawBiome;
+            var water = _bgIsWater;
+            var open = _bgIsOpenWater;
+            var bfs = _bgWaterBfsDist;
+            var bfsQueue = _bgWaterBfsQueue;
+            var alpha = _bgAlphaScratch;
+            var sea = _bgDistSea;
+            var land = _bgDistLand;
+            var smoothA = _bgSmoothElevA;
+            var smoothB = _bgSmoothElevB;
+            var colorA = _bgColorA;
+            var colorB = _bgColorB;
+            var trees = _bgTreeMask;
+            var pixels = _bgTerrainPixels;
+            _terrainWorkerGen = _worldGenToken;
             _terrainWorkerTask = Task.Run(() =>
             {
-                ComputeTerrainBakeCore(
-                    w, h, total, volcanoes,
-                    _bgRawElev, _bgIsWater, _bgIsOpenWater,
-                    _bgWaterBfsDist, _bgWaterBfsQueue, _bgAlphaScratch,
-                    _bgDistSea, _bgDistLand,
-                    _bgSmoothElevA, _bgSmoothElevB,
-                    _bgColorA, _bgColorB, _bgTreeMask, _bgTerrainPixels);
+                if (source != null)
+                    for (int i = 0; i < total; i++)
+                    {
+                        TileInput input = source[i];
+                        colorA[i] = input.Ground;
+                        pixels[i] = input.Terrain;
+                        elevation[i] = input.Terrain.r;
+                        biome[i] = input.Biome;
+                        trees[i] = input.Tree;
+                        water[i] = input.Water;
+                    }
+                ComputeTerrainBakeCore(w, h, total, volcanoes, elevation, water, open, bfs, bfsQueue, alpha,
+                    sea, land, smoothA, smoothB, colorA, colorB, trees, pixels);
             });
         }
 
@@ -1344,6 +1379,38 @@ namespace CK3TabletopMod
         // Half-Res Political Bake Pipeline (Synchronous on load; Async Task.Run during play)
         // =====================================================================
 
+        private readonly MapModeBridge.ZoneOwners _resolvedOwners = new MapModeBridge.ZoneOwners();
+
+        // Only the default kingdom and alliance modes have a city-wide
+        // answer. Re-evaluate each owner's hierarchy and colour for this
+        // frame before copying the pixels to the political worker.
+        internal static bool SnapshotClaims(MapModeBridge.ZoneOwners owners, MetaType activeMode,
+            List<TileZone> zones, int width, int height, long[] keys, Color32[] colors, Dictionary<long,Color32> palette)
+        {
+            var claims = ResidentDirtyZones.Claims;
+            if (!owners.ByCity || Config.worldLoading || CK3NativeEngine.IsActive ||
+                !claims.Prepare(zones,width,height)) return false;
+            foreach (var pair in claims.Groups)
+            {
+                var group = pair.Value;
+                var meta = owners.Get(group[0].Zone,out var kind);
+                if (!(meta is NanoObject owner)) continue;
+                long key = (owner.id << 5) | ((long)kind & 31L);
+                if (!palette.TryGetValue(key,out var color))
+                {
+                    color = MapModeBridge.GetMetaDisplayColor(meta,activeMode);
+                    palette.Add(key,color);
+                }
+                for (int i=0; i<group.Count; i++)
+                {
+                    int index = group[i].Pixel;
+                    keys[index] = key;
+                    colors[index] = color;
+                }
+            }
+            return true;
+        }
+
         private bool SnapshotPoliticalZonesMainThread(
             long[] dstOwnerKeys, Color32[] dstColors, Dictionary<long, Color32> dstColorMap)
         {
@@ -1378,10 +1445,13 @@ namespace CK3TabletopMod
             MetaTypeAsset activeAsset;
             MetaType activeMode = MapModeBridge.GetEffectivePoliticalMode(out activeAsset);
             if (activeMode == MetaType.None) return false;
+            _resolvedOwners.Begin(activeMode,activeAsset);
 
             ZoneCalculator zc = World.world.zone_calculator;
             List<TileZone> zones = zc != null ? zc.zones : null;
             if (zones == null) return false;
+            if (SnapshotClaims(_resolvedOwners,activeMode,zones,_hlWidth,_hlHeight,
+                dstOwnerKeys,dstColors,dstColorMap)) return true;
 
             for (int i = 0; i < zones.Count; i++)
             {
@@ -1389,7 +1459,7 @@ namespace CK3TabletopMod
                 if (z == null || z.x < 0 || z.y < 0 || z.x >= _hlWidth || z.y >= _hlHeight) continue;
 
                 MetaType resolvedType;
-                IMetaObject meta = MapModeBridge.ResolveZoneMetaObject(z, activeMode, activeAsset, out resolvedType);
+                IMetaObject meta = _resolvedOwners.Get(z, out resolvedType);
                 if (meta == null) continue;
 
                 NanoObject nano = meta as NanoObject;
@@ -1397,13 +1467,14 @@ namespace CK3TabletopMod
 
                 int zIdx = z.y * _hlWidth + z.x;
                 long ownerKey = (nano.id << 5) | ((long)resolvedType & 31L);
-                Color32 col = MapModeBridge.GetMetaDisplayColor(meta, activeMode);
-                dstOwnerKeys[zIdx] = ownerKey;
-                dstColors[zIdx] = col;
-                if (!dstColorMap.ContainsKey(ownerKey))
+                Color32 col;
+                if (!dstColorMap.TryGetValue(ownerKey,out col))
                 {
+                    col = MapModeBridge.GetMetaDisplayColor(meta, activeMode);
                     dstColorMap[ownerKey] = col;
                 }
+                dstOwnerKeys[zIdx] = ownerKey;
+                dstColors[zIdx] = col;
             }
 
             return true;
@@ -1438,7 +1509,7 @@ namespace CK3TabletopMod
             int total = _texWidth * _texHeight;
             EnsureAsyncPoliticalBuffers(polTotal, hlTotal, hlTexTotal, total);
 
-            // Fast (<0.15ms) main-thread zone snapshot
+            // Snapshot before dispatch, including changes made this frame.
             bool hasAny = SnapshotPoliticalZonesMainThread(_zoneOwnerKeys, _zoneColors, _ownerColorMap);
             Array.Copy(_zoneOwnerKeys, _bgZoneOwnerKeys, hlTotal);
             Array.Copy(_zoneColors, _bgZoneColors, hlTotal);
@@ -1453,14 +1524,24 @@ namespace CK3TabletopMod
             int tw = _texWidth, th = _texHeight, pw = _polWidth, ph = _polHeight;
             int hw = _hlWidth, hh = _hlHeight, htw = _hlTexWidth, hth = _hlTexHeight;
             _politicalWorkerGen = gen;
+            // Keep an in-flight worker on its own generation's buffers even
+            // when another map of exactly the same dimensions replaces it.
+            var owners = _bgZoneOwnerKeys;
+            var colors = _bgOwnerColorMap;
+            var water = _bgOpenWaterRef;
+            var ids = _bgPixelKingdomId;
+            var idsB = _bgPixelKingdomIdB;
+            var mask = _bgPolBandMaskA;
+            var maskB = _bgPolBandMaskB;
+            var dist = _bgDistPolInward;
+            var alpha = _bgPolAlphaScratch;
+            var highlight = _bgSmoothHighlightOwner;
+            var pixels = _bgPolPixels;
             _politicalWorkerTask = Task.Run(() =>
             {
                 ComputePoliticalBakeCore(
                     hasAny, tw, th, pw, ph, hw, hh, htw, hth,
-                    _bgZoneOwnerKeys, _bgOwnerColorMap, _bgOpenWaterRef,
-                    _bgPixelKingdomId, _bgPixelKingdomIdB,
-                    _bgPolBandMaskA, _bgPolBandMaskB, _bgDistPolInward, _bgPolAlphaScratch,
-                    _bgSmoothHighlightOwner, _bgPolPixels);
+                    owners, colors, water, ids, idsB, mask, maskB, dist, alpha, highlight, pixels);
             });
         }
 
@@ -2222,6 +2303,7 @@ namespace CK3TabletopMod
             _polHeight = 0;
             _hlWidth = 0;
             _hlHeight = 0;
+            _siegeMask.Clear();
             _hlTexWidth = 0;
             _hlTexHeight = 0;
             _lastBoundPaperWorldColorTex = null;

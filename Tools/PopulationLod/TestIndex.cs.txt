@@ -1,0 +1,124 @@
+using System;
+using System.Collections.Generic;
+using CK3TabletopMod;
+
+public static class IndexTests
+{
+    static void Match(ResidentIndex<object> data,Dictionary<long,object> baseline,long id)
+    {
+        object a,b;
+        bool found=baseline.TryGetValue(id,out b);
+        if(found!=data.ContainsKey(id) || found!=data.TryGetValue(id,out a) ||
+           !ReferenceEquals(a,b) || found && data[id]!=b || data.Count!=baseline.Count)
+            throw new InvalidOperationException("Lookup mismatch "+id);
+    }
+    static int CheckIncoming()
+    {
+        int count=0;
+        long[][] ranges={new[]{0L,0L},new[]{87L,157L},new[]{long.MaxValue-20000,long.MaxValue},
+            new[]{long.MinValue,long.MaxValue},new[]{long.MinValue,long.MinValue+32000},
+            new[]{22L,244444444444L},new[]{-1L,4096L}};
+        var random=new Random(3317);
+        foreach(var r in ranges)
+        {
+            var original=new HashSet<long>();
+            var source=new ResidentLoadIds(32001,r[0],r[1]);
+            for(int i=0;i<48000;i++)
+            {
+                long id=i<2 ? r[i] : unchecked(r[0]+random.Next(0,32001));
+                if (id>r[1] || id<r[0]) id=r[i&1];
+                if(source.Add(id)!=original.Add(id)) throw new Exception("Duplicate incoming id");
+                long before=unchecked(r[0]-1), after=unchecked(r[1]+1);
+                if(source.Contains(id)!=original.Contains(id) || source.Contains(before)!=original.Contains(before) ||
+                    source.Contains(after)!=original.Contains(after) || source.Contains(0)!=original.Contains(0))
+                    throw new Exception("Incoming partner membership");
+                count++;
+            }
+        }
+        const int n=2200000;
+        long prior=GC.GetAllocatedBytesForCurrentThread();
+        var dense=new ResidentLoadIds(n,5000001,5000000+n);
+        for(int i=n;i>0;i--)if(!dense.Add(i+5000000L))throw new Exception("Lost dense id");
+        for(int i=n;i>0;i--)if(!dense.Contains(i+5000000L))throw new Exception("Lost dense partner");
+        long delta=GC.GetAllocatedBytesForCurrentThread()-prior;
+        if(delta>300000)throw new Exception("Unexpected incoming ID overhead "+delta);
+        Console.WriteLine("PASS "+count+" incoming overlaps and long limits, "+n+" dense IDs in "+delta+" bytes");
+        return count;
+    }
+    public static string Check()
+    {
+        CheckIncoming();
+        var rng=new Random(51025);
+        var many=new[]{new[]{0L,170002L},new[]{1589000000L,1589189888L},
+            new[]{long.MaxValue-166666,long.MaxValue},new[]{long.MinValue,long.MaxValue},
+            new[]{4L,4000000000L},new[]{long.MaxValue,long.MinValue}};
+        int mutations=0;
+        for(int j=0;j<many.Length;j++)
+        {
+            var range=many[j];
+            var data=new ResidentIndex<object>(100000,range[0],range[1]);
+            if((data.Capacity>0)!=(j<3) || data.Capacity>210000)throw new Exception("Sparse ID allocation "+j);
+            var baseline=new Dictionary<long,object>();
+            for(int i=0;i<290000;i++)
+            {
+                long k=i<2?range[i]:unchecked(range[0]+(long)rng.Next(-90,205000));
+                if(i%13==0)k=unchecked((long)rng.Next()*913047L);
+                Match(data,baseline,k);
+                if (rng.Next(5)<2)
+                {
+                    if(data.Remove(k)!=baseline.Remove(k))throw new Exception("Remove mismatch");
+                }
+                else
+                {
+                    bool clash=baseline.ContainsKey(k), threw=false;
+                    var o=new object();
+                    try{data.Add(k,o);}catch(ArgumentException){threw=true;}
+                    if(threw!=clash)throw new Exception("Duplicate handling");
+                    if(!clash)baseline.Add(k,o);
+                }
+                Match(data,baseline,k);
+                mutations++;
+            }
+            var all=new HashSet<object>(data.Values);
+            if(!all.SetEquals(baseline.Values)||all.Count!=baseline.Count)throw new Exception("Invalid enumeration");
+            foreach(var kv in baseline)Match(data,baseline,kv.Key);
+            var live=new HashSet<long>{long.MinValue,long.MaxValue,range[0],range[1]};
+            var frozen=data.Freeze(live);
+            if((frozen!=null)!=(j<3))throw new Exception("Expected dense snapshot only");
+            live.Clear();
+            foreach(var key in baseline.Keys) if(!data.Remove(key))throw new Exception("Erase boundary");
+            if (frozen!=null)
+            {
+                foreach(long id in baseline.Keys) if(!frozen.Contains(id))throw new Exception("Lost frozen ID");
+                for(int l=-124;l<206000;l++)
+                {
+                    long id=unchecked(range[0]+l);
+                    bool expected=baseline.ContainsKey(id)||id==range[0]||id==range[1]||id==long.MinValue||id==long.MaxValue;
+                    if (l%5==0)data.Add(id,new object());
+                    if(frozen.Contains(id)!=expected)throw new Exception("Snapshot followed mutations "+id);
+                }
+                for(int l=-124;l<206000;l++)if(l%5==0)data.Remove(unchecked(range[0]+l));
+            }
+            if(data.Count!=0)throw new Exception("Empty count");
+        }
+        foreach(var data in new[]{new ResidentIndex<long>(),new ResidentIndex<long>(4096,10,5000)})
+        {
+            bool rejected=false;
+            try{data.Add(14,default(long));}catch(ArgumentNullException){rejected=true;}
+            if(!rejected || data.Count!=0)throw new Exception("Empty handle");
+            for(int i=-222;i<6000;i++)data.Add(i,i+501);
+            for(int i=-222;i<6000;i+=2)if(!data.Remove(i) || data.Remove(i))throw new Exception("Erase twice");
+            var live=new HashSet<long>(data.Values);
+            for(int i=-222;i<6000;i++)
+            {
+                bool found=data.TryGetValue(i,out long v);
+                if(data.ContainsKey(i)!=found || (i%2!=0)!=found || v!=(found ? i+501 : 0) ||
+                    live.Contains(i+501)!=found)throw new Exception("Value slot mismatch");
+            }
+        }
+        var empty=new ResidentIndex<object>();
+        empty.Add(long.MaxValue,new object());
+        if(empty.Capacity!=0 || !empty.ContainsKey(long.MaxValue))throw new Exception("Unknown bounds");
+        return "PASS "+mutations+" ID mutations and detached partner checks, dense / sparse / long limits / duplicates / erasure";
+    }
+}

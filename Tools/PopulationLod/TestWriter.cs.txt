@@ -1,0 +1,996 @@
+// Optional lightweight preflight. Use the installed game's managed types in
+// a separate CLR process. The in-game writer test is still needed on Mono.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Globalization;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using Newtonsoft.Json;
+using PathStep=EpPathFinding.cs.Node;
+
+public static class WriterChecks
+{
+    public static void Main(string[] args)
+    {
+        if (args.Length != 4 && args.Length != 5) throw new ArgumentException("Pass Managed, mod, game DLL and comparison file");
+        AppDomain.CurrentDomain.AssemblyResolve += delegate(object sender, ResolveEventArgs e) {
+            string name = new AssemblyName(e.Name).Name;
+            string file = name=="Assembly-CSharp" ? args[2] : Path.Combine(args[0],name+".dll");
+            return File.Exists(file) ? Assembly.LoadFrom(file) : null;
+        };
+        try
+        {
+            var mod=Assembly.LoadFrom(args[1]);
+            // The original converter locates a nonpublic dictionary. The
+            // publicized assembly is suitable for the mod's access, but not
+            // for running that converter. Use a fresh CLR for each pass.
+            if(args[3]=="pages")
+            {
+                Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Newtonsoft.Json.dll"));
+                CheckActorPages(mod);
+                return;
+            }
+            if(args[3]=="sections")
+            {
+                Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Newtonsoft.Json.dll"));
+                CheckTimestamps(mod);
+                CheckGrids(mod);
+                CheckSections(mod);
+                CheckCivicTables(mod);
+                CheckFrontier(mod);
+                return;
+            }
+            if(args.Length==4) { CheckNames(mod); CheckDefaults(mod); Check(mod,null,false); }
+            Check(mod,args[3],args.Length==5);
+        }
+        catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
+    }
+
+    static void CheckTimestamps(Assembly mod)
+    {
+        var type=mod.GetType("CK3TabletopMod.ResidentTimes",true);
+        var flags=BindingFlags.Static|BindingFlags.NonPublic;
+        var write=(Func<double,char[],int,int>)Delegate.CreateDelegate(
+            typeof(Func<double,char[],int,int>),type.GetMethod("Timestamp",flags));
+        var writeFloat=(Func<float,char[],int,int>)Delegate.CreateDelegate(
+            typeof(Func<float,char[],int,int>),type.GetMethod("Scalar",flags));
+        var text=new char[84];
+        var rng=new Random(47392);
+        var bits=new byte[8];
+        var bounds=new double[]{0,-0.0,1,-15.25,1e-3,1e-7,1e12,1e18,1.0000000000000002,2.5e-314,
+            Math.PI,12345.12345,double.MaxValue,double.MinValue,double.Epsilon};
+        for(int i=0;i<150000;i++)
+        {
+            rng.NextBytes(bits);
+            double value=i<bounds.Length?bounds[i]:i%2==0?BitConverter.ToDouble(bits,0):rng.NextDouble()*100000.0;
+            if(double.IsNaN(value) || double.IsInfinity(value))continue;
+            int k=i%47;
+            text[k]='Q';text[k+34]='R';
+            int n=write(value,text,k+1);
+            if(n==0 || n>32 || text[k]!='Q' || text[k+34]!='R' ||
+                new string(text,k+1,n)!=JsonConvert.ToString(value))
+                throw new Exception("Timestamp mismatch "+value+" length="+n);
+            float amount=BitConverter.ToSingle(bits,0);
+            if(float.IsNaN(amount) || float.IsInfinity(amount))continue;
+            int m=writeFloat(amount,text,k+1);
+            if(m==0 || m>32 || text[k]!='Q' || text[k+34]!='R' ||
+                new string(text,k+1,m)!=JsonConvert.ToString(amount))
+                throw new Exception("Float mismatch "+amount+" length="+m);
+        }
+        if(write(double.PositiveInfinity,text,0)!=0 || writeFloat(float.NaN,text,0)!=0)
+            throw new Exception("Special number must fall back to the serializer");
+        Console.WriteLine("PASS 150000 timestamp and scalar trials vs Newtonsoft.Json including subnormal values");
+    }
+
+    static void CheckGrids(Assembly mod)
+    {
+        var type=mod.GetType("CK3TabletopMod.ResidentWorld+FrameWriter",true);
+        var sections=mod.GetType("CK3TabletopMod.ResidentSection",true);
+        const BindingFlags hidden=BindingFlags.NonPublic|BindingFlags.Instance;
+        var method=type.GetMethod("Frame",hidden);
+        var grids=type.GetField("Grids",hidden);
+        if(grids==null)throw new Exception("Terrain tables still encoded on the game thread");
+        var offset=sections.GetField("Offset",hidden);
+        var write=sections.GetMethod("Write",hidden);
+        var map=(SavedMap)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(SavedMap));
+        map.tileArray=new int[1024][];
+        map.tileAmounts=new int[1024][];
+        map.tileMap=new List<string>{"森林🍃", "tileArray", "tileAmounts", "[拾荒]"};
+        map.tileMap.Add(new string('汉',90123)+"\n\\\"\t\u2028\u2029🍃");
+        map.tileMap.Add(new string('m',4096));
+        map.tileMap.Add(new string('j',4095));
+        map.tileMap.Add(new string('q',1048576));
+        var random=new Random(1234);
+        for(int j=0;j<1024;j++)
+        {
+            int n=j%293;
+            map.tileArray[j]=new int[n];
+            map.tileAmounts[j]=new int[n];
+            for(int k=0;k<n;k++)
+            {
+                map.tileArray[j][k]=random.Next(-8,2000);
+                map.tileAmounts[j][k]=random.Next(1,129);
+            }
+        }
+        map.tileArray[0]=null;
+        map.tileArray[10][0]=int.MinValue;
+        map.tileAmounts[13][2]=int.MaxValue;
+        var fire=map.fire=new List<int>();
+        var eaters=map.conwayEater=new List<int>();
+        var creators=map.conwayCreator=new List<int>();
+        var ice=map.frozen_tiles=new List<int>();
+        for(int i=0;i<1048576;i++)
+        {
+            if(i%3==0)ice.Add(i);
+            if(i%49==0)fire.Add(i);
+            if(i%128==0)eaters.Add(i);
+            if(i%181==0)creators.Add(i);
+        }
+        fire.Add(int.MinValue);
+        fire.Add(int.MaxValue);
+        string native;
+        using(var expected=new StringWriter(CultureInfo.InvariantCulture))
+        using(var json=new JsonTextWriter(expected))
+        {
+            JsonHelper.writer.Serialize(json,map);
+            json.Flush();
+            native=expected.ToString();
+        }
+        var tile=map.tileArray;
+        var amount=map.tileAmounts;
+        var encoding=new System.Text.UTF8Encoding(false,true);
+        using(var shell=new MemoryStream())
+        using(var text=new StreamWriter(shell,encoding,4096,true))
+        using(var frame=(JsonTextWriter)Activator.CreateInstance(type,hidden,null,new object[]{text,shell,null},CultureInfo.InvariantCulture))
+        using(var actual=new MemoryStream())
+        {
+            method.Invoke(frame,new object[]{map});
+            if(tile!=map.tileArray || amount!=map.tileAmounts)throw new Exception("Map not restored");
+            if(fire!=map.fire||ice!=map.frozen_tiles||eaters!=map.conwayEater||creators!=map.conwayCreator)
+                throw new Exception("Map flag lists not restored");
+            fire.Clear();
+            ice.Clear();
+            eaters[4]=-2;
+            creators.Reverse();
+            map.tileArray[0]=new int[]{-1};
+            map.tileArray[33][5]=-194;
+            map.tileAmounts[1023][20]=-17;
+            map.tileAmounts=null;
+            var parts=(System.Collections.IList)grids.GetValue(frame);
+            var bytes=shell.ToArray();
+            map.tileMap.Clear();
+            if(parts.Count!=9 || bytes.Length<4095 || bytes.Length>8192)throw new Exception(
+                "Expected 3 metadata values, 2 grids and 4 state lists, observed "+parts.Count+" sections, "+bytes.Length+" bytes");
+            int start=0;
+            foreach(var p in parts)
+            {
+                int position=(int)offset.GetValue(p);
+                if(position<start || !((bytes[position]=='[' && bytes[position+1]==']') ||
+                    (bytes[position]=='"' && bytes[position+1]=='"')))throw new Exception("Offset mismatch");
+                actual.Write(bytes,start,position-start);
+                write.Invoke(p,new object[]{actual});
+                start=position+2;
+            }
+            actual.Write(bytes,start,bytes.Length-start);
+            if(native!=encoding.GetString(actual.ToArray()))throw new Exception("Terrain data changed");
+            Console.WriteLine("PASS detached 3 metadata strings, 2048 terrain rows and 4 tile flag lists, owner JSON "+bytes.Length+" bytes vs "+actual.Length);
+            // A map can contain over a million terrain run lengths.
+            // Exclude the immutable copy itself and all destination storage.
+            var reader=typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread",Type.EmptyTypes);
+            if(reader!=null)
+            {
+                var allocated=(Func<long>)Delegate.CreateDelegate(typeof(Func<long>),reader);
+                var grid=sections.GetMethod("Grid",BindingFlags.Static|BindingFlags.NonPublic);
+                var runs=new int[512][];
+                var example=new int[1024];
+                for(int i=0;i<example.Length;i++)example[i]=random.Next(-4000,4000);
+                for(int i=0;i<runs.Length;i++)runs[i]=example;
+                var copied=grid.Invoke(null,new object[]{runs});
+                var args=new object[]{Stream.Null};
+                long beforeGrid=allocated();
+                write.Invoke(copied,args);
+                long delta=allocated()-beforeGrid;
+                if(delta>1024*1024)throw new Exception("Boxed terrain run lengths, "+delta+" allocated bytes");
+                Console.WriteLine("PASS 524288 unboxed terrain lengths, allocated "+delta+" bytes");
+            }
+        }
+    }
+
+    static void CheckFrontier(Assembly mod)
+    {
+        var t=mod.GetType("CK3TabletopMod.ResidentFrontier",true);
+        var binding=BindingFlags.Static|BindingFlags.NonPublic;
+        var push=(Action<PathStep>)Delegate.CreateDelegate(typeof(Action<PathStep>),t.GetMethod("Push",binding));
+        var take=(Func<PathStep>)Delegate.CreateDelegate(typeof(Func<PathStep>),t.GetMethod("Pop",binding));
+        var reset=(Action)Delegate.CreateDelegate(typeof(Action),t.GetMethod("Clear",binding));
+        var length=(Func<int>)Delegate.CreateDelegate(typeof(Func<int>),t.GetMethod("get_Count",binding));
+        var real=new EpPathFinding.cs.IntervalHeap<PathStep>();
+        var rng=new Random(235713);
+        var all=new PathStep[257];
+        for(int i=0;i<all.Length;i++)all[i]=new PathStep(i,12,null);
+        int reads=0;
+        for(int round=0;round<4000;round++)
+        {
+            real.Clear();
+            reset();
+            int n=round%257;
+            for(int i=0;i<n;i++)
+            {
+                var a=all[i];
+                a.heuristicStartToEndLen=round%7==0 ? 5 : rng.Next(100)/4f;
+                if(round%12==0 && i%8==0)a.heuristicStartToEndLen=float.PositiveInfinity;
+                if(round%19==0 && i%15==0)a.heuristicStartToEndLen=float.NaN;
+                real.Add(a); push(a);
+                if(i>1 && rng.Next(3)==0)all[rng.Next(i)].heuristicStartToEndLen-=1;
+                if(rng.Next(2)==0)continue;
+                if(!object.ReferenceEquals(real.DeleteMin(),take()))throw new Exception("Diverged on pop "+round+"."+i);
+                reads++;
+                if(length()!=real.Count)throw new Exception("Incorrect count");
+            }
+            if(round%5==0)continue;
+            while(real.Count!=0)
+            {
+                if(!object.ReferenceEquals(real.DeleteMin(),take()))throw new Exception("Diverged on drain "+round);
+                reads++;
+            }
+            if(length()!=0)throw new Exception("Empty queue mismatch");
+        }
+        reset();
+        Console.WriteLine("PASS "+reads+" ordered A* removals including ties, split paths and mutable scores");
+    }
+
+    static void CheckCivicTables(Assembly mod)
+    {
+        var sections=mod.GetType("CK3TabletopMod.ResidentSection",true);
+        var capture=sections.GetMethod("Capture",BindingFlags.Static|BindingFlags.NonPublic);
+        var write=sections.GetMethod("Write",BindingFlags.Instance|BindingFlags.NonPublic);
+        var field=sections.GetField("Copied",BindingFlags.Instance|BindingFlags.NonPublic);
+        var towns=new List<CityData>();
+        var realms=new List<KingdomData>();
+        var armies=new List<ArmyData>();
+        var clans=new List<ClanData>();
+        var cultures=new List<CultureData>();
+        var faiths=new List<ReligionData>();
+        var relations=new List<DiplomacyRelationData>();
+        var wars=new List<WarData>();
+        var alliances=new List<AllianceData>();
+        var plots=new List<PlotData>();
+        var books=new List<BookData>();
+        var kinds=new List<SubspeciesData>();
+        var tongues=new List<LanguageData>();
+        for(int i=0;i<258;i++)
+        {
+            var leaders=new List<LeaderEntry>{new LeaderEntry { id=i+100,name="统领"+i,
+                timestamp_ago=i/5.0,timestamp_end=0,color_id=i%10 },null};
+            var kit=new CityEquipment();
+            kit.item_storage_weapons.Add(long.MaxValue-i);
+            kit.item_storage_armor.Add(i);
+            kit.item_storage_amulets=null;
+            var zones=new List<ZoneData>{new ZoneData{x=i,y=-i},null};
+            var traits=new List<string>{"mystic","街区"+i};
+            towns.Add(new CityData {id=i,name="镇"+i,zones=zones,past_rulers=i%4==0?null:leaders,
+                equipment=i%9==0?null:kit,custom_data_flags=new HashSet<string>{"港口","南"}} );
+            realms.Add(new KingdomData {id=i,name="国"+i,past_rulers=leaders,saved_traits=traits});
+            clans.Add(new ClanData {id=i,name="氏族"+i,past_chiefs=leaders,saved_traits=traits});
+            armies.Add(new ArmyData {id=i,name="营"+i,past_captains=leaders});
+            cultures.Add(new CultureData {id=i,saved_traits=traits,onomastics=new Dictionary<MetaType,string>{
+                {(MetaType)2,"乙"},{(MetaType)1,"甲"}}});
+            faiths.Add(new ReligionData {id=i,saved_traits=traits});
+            relations.Add(new DiplomacyRelationData {id=i,kingdom1_id=i,kingdom2_id=long.MaxValue-i,
+                rel_id="议和"+i,timestamp_last_war_ended=2026.75+i,
+                custom_data_flags=new HashSet<string>{"北","南"}} );
+            var ids=new List<long>{0,i,long.MaxValue-i};
+            alliances.Add(new AllianceData{id=i,name="盟"+i,kingdoms=i%3==0?null:ids});
+            wars.Add(new WarData{id=i,name="战"+i,list_attackers=ids,list_defenders=new List<long>{i},
+                past_attackers=i%4==0?null:ids,past_defenders=ids,died_attackers=ids,
+                died_defenders=new List<long>()});
+            plots.Add(new PlotData{id=i,founder_id=i,plot_type_id="example"+i,name="约"+i});
+            books.Add(new BookData{id=i,book_type="record",author_name="书"+i,author_id=long.MaxValue-i});
+            var chromosomes=new List<ChromosomeData>{null,new ChromosomeData{loci=traits,
+                super_loci=new List<int>{0,1,i},void_loci=new List<int>{i,-1}}};
+            kinds.Add(new SubspeciesData{id=i,saved_chromosome_data=chromosomes,
+                saved_traits=traits,saved_actor_birth_traits=new List<string>{"birth",null}});
+            var script=(LanguageStructure)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(LanguageStructure));
+            var set=new[]{"泉"+i,"水","ko",null};
+            script.syllables_ends=script.syllables_mid=script.syllables_start=set;
+            script.sets_vowels=script.sets_consonants=script.sets_diphthongs=set;
+            script.sets_onset_1=script.sets_onset_2=script.sets_codas_1=script.sets_codas_2=set;
+            script.word_patterns=set;
+            script.word_weights=new[]{0f,i/3f};
+            script.settings_prefixes=new PrefixesSettings{separator=set};
+            script.settings_articles=new ArticleSettings{sets=new[]{set,null,Array.Empty<string>()}};
+            script.settings_suffixes=new SuffixesSettings{enabled=new[]{false,true},sets=null};
+            tongues.Add(new LanguageData{id=i,structure=i%5==0?null:script,saved_traits=traits});
+        }
+        towns[7].custom_data_flags=new HashSet<string>(StringComparer.OrdinalIgnoreCase){"Watch"};
+        object[] rows={towns,realms,clans,armies,cultures,faiths,relations,alliances,wars,plots,books,kinds,tongues};
+        var split=sections.GetMethod("Partition",BindingFlags.Static|BindingFlags.NonPublic);
+        var count=sections.GetField("ScalarRows",BindingFlags.Instance|BindingFlags.NonPublic);
+        int submitted=0;
+        Func<int,Action<int>,Action,bool> visitSmall=(n,visit,owner)=>{
+            if(owner!=null)throw new Exception("Unexpected small table owner callback");
+            submitted=n;
+            for(int j=n-1;j>=0;j--)visit(j);
+            return true;
+        };
+        foreach(int n in new[]{1,7,8,16,26,31,32,33})
+        {
+            submitted=0;
+            var sample=towns.GetRange(0,n);
+            var frozen=split.MakeGenericMethod(typeof(CityData)).Invoke(null,new object[]{sample,visitSmall});
+            int expected=n>=8?n-1:0;
+            if((int)count.GetValue(frozen)!=expected || (int)field.GetValue(frozen)!=n ||
+                (n>=8 && submitted<1) || (n<8 && submitted!=0))
+                throw new Exception("Small city partition at "+n+" tasks="+submitted);
+        }
+        Console.WriteLine("PASS 8 compact city tables, including 26 cities and one custom comparer");
+        var parallel=new object[rows.Length];
+        var fallback=new object[rows.Length];
+        var snapshots=new object[rows.Length];
+        var native=new string[rows.Length];
+        for(int i=0;i<rows.Length;i++)
+        {
+            var t=rows[i].GetType().GetGenericArguments()[0];
+            snapshots[i]=capture.MakeGenericMethod(t).Invoke(null,new object[]{rows[i]});
+            if(snapshots[i]==null || (int)field.GetValue(snapshots[i])!=258)
+                throw new Exception("Missing detached "+t.Name);
+            int stripes=0;
+            Func<int,Action<int>,Action,bool> submit=(n,copy,owner)=>{
+                if(owner!=null)throw new Exception("Unexpected civic callback");
+                stripes=n;
+                System.Threading.Tasks.Parallel.For(0,n,k=>copy(n-1-k));
+                return true;
+            };
+            parallel[i]=split.MakeGenericMethod(t).Invoke(null,new object[]{rows[i],submit});
+            int expected=rows[i]==towns ? towns.Count-1 : towns.Count;
+            if(stripes<2 || (int)count.GetValue(parallel[i])!=expected ||
+               (int)field.GetValue(parallel[i])!=towns.Count)
+                throw new Exception("Missing or unsafe civic split "+t.Name+" stripes="+stripes);
+            Func<int,Action<int>,Action,bool> decline=(n,copy,owner)=>false;
+            fallback[i]=split.MakeGenericMethod(t).Invoke(null,new object[]{rows[i],decline});
+            if((int)count.GetValue(fallback[i])!=0 || (int)field.GetValue(fallback[i])!=towns.Count)
+                throw new Exception("Missing serial fallback "+t.Name);
+            using(var text=new StringWriter(CultureInfo.InvariantCulture))
+            using(var writer=new JsonTextWriter(text))
+            {
+                JsonHelper.writer.Serialize(writer,rows[i]);
+                writer.Flush();
+                native[i]=text.ToString();
+            }
+        }
+        for(int i=0;i<towns.Count;i++)
+        {
+            towns[i].zones[0].x=-9000; towns[i].custom_data_flags.Clear();
+            if(towns[i].equipment!=null)
+            {
+                towns[i].equipment.item_storage_weapons.Clear();
+                towns[i].equipment.item_storage_armor.Add(15);
+            }
+            realms[i].past_rulers[0].name="changed";
+            realms[i].past_rulers.Clear();
+            realms[i].saved_traits.Clear();
+            cultures[i].onomastics.Clear();
+            relations[i].rel_id="changed";
+            relations[i].kingdom2_id=-9;
+            relations[i].custom_data_flags.Clear();
+            alliances[i].name="changed";
+            wars[i].list_attackers.Clear();
+            wars[i].list_defenders.Add(434);
+            wars[i].died_defenders.Add(122);
+            plots[i].name="changed";
+            plots[i].founder_id=-1;
+            books[i].author_name=null;
+            var species=kinds[i];
+            species.saved_chromosome_data[1].super_loci.Clear();
+            species.saved_chromosome_data[1].void_loci.Add(1024);
+            species.saved_chromosome_data[1].chromosome_type=null;
+            species.saved_chromosome_data.Clear();
+            species.saved_actor_birth_traits[0]="changed";
+            var script=tongues[i].structure;
+            if(script!=null)
+            {
+                script.syllables_start[0]="changed";
+                script.word_weights[1]=.988f;
+                script.settings_suffixes.enabled[1]=false;
+                script.settings_articles.sets[1]=script.sets_vowels;
+                script.settings_prefixes.separator=Array.Empty<string>();
+                script.settings_articles.sets=null;
+                script.settings_suffixes=null;
+            }
+        }
+        for(int i=0;i<rows.Length;i++)
+        using(var stream=new MemoryStream())
+        {
+            foreach(var snapshot in new object[]{parallel[i],fallback[i]})
+            {
+                write.Invoke(snapshot,new object[]{stream});
+                if(System.Text.Encoding.UTF8.GetString(stream.ToArray())!=native[i])
+                    throw new Exception("Partitioned civic data changed "+rows[i].GetType());
+                stream.SetLength(0);
+            }
+            write.Invoke(snapshots[i],new object[]{stream});
+            if(System.Text.Encoding.UTF8.GetString(stream.ToArray())!=native[i])
+                throw new Exception("Civic snapshot changed "+rows[i].GetType());
+        }
+        Console.WriteLine("PASS 3354 civic rows, independent languages and settings, species records, books, diplomacy, zones, arsenal and history");
+    }
+
+    static void CheckActorPages(Assembly mod)
+    {
+        var section=mod.GetType("CK3TabletopMod.ResidentSection",true);
+        const BindingFlags flags=BindingFlags.NonPublic|BindingFlags.Static;
+        var candidate=section.GetMethod("WorkerActor",flags);
+        if(candidate==null)throw new Exception("Missing independent actor copy");
+        var detach=(Func<ActorData,ActorData>)Delegate.CreateDelegate(typeof(Func<ActorData,ActorData>),candidate);
+        var live=new ActorData[8192];
+        var rows=new ActorData[live.Length];
+        var stock=typeof(ActorBag).GetField("dict",BindingFlags.NonPublic|BindingFlags.Public|BindingFlags.Instance);
+        for(int i=0;i<live.Length;i++)
+        {
+            var a=live[i]=new ActorData{ id=i, name="人"+i,cityID=123,
+                saved_traits=new List<string>{"warrior","wise"},saved_items=new List<long>{i+96L,i+512L},
+                custom_data_int=new CustomDataContainer<int>(),custom_data_flags=new HashSet<string>{"test","second"},
+                inventory=new ActorBag()};
+            stock.SetValue(a.inventory,new Dictionary<string,ResourceContainer>{{"bread",new ResourceContainer("bread",400+i)}});
+            a.custom_data_int["last"]=i+9;
+        }
+        System.Threading.Tasks.Parallel.For(0,live.Length,delegate(int i){rows[i]=detach(live[i]);});
+        for(int i=0;i<live.Length;i++)
+        {
+            var a=live[i];var b=rows[i];
+            a.id=0;a.name="";a.saved_items.Clear();a.saved_traits.Clear();a.custom_data_flags.Clear();
+            a.custom_data_int["last"]=0;
+            ((Dictionary<string,ResourceContainer>)stock.GetValue(a.inventory)).Clear();
+            if(b==null || a==b || a.inventory==b.inventory || b.id!=i || b.name!="人"+i ||
+                b.custom_data_flags.Count!=2 || b.saved_traits.Count!=2 || b.saved_items[1]!=i+512L ||
+                b.custom_data_int["last"]!=i+9 ||
+                ((Dictionary<string,ResourceContainer>)stock.GetValue(b.inventory))["bread"].amount!=400+i)
+                throw new Exception("Actor shares data "+i);
+        }
+        var special=live[0];
+        special.custom_data_flags=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if(detach(special)!=null)throw new Exception("Custom comparer invoked on worker");
+        special.custom_data_flags=null;
+        stock.SetValue(special.inventory,new Dictionary<string,ResourceContainer>(StringComparer.OrdinalIgnoreCase));
+        if(detach(special)!=null || detach(null)!=null)throw new Exception("Custom bag or null record");
+        Console.WriteLine("PASS {0} independent parallel actor copies with names, equipment, traits, inventory and note tables",rows.Length);
+    }
+
+    static void CheckSections(Assembly mod)
+    {
+        var towns=new List<BuildingData>();
+        var lines=new List<FamilyData>();
+        var items=new List<ItemData>();
+        var modifierList=typeof(ItemData).GetField("modifiers");
+        for(int i=0;i<16384;i++)
+        {
+            var b = new BuildingData {
+                id=long.MaxValue-i, name="塔楼"+i, cityID=i, asset_id="tree\\\"\t",
+                mainX=i%1024, mainY=i/1024, grow_time=i/31f, created_time=i/7.0, health=i%100,
+                favorite=i%3==1,custom_name=i%5==0,name_culture_id=long.MaxValue-i-3,
+                died_time=i%2==1 ? 0 : i/3.0,state=(BuildingState)(i%3),frameID=i%5-1
+            };
+            var f = new FamilyData {
+                id=i, name="👨‍👦"+i, founder_city_name="市\""+i, founder_actor_name_1="test\n"+i,
+                total_kills=i, original_family_1=long.MaxValue-i, renown=17, original_color_id=3
+            };
+            if (i%4==0)
+            {
+                b.custom_data_flags=new HashSet<string> { "tree?", "a\\s" };
+                f.custom_data_flags=new HashSet<string> { "family", "1:2" };
+            }
+            if(i%199==0) f.past_names=new List<NameEntry>();
+            if(i%7==0)
+            {
+                b.resources=new CityResources { saved_resources=new List<CityStorageSlot>{
+                    new CityStorageSlot("bread"){amount=i+1},null,new CityStorageSlot("stone"){amount=3}} };
+                b.books=new StorageBooks { list_books=new List<long>{long.MaxValue-i,7} };
+            }
+            else if(i%11==0) b.books=new StorageBooks { list_books=null };
+            if(i%17==0 && b.custom_data_flags!=null)
+            {
+                b.custom_data_flags.Remove("tree?");
+                b.custom_data_flags.Add("变化");
+            }
+            var item=new ItemData {
+                id=i+1,name="试剑 "+i,asset_id="sword",material="iron",creator_id=i+40,
+                creator_kingdom_id=1000+i,by="作者 "+i,from="村镇"+i,created_by_player=i%7==0,
+                durability=i%100,kills=i%5,custom_name=i%11==0,name_culture_id=i%4,
+                created_time=i/8.0, died_time=i%3==0 ? i : 0, favorite=i%3==1
+            };
+            if(i%6==0)item.custom_data_flags=new HashSet<string>{"note",i.ToString()};
+            var affixes=(IList<string>)modifierList.GetValue(item);
+            for(int j=0;j<i%6;j++)affixes.Add(j==3 && i%23==0 ? null : "铭文"+j);
+            items.Add(item);
+            towns.Add(b); lines.Add(f);
+        }
+        lines.Add(null);
+        var sections=mod.GetType("CK3TabletopMod.ResidentSection",true);
+        var method=sections.GetMethod("Capture",BindingFlags.Static|BindingFlags.NonPublic);
+        var write=sections.GetMethod("Write",BindingFlags.Instance|BindingFlags.NonPublic);
+        var field=sections.GetField("Copied",BindingFlags.Instance|BindingFlags.NonPublic);
+        var workType=sections.GetNestedType("CaptureGroup",BindingFlags.NonPublic);
+        if(workType==null)throw new Exception("No common join for independent tables and vitals");
+        var prepare=sections.GetMethod("Prepare",BindingFlags.Static|BindingFlags.NonPublic);
+        var join=workType.GetMethod("Execute",BindingFlags.Instance|BindingFlags.NonPublic);
+        var bag=new List<object[]>();
+        for(int scenario=0;scenario<2;scenario++)
+        {
+            var batch=Activator.CreateInstance(workType,true);
+            var data=new object[3];
+            int slot=0;
+            foreach(var table in new object[]{towns,lines,items})
+            {
+                Type t=table.GetType().GetGenericArguments()[0];
+                data[slot++]=prepare.MakeGenericMethod(t).Invoke(null,new object[]{table,batch});
+            }
+            int dispatches=0, commits=0;
+            int ownerThread=System.Threading.Thread.CurrentThread.ManagedThreadId;
+            int[] ticks=new int[67];
+            Action<int> vitals=i=>System.Threading.Interlocked.Increment(ref ticks[i]);
+            Action flush=()=>{
+                if(ownerThread!=System.Threading.Thread.CurrentThread.ManagedThreadId)
+                    throw new Exception("Owner work on a worker lane");
+                commits++;
+            };
+            Func<int,Action<int>,Action,bool> dispatch=(n,visit,owner)=>{
+                dispatches++;
+                if(n!=67+32+33+32)throw new Exception("Lost a stripe: "+n);
+                if(scenario==1)return false;
+                var task=System.Threading.Tasks.Task.Run(()=>System.Threading.Tasks.Parallel.For(0,n,k=>visit(n-1-k)));
+                owner();
+                task.GetAwaiter().GetResult();
+                return true;
+            };
+            var used=(bool)join.Invoke(batch,new object[]{67,vitals,flush,dispatch});
+            if(used!=(scenario==0) || dispatches!=1 || commits!=1 || Array.Exists(ticks,i=>i!=1))
+                throw new Exception("Combined dispatch did not finish exactly once");
+            foreach(var captured in data)
+                if((int)field.GetValue(captured)!=16384) throw new Exception("Uncopied native rows");
+            bag.Add(data);
+            try {
+                join.Invoke(batch,new object[]{67,vitals,flush,dispatch});
+                throw new Exception("Reentered capture");
+            }
+            catch(TargetInvocationException e) {if(!(e.InnerException is InvalidOperationException))throw;}
+        }
+        int sectionNumber=0;
+        foreach (var records in new object[] {towns,lines,items})
+        {
+            var type=records.GetType().GetGenericArguments()[0];
+            var split=sections.GetMethod("Partition",BindingFlags.Static|BindingFlags.NonPublic);
+            if(split==null)throw new Exception("Missing partitioned native rows");
+            // Smaller worlds can have hundreds of families even with millions
+            // of residents. Check both sides of the previous 1024-row cutoff.
+            int[] lengths={0,1,17,775,1023,1024,4095};
+            var small=new List<object>();
+            var expected=new List<string>();
+            foreach(int n in lengths)
+            {
+                object rows=records==items ? (object)items.GetRange(0,n) :
+                    records==towns ? (object)towns.GetRange(0,n) : lines.GetRange(0,n);
+                object captured=method.MakeGenericMethod(type).Invoke(null,new object[]{rows});
+                if(n==0)
+                {
+                    if(captured!=null) throw new Exception("Empty native table allocated");
+                    continue;
+                }
+                if(captured==null || (int)field.GetValue(captured)!=n)
+                    throw new Exception("Foreground JSON for "+n+" "+type+" rows");
+                small.Add(captured);
+                using(var text=new StringWriter(CultureInfo.InvariantCulture))
+                using(var writer=new JsonTextWriter(text))
+                {
+                    JsonHelper.writer.Serialize(writer,rows);
+                    writer.Flush();
+                    expected.Add(text.ToString());
+                }
+            }
+            int stripes=0;
+            Func<int,Action<int>,Action,bool> submit=(n,visit,owner)=>{
+                if(owner!=null)throw new Exception("Callbacks must remain on the save thread");
+                stripes=n;
+                System.Threading.Tasks.Parallel.For(0,n,visit);
+                return true;
+            };
+            foreach(int length in new[]{255,256,1025})
+            {
+                stripes=0;
+                object sub=records==items ? (object)items.GetRange(0,length) :
+                     records==towns ? (object)towns.GetRange(0,length) : lines.GetRange(0,length);
+                var frame=split.MakeGenericMethod(type).Invoke(null,new object[]{sub,submit});
+                if((int)field.GetValue(frame)!=length || (length>=256)!=(stripes>0))
+                    throw new Exception("Small list partition at "+length+" tasks="+stripes+" "+type);
+            }
+            if(records==towns || records==items)
+            {
+                var measure=typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread",Type.EmptyTypes);
+                if(measure!=null)
+                {
+                    var heap=(Func<long>)Delegate.CreateDelegate(typeof(Func<long>),measure);
+                    var bases=new List<BuildingData>(16384);
+                    var weapons=new List<ItemData>(16384);
+                    for(int i=0;i<16384;i++)
+                    {
+                        if(records==towns)bases.Add(new BuildingData{
+                            id=i-1,asset_id=i%5==0?null:"oak",state=BuildingState.Normal,cityID=7,
+                            mainX=i%440,mainY=i/440,frameID=i%5,health=i%100,created_time=0
+                        });
+                        else weapons.Add(new ItemData{
+                            id=i-1,asset_id=i%5==0?null:"sword",material="iron",durability=i,
+                            creator_id=7,creator_kingdom_id=2,by=i%3==0?null:"",from=i%4==0?"":null
+                        });
+                    }
+                    object sample=records==towns?(object)bases:weapons;
+                    using(var text=new StringWriter(CultureInfo.InvariantCulture))
+                    using(var output=new JsonTextWriter(text))
+                    using(var bytes=new MemoryStream())
+                    {
+                        JsonHelper.writer.Serialize(output,sample);
+                        output.Flush();
+                        var page=split.MakeGenericMethod(type).Invoke(null,new object[]{sample,submit});
+                        write.Invoke(page,new object[]{bytes});
+                        if(text.ToString()!=System.Text.Encoding.UTF8.GetString(bytes.ToArray()))throw new Exception("Default or null field mismatch "+type);
+                    }
+                    var run=split.MakeGenericMethod(type).Invoke(null,new object[]{sample,submit});
+                    var inputs=new object[]{Stream.Null};
+                    long started=heap();
+                    write.Invoke(run,inputs);
+                    long delta=heap()-started;
+                    Console.WriteLine("Scalar write {0} rows=16384 allocated={1}",type,delta);
+                    if(delta>1024*1024)throw new Exception("Boxing numeric values in "+type+" "+delta);
+                }
+            }
+            var snapshot=split.MakeGenericMethod(type).Invoke(null,new object[]{records,submit});
+            if((stripes<8 || (int)sections.GetField("ScalarRows",BindingFlags.Instance|BindingFlags.NonPublic)
+                .GetValue(snapshot)<8000))throw new Exception("Independent rows were not partitioned");
+            if(records==items && (int)sections.GetField("ScalarRows",BindingFlags.Instance|BindingFlags.NonPublic)
+                .GetValue(snapshot)!=16384-2731)throw new Exception("A custom item escaped owner-thread capture");
+            if(records==towns || records==items)
+            {
+                var packed=sections.GetProperty("PackedRows",BindingFlags.Instance|BindingFlags.NonPublic);
+                if(packed==null || (int)packed.GetValue(snapshot,null)<8000)
+                    throw new Exception("One managed clone per ordinary "+type);
+                Console.WriteLine("PASS "+packed.GetValue(snapshot,null)+" flat "+type+" rows");
+            }
+            if(snapshot==null || (int)field.GetValue(snapshot)!=16384)
+                throw new Exception("Native rows still encoded on owner "+type+" copied="+
+                    (snapshot==null ? 0 : (int)field.GetValue(snapshot)));
+            string native;
+            using (var text=new StringWriter(CultureInfo.InvariantCulture))
+            using (var writer=new JsonTextWriter(text))
+            {
+                JsonHelper.writer.Serialize(writer,records);
+                writer.Flush();
+                native=text.ToString();
+            }
+            if(records==items)
+            {
+                foreach(var o in items)
+                {
+                    o.kills=-5; o.name=null; o.by="new"; o.favorite=false;
+                    var changed=(IList<string>)modifierList.GetValue(o);
+                    changed.Clear();changed.Add("not in snapshot");
+                    if(o.custom_data_flags!=null)o.custom_data_flags.Clear();
+                }
+                items.Clear();
+            }
+            else if(records==towns)
+            {
+                foreach(var b in towns)
+                {
+                    b.name=null;b.mainX=-111;
+                    if(b.custom_data_flags!=null)b.custom_data_flags.Clear();
+                    if(b.resources!=null) {b.resources.saved_resources[0].amount=-789;b.resources.saved_resources.Clear();}
+                    if(b.books!=null && b.books.list_books!=null)b.books.list_books.Clear();
+                }
+                towns.Clear();
+            }
+            else
+            {
+                foreach(var f in lines) if(f!=null)
+                { f.name=null; f.total_kills=56789; f.founder_city_name="changed"; if(f.custom_data_flags!=null) f.custom_data_flags.Clear(); }
+                lines.Clear();
+            }
+            using (var stream=new MemoryStream())
+            {
+                Exception failure=null;
+                var other=new System.Threading.Thread(delegate() {
+                    try {write.Invoke(snapshot,new object[]{stream});} catch(Exception e) {failure=e;}
+                });
+                other.Start();other.Join();
+                if(failure!=null)throw failure;
+                string saved=new System.Text.UTF8Encoding(false,true).GetString(stream.ToArray());
+                if(native!=saved)throw new Exception("Captured "+type+" changed "+saved.Length+" vs "+native.Length);
+                foreach(var group in bag)
+                using(var check=new MemoryStream())
+                {
+                    write.Invoke(group[sectionNumber],new object[]{check});
+                    string copy=new System.Text.UTF8Encoding(false,true).GetString(check.ToArray());
+                    if(copy!=native)throw new Exception("Joined "+type+" changed after source was cleared");
+                }
+                for(int k=0;k<small.Count;k++)
+                using(var savedRows=new MemoryStream())
+                {
+                    write.Invoke(small[k],new object[]{savedRows});
+                    string copy=new System.Text.UTF8Encoding(false,true).GetString(savedRows.ToArray());
+                    if(copy!=expected[k])throw new Exception("Saved "+type+" changed at "+lengths[k+1]);
+                }
+                Console.WriteLine("PASS short "+type+" tables, 0 to 4095 rows after mutation");
+                sectionNumber++;
+                Console.WriteLine("PASS grouped "+type+" concurrent and serial fallback after mutation");
+                if(records==items)
+                {
+                    long length=stream.Length;
+                    try
+                    {
+                        write.Invoke(snapshot,new object[]{stream});
+                        throw new Exception("Reused equipment buffer after disposal");
+                    }
+                    catch(TargetInvocationException ex) { if(!(ex.InnerException is InvalidOperationException))throw; }
+                    if(stream.Length!=length)throw new Exception("Second write modified stream");
+                }
+                Console.WriteLine("PASS isolated "+type+" "+native.Length+" chars "+field.GetValue(snapshot)+" detached rows");
+            }
+        }
+    }
+
+    // Deserialization must keep legacy aliases, user converters, required
+    // properties and non-empty existing objects on the native path.
+    static void CheckDefaults(Assembly mod)
+    {
+        var type=mod.GetType("CK3TabletopMod.ResidentDefaults",true);
+        var flags=BindingFlags.NonPublic|BindingFlags.Static;
+        var create=type.GetMethod("Plan",flags);
+        var fresh=type.GetMethod("Fresh",flags);
+        var reader=JsonHelper.reader;
+        var contract=(Newtonsoft.Json.Serialization.JsonObjectContract)reader.ContractResolver.ResolveContract(typeof(ActorData));
+        var props=contract.Properties;
+        var args=new object[]{reader,props};
+        var plan=(Newtonsoft.Json.Serialization.JsonProperty[])create.Invoke(null,args);
+        var actor=new ActorData();
+        var row=new object[]{actor};
+        if(plan==null || plan.Length>=props.Count-32 || !(bool)fresh.Invoke(null,row))
+            throw new Exception("Unnecessary default setters retained");
+        var keep=new HashSet<Newtonsoft.Json.Serialization.JsonProperty>(plan);
+        foreach(string name in new[]{"actorID","gender","age","firstName","hunger","traits","statsID",
+            "name","created_time","nutrition","id","saved_traits","asset_id","sex"})
+            if(!keep.Contains(props[name]))throw new Exception("Lost legacy setter "+name);
+        int checkedFields=0;
+        foreach(var prop in props)
+        {
+            if(keep.Contains(prop) || prop.Ignored)continue;
+            var initial=prop.ValueProvider.GetValue(actor);
+            object defaultValue=prop.DefaultValue;
+            if(defaultValue==null && prop.PropertyType.IsValueType)
+                defaultValue=Activator.CreateInstance(prop.PropertyType);
+            if(!object.Equals(initial,defaultValue)) throw new Exception("Missing default "+prop.PropertyName);
+            object different=null;
+            Type t=prop.PropertyType;
+            if(t==typeof(string))different="changed";
+            else if(t==typeof(bool)) different=true;
+            else if(t==typeof(double)) different=1.5;
+            else if(t==typeof(int)) different=441;
+            else if(t==typeof(long)) different=442L;
+            else if(t.IsEnum)different=Enum.ToObject(t,47);
+            else different=System.Runtime.Serialization.FormatterServices.GetUninitializedObject(t);
+            prop.ValueProvider.SetValue(actor,different);
+            if((bool)fresh.Invoke(null,row))throw new Exception("Accepted existing value "+prop.PropertyName);
+            prop.ValueProvider.SetValue(actor,initial);
+            checkedFields++;
+        }
+        var saved=props["level"].Required;
+        try {
+            props["level"].Required=Required.Always;
+            if(create.Invoke(null,args)!=null)throw new Exception("Accepted required field");
+        } finally { props["level"].Required=saved; }
+        var savedDefault=props["level"].DefaultValue;
+        try {
+            props["level"].DefaultValue=5;
+            if(create.Invoke(null,args)!=null)throw new Exception("Accepted modified default");
+        } finally { props["level"].DefaultValue=savedDefault; }
+        var unknown=new Newtonsoft.Json.Serialization.DefaultContractResolver();
+        var other=(Newtonsoft.Json.Serialization.JsonObjectContract)unknown.ResolveContract(typeof(ActorData));
+        if(create.Invoke(null,new object[]{reader,other.Properties})!=null)throw new Exception("Accepted unknown fields");
+        Console.WriteLine("PASS default presence guard {0} fields, {1} legacy entries preserved",checkedFields,keep.Count);
+    }
+
+    static void CheckNames(Assembly mod)
+    {
+        var cls=mod.GetType("CK3TabletopMod.ResidentKeys",true);
+        var table=(JsonNameTable)Activator.CreateInstance(cls,true);
+        var stream=new StringWriter(CultureInfo.InvariantCulture);
+        string distinct=new string('κ',199);
+        using (var jw=new JsonTextWriter(stream))
+        {
+            jw.WriteStartArray();
+            for(int i=0;i<16384;i++)
+            {
+                jw.WriteStartObject();
+                string[] keys={ "ck3bench_house", "领主·门", "a\"\\\n"+i, "", distinct, "全谱🐾" };
+                foreach(var name in keys)
+                {
+                    jw.WritePropertyName(name);
+                    jw.WriteValue(long.MinValue+i);
+                }
+                jw.WriteEndObject();
+            }
+            jw.WriteEndArray();
+        }
+        int total=0, reused=0;
+        string last=null;
+        string json=stream.ToString();
+        using(var x=new JsonTextReader(new StringReader(json)))
+        using(var y=new JsonTextReader(new StringReader(json)))
+        {
+            y.PropertyNameTable=table;
+            while(x.Read())
+            {
+                if (!y.Read() || x.TokenType!=y.TokenType || !object.Equals(x.Value,y.Value))
+                    throw new Exception("Changed JSON token "+total);
+                if (x.TokenType==JsonToken.PropertyName && (string)x.Value=="ck3bench_house")
+                {
+                    if (object.ReferenceEquals(last,y.Value)) reused++;
+                    last=(string)y.Value;
+                }
+                total++;
+            }
+            if (y.Read() || reused<16000)throw new Exception("No bounded property sharing "+reused);
+        }
+        Console.WriteLine("PASS field name reader {0} tokens, {1} shared names",total,reused);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void Check(Assembly mod, string comparison, bool read)
+    {
+        var world = mod.GetType("CK3TabletopMod.ResidentWorld",true);
+        var serialize = world.GetMethod("WritePeople",BindingFlags.NonPublic | BindingFlags.Static);
+        var writerType = mod.GetType("CK3TabletopMod.ResidentJsonWriter",true);
+        var records = new List<ActorData>();
+        var random = new Random(479083);
+        for (int i=0;i<16000;i++)
+        {
+            var a = new ActorData {
+                id=i*1000000000L, lover=i-1, sex=(ActorSex)(i%3), x=i-5000, y=i,
+                profession=UnitProfession.Unit, health=random.Next(1,101), created_time=random.NextDouble()*8000,
+                asset_id="human", food_consumed=i%10, age_overgrowth=i%100, head=i%8,
+                name="名字\"\\\n\u2028 "+i, culture=i%9, subspecies=i%5, religion=i%17,
+                cityID=i%3, civ_kingdom_id=i%7, mana=i%100, stamina=i%41, happiness=i%13,
+                nutrition=i%71, phenotype_index=i%11, phenotype_shade=i%6,
+                favorite_food=i%3==1 ? "食物\"\\\n" : "",
+                experience=i%19, loot=i%7, money=(i%2==0?0:i-1300),
+                saved_traits=i%5==0 ? null : i%5==1 ? new List<string>() :
+                    new List<string>{"honest","a\n\"b","fire_proof",null}
+            };
+            if (i%23==0) a.saved_items=new List<long> { i+31, long.MaxValue-i, long.MinValue+i, 0 };
+            if (i%41==0) a.saved_items=new List<long>();
+            if (i%17==0) a.best_friend_id=long.MaxValue-i;
+            if (i%5==1) a.homeBuildingID=i%7==0 ? 0 : long.MaxValue-i;
+            if (comparison!=null && i%4!=0)
+            {
+                a.custom_data_int=new CustomDataContainer<int>();
+                a.custom_data_bool=new CustomDataContainer<bool>();
+                a.custom_data_long=new CustomDataContainer<long>();
+                a.custom_data_float=new CustomDataContainer<float>();
+                a.custom_data_string=new CustomDataContainer<string>();
+                a.custom_data_int[""]=i%5==0?int.MinValue:i-8032;
+                a.custom_data_bool["会员"]=i%17==0;
+                a.custom_data_long["upper"]=long.MaxValue-i;
+                a.custom_data_long["lower"]=long.MinValue+i;
+                a.custom_data_float["test"]=i%7==0 ? float.MaxValue : i%5==0 ? float.Epsilon : (float)i/173.31f;
+                a.custom_data_float["zero"]=0f;
+                a.custom_data_float["negative"]=-0.31f;
+                if (i%11!=0)
+                {
+                    a.custom_data_string["标题\n"+i]=i%5==0 ? null : "零\"一\\二\r\u2029"+i;
+                    a.custom_data_string[""]=i%7==0 ? "" : "note";
+                }
+            }
+            if(comparison!=null) { records.Add(a); continue; }
+            if (i%401==4) a.saved_items=new List<long>(new long[17]);
+            // ActorBag -> ResourceAsset uses default interface methods
+            // unavailable to Desktop CLR. Test bags in the Unity writer suite.
+            if (i%113==0) a.parent_id_1=i;
+            if (i%5<2)
+            {
+                a.family=long.MaxValue-i;
+                a.births=i%8;
+                a.generation=i%3;
+                a.parent_id_1=12345678987654L+i;
+                a.parent_id_2=i;
+                a.ancestor_family=65432100000123L+i;
+            }
+            if (i%283==0) a.favorite_food=null;
+            if (i%401==0) a.experience=int.MinValue;
+            if (i%101==0) a.saved_traits=new List<string>{new string('长',1025)};
+            if (i%307==0) a.id=long.MaxValue-i;
+            if(i%79==3) {
+                a.name="α🐾\u0085\u2028\u2029\u001f\0'<>/\\\r";
+                a.lover=long.MinValue;
+                a.cityID=long.MaxValue;
+                a.created_time=i%2==0 ? double.Epsilon : double.MaxValue;
+                a.saved_traits=new List<string>{"",null,"\\\b\f\t"};
+            }
+            if(i%83==6) {
+                a.created_time=i%2==0 ? double.PositiveInfinity : double.NaN;
+                a.name="未完成的代理对\uD800";
+            }
+            if(i%97==5) {
+                a.name=new string('人',512);
+                a.asset_id=new string('z',256);
+                a.created_time=i%2==0 ? -321.0 : 1E-15;
+                a.loot=int.MinValue;
+                a.money=int.MaxValue;
+            }
+            records.Add(i%211==0?null:a);
+        }
+        using (var old=new StringWriter(CultureInfo.InvariantCulture))
+        using (var fast=new StringWriter(CultureInfo.InvariantCulture))
+        {
+            if(!read)
+            {
+                using (var writer=new JsonTextWriter(old)) JsonHelper.writer.Serialize(writer,records);
+                if(comparison!=null) { File.WriteAllText(comparison,old.ToString()); return; }
+            }
+            else old.Write(File.ReadAllText(comparison));
+            int direct;
+            using (var writer=(JsonWriter)Activator.CreateInstance(writerType,new object[]{fast}))
+                direct=(int)serialize.Invoke(null,new object[]{writer,records});
+            string x=old.ToString(),y=fast.ToString();
+            if (x!=y) {
+                int p=0;
+                while (p<x.Length && p<y.Length && x[p]==y[p])p++;
+                throw new InvalidDataException("Diff at "+p+" native="+x.Substring(p,Math.Min(130,x.Length-p))+
+                    " fast="+y.Substring(p,Math.Min(130,y.Length-p)));
+            }
+            if (read ? direct!=records.Count : direct<15100 || direct>=16000)
+                throw new Exception("Unexpected fast path count "+direct);
+            var textType=mod.GetType("CK3TabletopMod.ResidentUtf8Writer",true);
+            if (!read)
+            {
+                // A StringWriter accepts unpaired surrogates, strict UTF-8
+                // cannot. Both streams must fail before the valid byte run.
+                foreach (bool accelerated in new bool[]{false,true})
+                {
+                    bool failed=false;
+                    try
+                    {
+                        using(var stream=new MemoryStream())
+                        using(var text=accelerated ? (StreamWriter)Activator.CreateInstance(textType,new object[]{stream,true}) :
+                            new StreamWriter(stream,new System.Text.UTF8Encoding(false,true),65536,true))
+                        using(var writer=accelerated ? (JsonWriter)Activator.CreateInstance(writerType,new object[]{text}) :
+                            new JsonTextWriter(text))
+                            if (accelerated) serialize.Invoke(null,new object[]{writer,records});
+                            else JsonHelper.writer.Serialize(writer,records);
+                    }
+                    catch (System.Text.EncoderFallbackException) { failed=true; }
+                    catch (TargetInvocationException ex) { if(!(ex.InnerException is System.Text.EncoderFallbackException)) throw; failed=true; }
+                    if(!failed) throw new Exception("Allowed broken surrogate");
+                }
+                foreach (var a in records) if(a!=null && a.name!=null) a.name=a.name.Replace('\uD800','\uFFFD');
+                x=x.Replace('\uD800','\uFFFD');
+            }
+            using(var stream=new MemoryStream())
+            {
+                var text=(StreamWriter)Activator.CreateInstance(textType,new object[]{stream,true});
+                using(var writer=(JsonWriter)Activator.CreateInstance(writerType,new object[]{text}))
+                {
+                    writer.WriteStartObject();
+                    writer.WritePropertyName("actors");
+                    serialize.Invoke(null,new object[]{writer,records});
+                    writer.WritePropertyName("末尾");
+                    writer.WriteValue("完成");
+                    writer.WriteEndObject();
+                }
+                var raw=stream.ToArray();
+                var payload=new System.Text.UTF8Encoding(false,true).GetString(raw);
+                if(payload!="{\"actors\":"+x+",\"末尾\":\"完成\"}")
+                    throw new Exception("UTF-8 interleaving changed output");
+                long bytes=(long)textType.GetField("Preencoded",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(text);
+                if(bytes==0)throw new Exception("No parallel UTF-8 payload");
+                Console.WriteLine("PASS native and fast writer matched {0} characters, {1} records ({2} fast), UTF8 {3}/{4}",x.Length,records.Count,direct,bytes,raw.Length);
+            }
+        }
+    }
+}

@@ -1,0 +1,52 @@
+using System;
+using System.Collections.Generic;
+using CK3TabletopMod;
+using PathStep=StepTest.Node;
+namespace StepTest
+{
+    sealed class Node
+    {
+        public readonly int x,y;
+        public object tile;
+        public float heuristicStartToEndLen, startToCurNodeLen;
+        public float? heuristicCurNodeToEndLen;
+        public bool isOpened,isClosed;
+        public Node parent;
+        public Node(int i) { x=i; y=2*i; tile=this; }
+    }
+
+    public static class CleanSteps
+    {
+        public static void Check()
+        {
+            var rng=new Random(876);
+            long visits=0;
+            for(int trial=0;trial<2048;trial++)
+            {
+                int m=trial%512;
+                var owners=new Node[m];
+                var order=new List<Node>();
+                for(int i=0;i<m;i++)
+                {
+                    var n=owners[i]=new Node(i) { isOpened=i%3!=0,isClosed=i%5!=0,
+                        heuristicStartToEndLen=i%2==0?float.NaN:float.PositiveInfinity,
+                        startToCurNodeLen=-0.0f,heuristicCurNodeToEndLen=i*3 };
+                    n.parent=owners[rng.Next(i+1)];
+                    order.Add(n);
+                    if(i%4==3)order.Add(owners[rng.Next(i+1)]);
+                }
+                visits+=order.Count;
+                ResidentClosedNodes.Clear(order);
+                if(order.Count!=0)throw new Exception("Uncleared path visits");
+                for(int i=0;i<m;i++)
+                {
+                    var n=owners[i];
+                    if(n.x!=i || n.y!=i*2 || n.tile!=n || n.isOpened || n.isClosed || n.parent!=null ||
+                        n.heuristicCurNodeToEndLen.HasValue || n.heuristicStartToEndLen!=0 ||
+                        !float.IsPositiveInfinity(1f/n.startToCurNodeLen))throw new Exception("Stale route state");
+                }
+            }
+            Console.WriteLine("PASS {0} node visits including duplicates, negative zero and empty paths",visits);
+        }
+    }
+}

@@ -1,0 +1,41 @@
+using System;
+using System.Collections.Generic;
+namespace CK3TabletopMod
+{
+    public static class HistoryTests
+    {
+        public static string Check()
+        {
+            var live=new Dictionary<string,string>(StringComparer.Ordinal);
+            if(ResidentHistoryStrings.Capture(null)!=null || ResidentHistoryStrings.Capture(live)!=null)
+                throw new Exception("Missing ordinary writer");
+            live["ck3_lives_2"]="1";
+            if(ResidentHistoryStrings.Capture(live)!=null)throw new Exception("Small archive");
+            live.Clear();
+            for(int i=0;i<513;i++)live.Add("other_"+i,"用户数据");
+            if(ResidentHistoryStrings.Capture(live)!=null)throw new Exception("Not our history");
+            live["ck3_events_2"]="6400";
+            for(int i=0;i<6400;i++)
+            {
+                if(i<513 && (i&3)!=0)live.Remove("other_"+i);
+                live["ck3_events_2_"+i]=i%233==0?null:"引号\"/反斜杠\\\n\t称谓\u2028"+i;
+            }
+            live["custom\"\n"]="名讳";
+            live.Add("CK3_Events_2","Other");
+            var expected=new List<KeyValuePair<string,string>>(live);
+            var frozen=ResidentHistoryStrings.Capture(live);
+            if(frozen==null)throw new Exception("No history copy");
+            live["ck3_events_2_2"]="late";
+            live.Remove("custom\"\n");
+            live.Clear();
+            if(frozen.Count!=expected.Count)throw new Exception("History followed live dictionary mutation");
+            int j=0;
+            foreach(var pair in frozen)
+            {
+                var want=expected[j++];
+                if(want.Key!=pair.Key || want.Value!=pair.Value)throw new Exception("Changed order or value");
+            }
+            return "PASS "+j+" immutable map history strings including null, Unicode, removals and late edits";
+        }
+    }
+}

@@ -128,10 +128,32 @@ namespace CK3TabletopMod
         // - Non-rebelling vassals automatically follow their Top Sovereign into & out of Alliances.
         // - AI vassals cannot independently create or join foreign Alliances behind their Sovereign's back.
         // =====================================================================
+        // The native alliance plot checks for a missing target, then assumes
+        // newAlliance succeeded. Apply the same rules before either the plot
+        // starts or its action commits. Leave RNG, opinions and plot cleanup
+        // to the game, including the "no suitable kingdom" return path.
+        [HarmonyPatch(typeof(DiplomacyHelpers), nameof(DiplomacyHelpers.getAllianceTarget))]
+        public static class Patch_ValidAllianceTarget
+        {
+            public static void Postfix(Kingdom pKingdomStarter, ref Kingdom __result)
+            {
+                if (pKingdomStarter == null || __result == null) return;
+                Kingdom first = pKingdomStarter, second = __result;
+                Alliance existing = null;
+                if (!Patch_AllianceManager_NewAlliance.Resolve(ref first, ref second, ref existing) && existing == null)
+                    __result = null;
+            }
+        }
+
         [HarmonyPatch(typeof(AllianceManager), nameof(AllianceManager.newAlliance))]
         public static class Patch_AllianceManager_NewAlliance
         {
             public static bool Prefix(ref Kingdom pKingdom, ref Kingdom pKingdom2, ref Alliance __result)
+            {
+                return Resolve(ref pKingdom, ref pKingdom2, ref __result);
+            }
+
+            internal static bool Resolve(ref Kingdom pKingdom, ref Kingdom pKingdom2, ref Alliance __result)
             {
                 if (!TabletopConfig.Enabled || !TabletopConfig.EnableInstitutions || !CK3InstitutionSystem.Ready) return true;
                 if (CK3TributarySystem.IsSyncingAlliances) return true;

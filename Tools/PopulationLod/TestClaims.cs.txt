@@ -1,0 +1,57 @@
+using System;
+using System.Collections.Generic;
+
+namespace ClaimTests
+{
+    sealed class TileZone { internal int id,x,y; internal City city; }
+    sealed class City { internal int number; }
+    public static class CheckClaims
+    {
+        public static string Check()
+        {
+            var rng = new Random(2702);
+            var cities = new City[171];
+            for(int i=0; i<cities.Length; i++) cities[i] = new City {number=i+1};
+            var zones = new List<TileZone>();
+            for(int i=0; i<16384; i++) zones.Add(new TileZone { id=i, x=i%128, y=i/128 });
+            var index = new ResidentClaims();
+            int reads=0, writes=0;
+            var colors = new int[zones.Count];
+            for(int t=0; t<1200; t++)
+            {
+                for(int j=0;j<90;j++)
+                {
+                    var z = zones[rng.Next(zones.Count)];
+                    z.city = rng.Next(3)==0 ? null : cities[rng.Next(cities.Length)];
+                    index.Update(z);
+                    index.Update(z);
+                    writes++;
+                }
+                if(t==229) zones.Reverse();
+                if(t==729) zones = new List<TileZone>(zones);
+                if(t==730) index.Clear();
+                if(t==930) index.Update(new TileZone {id=300, city=cities[10]});
+                if(!index.Prepare(zones,128,128)) throw new Exception("Unavailable layout");
+                Array.Clear(colors,0,colors.Length);
+                foreach(var group in index.Groups)
+                {
+                    if(group.Value.Count==0)throw new Exception("Empty group retained");
+                    foreach(var cell in group.Value)
+                    {
+                        int p=cell.Pixel;
+                        if(cell.Zone.city!=group.Key || colors[p]!=0)throw new Exception("Duplicate or stale claim");
+                        colors[p]=group.Key.number;
+                        reads++;
+                    }
+                }
+                foreach(var z in zones)
+                    if(colors[z.x+z.y*128]!=(z.city?.number??0))throw new Exception("Ownership drift");
+            }
+            if(index.Prepare(zones,100,100))throw new Exception("Invalid dimensions accepted");
+            zones[0].id=zones[1].id;
+            index.Clear();
+            if(index.Prepare(zones,128,128))throw new Exception("Duplicate zone id");
+            return "PASS "+writes+" transfers, "+reads+" live political cell checks";
+        }
+    }
+}

@@ -1,0 +1,93 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+
+namespace BuildingSequenceTests
+{
+    public class WorldTile { public MapChunk chunk; }
+    public class MapChunk { public int id; }
+    public class Building
+    {
+        public int Hash;
+        public WorldTile current_tile=new WorldTile();
+        public override int GetHashCode(){return Hash;}
+    }
+
+    public static class VerifySlots
+    {
+        public static string Check()
+        {
+            const BindingFlags mask=BindingFlags.NonPublic|BindingFlags.Instance;
+            var type=typeof(HashSet<Building>);
+            var m=type.GetMethod("InternalIndexOf",mask)??type.GetMethod("FindItemIndex",mask);
+            var field=type.GetField("_version",mask);
+            if(m==null || field==null) throw new Exception("Unknown runtime set");
+            var index=(ResidentBuildingSlots.Locate)Delegate.CreateDelegate(typeof(ResidentBuildingSlots.Locate),m);
+            int stamp=11;
+            var world=new MapChunk[41];
+            for(int i=0;i<world.Length;i++)world[i]=new MapChunk{id=i};
+            var bits=new bool[world.Length];
+            var pool=new Building[1500];
+            var rand=new Random(65500);
+            var source=new HashSet<Building>();
+            for(int i=0;i<pool.Length;i++)
+            {
+                pool[i]=new Building{Hash=i%47};
+                pool[i].current_tile.chunk=world[rand.Next(world.Length)];
+                if(i<100) source.Add(pool[i]);
+            }
+            var cache=new ResidentBuildingSlots(index,set=>stamp);
+            var actual=new List<Building>();
+            int checks=0,transfers=0;
+            for(int j=0;j<3400;j++)
+            {
+                for(int i=0;i<bits.Length;i++)bits[i]=rand.Next(5)==0;
+                if(j==0 || j%777==0)
+                {
+                    if(!cache.Build(source,world))throw new Exception("Build rejected");
+                }
+                int n=rand.Next(12);
+                for(int i=0;i<n;i++)
+                {
+                    var b=pool[rand.Next(pool.Length)];
+                    cache.Touch(b);
+                    cache.Touch(b);
+                    if(rand.Next(5)==0)
+                    {
+                        if(source.Remove(b))stamp++;
+                    }
+                    else
+                    {
+                        b.current_tile.chunk=world[rand.Next(world.Length)];
+                        if(source.Add(b))stamp++;
+                        else transfers++;
+                    }
+                }
+                if(!cache.Refresh(source))throw new Exception("Valid changes rejected at "+j);
+                cache.Collect(bits,actual);
+                int k=0;
+                foreach(var b in source)
+                {
+                    if(!bits[b.current_tile.chunk.id])continue;
+                    if(k>=actual.Count || b!=actual[k++])throw new Exception("Slot order changed");
+                    checks++;
+                }
+                if(k!=actual.Count)throw new Exception("Extra entry");
+            }
+            var old=new List<Building>(source)[0];
+            source.Remove(old);
+            stamp++;
+            if(cache.Refresh(source))throw new Exception("Unobserved erase");
+            if(!cache.Build(source,world))throw new Exception("Could not refresh");
+            cache.Touch(old);
+            old.current_tile.chunk=new MapChunk{id=1};
+            source.Add(old);
+            stamp++;
+            if(cache.Refresh(source))throw new Exception("Prior world");
+            if(cache.Build(source,world))throw new Exception("Prior address");
+            old.current_tile.chunk=world[1];
+            if(!cache.Build(source,world) || cache.Refresh(new HashSet<Building>(source)))throw new Exception("Changed container");
+            return "PASS "+checks+" ordered candidates, "+transfers+" moves and pooled slots, missing notifications rejected";
+        }
+    }
+}
