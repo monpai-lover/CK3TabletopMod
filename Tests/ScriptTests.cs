@@ -71,6 +71,9 @@ namespace CK3TabletopMod
                     var sample = CK3LanguageExamples.Get(style, title);
                     for (int word = 0; word < 3; word++)
                     {
+                        int column = style == 3 ? 2 - word : word;
+                        Check.Equal(word, ScriptEdition.WordAt(style, title, column, false),
+                            "Printed word tiles follow the original direction, including right-to-left Arabic");
                         int shuffled = ScriptEdition.WordAt(style, title, word, true);
                         mask |= 1 << shuffled;
                         for (int local = 0; local < CK3LanguageExamples.StyleCount; local++)
@@ -79,6 +82,8 @@ namespace CK3TabletopMod
                             var own = CK3LanguageExamples.Get(local, title);
                             Check.Equal(sample.Glosses[word], own.Glosses[counterpart],
                                 "A borrowed script compares the same meaning across different word orders");
+                            Check.Equal(word, ScriptEdition.ParallelWord(local, style, title, counterpart),
+                                "Looking back from a local reading selects the original borrowed word");
                         }
                     }
                     Check.Equal(7, mask, "All three word groups are selectable during proofing");

@@ -53,6 +53,16 @@ namespace CK3TabletopMod
             Check.Equal("国王守护城池", CK3LanguageExamples.Get(-1, 99).Text, "Invalid selection falls back safely");
             Check.True(CK3LanguageExamples.Get(5, 4).Words[1].Contains("\u202f") &&
                 CK3LanguageExamples.Get(5, 4).Words[2].Contains("\u180e"), "Mongolian suffix and final vowel keep their joining controls");
+            var merchant = CK3LanguageExamples.Get(5, 1);
+            Check.True(merchant.Words[2].Contains("ᠭᠡᠭᠡ") && merchant.Readings[2] == "tegege-ne" &&
+                merchant.Note.Contains(merchant.Readings[2]) && merchant.Note.Contains(merchant.Readings[1]),
+                "The two repeated ge groups survive in both the Mongolian reading and its annotation");
+            for (int topic = 0; topic < CK3LanguageExamples.TopicCount; ++topic)
+            {
+                var verb = CK3LanguageExamples.Get(5, topic).Readings[2];
+                Check.True(verb.EndsWith("-na", StringComparison.Ordinal) || verb.EndsWith("-ne", StringComparison.Ordinal),
+                    "Mongolian verb endings use the same boundary in every transcription");
+            }
             Check.True(CK3LanguageExamples.Get(3, 3).Words[0].Contains("\u0651") &&
                 CK3LanguageExamples.Get(3, 4).Words[2].Contains("\u0651"), "Double consonants retain their Arabic shadda marks");
         }
@@ -69,11 +79,15 @@ namespace CK3TabletopMod
                     var order = CK3LanguageExamples.Ask(style, 3, 6, year + 1);
                     var vocabulary = CK3LanguageExamples.Ask(style, 3, 6, year + 2);
                     int word = vocabulary.Answer;
+                    Check.True(syntax.Topic == topic && order.Topic == topic && vocabulary.Topic == topic,
+                        "Every exam links back to the exact reading used for its prompt");
                     Check.True(syntax.Prompt.Contains(phrase.Readings[word]) &&
                         syntax.Choices[syntax.Answer] == CK3LanguageExamples.Role(phrase.Order[word]),
                         "Syntax quiz uses the source-language role");
                     Check.Equal(string.Join(" · ", phrase.Glosses), order.Choices[order.Answer],
                         "Translating the word order uses this construction");
+                    Check.True(order.Explanation.Contains(order.Choices[order.Answer]) && order.Explanation.Contains(phrase.Roman),
+                        "Word order feedback pairs the correct choice with the actual teacher's reading");
                     Check.True(vocabulary.Prompt.Contains(phrase.Glosses[word]) &&
                         vocabulary.Choices[word] == phrase.Readings[word] && new HashSet<string>(vocabulary.Choices).Count == 3,
                         "Vocabulary quiz uses the source-language reading and three distinct choices");
@@ -81,8 +95,24 @@ namespace CK3TabletopMod
             }
             var a = CK3LanguageExamples.Ask(5, long.MaxValue, long.MaxValue - 7, int.MaxValue);
             var b = CK3LanguageExamples.Ask(5, long.MaxValue, long.MaxValue - 7, int.MaxValue);
-            Check.True(a.Prompt == b.Prompt && a.Answer == b.Answer &&
+            Check.True(a.Topic == b.Topic && a.Prompt == b.Prompt && a.Answer == b.Answer &&
                 new HashSet<string>(a.Choices).Count == 3, "Exercise is deterministic with distinct choices");
+
+            var ledger = new Ledger();
+            ledger.Begin(1, 11, 2, 22, 10, false, false, out _);
+            ledger.Advance(11, id => id * 11, id => true, row => 97, null);
+            var lesson = ledger.Current(1);
+            var before = CK3LanguageExamples.Ask(3, lesson.Student, lesson.Target, 11);
+            Check.True(ledger.Practice(lesson, 11, false) && ledger.ReplaceTutor(lesson, 3, 11),
+                "A pupil who needs a new teacher keeps the attempt just made");
+            ledger = Ledger.Decode(ledger.Encode(), 11);
+            lesson = ledger.Current(1);
+            var after = CK3LanguageExamples.Ask(3, lesson.Student, lesson.Target, 11);
+            Check.True(before.Topic == after.Topic && before.Prompt == after.Prompt && before.Answer == after.Answer &&
+                !ledger.Practice(lesson, 11, true) && lesson.Score == 97,
+                "Replacing a teacher and reloading cannot reroll the annual exam or retry an incorrect answer");
+            Check.True(ledger.Practice(lesson, 12, true) && lesson.Score == 100 && !lesson.Active,
+                "Next year's correct answer only credits the three points needed to graduate");
         }
 
         private static void ReciprocalSupport()

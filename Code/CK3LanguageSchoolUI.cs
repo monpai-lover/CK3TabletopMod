@@ -91,12 +91,12 @@ namespace CK3TabletopMod
                 score = current.Score;
             }
 
-            internal UnityAction Bind(UnityAction action, bool edit = false)
+            internal UnityAction Bind(UnityAction action, bool edit = false, bool returnToTop = false)
             {
                 return () =>
                 {
                     if (issue != generation || page == null || !page.gameObject.activeInHierarchy ||
-                        !Ready() || !ReferenceEquals(loaded, World.world.map_stats) ||
+                        !ScrollWindow.isCurrentWindow("language") || !Ready() || !ReferenceEquals(loaded, World.world.map_stats) ||
                         SelectedMetas.selected_language != source || FindLanguage(source.id) != source) return;
                     if (edit && (year != Date.getCurrentYear() || lord != CK3LordPlaySystem.IsActive ||
                         (lord && (realm != CK3LordPlaySystem.GetPlayerKingdom() || player != CK3LordPlaySystem.PlayerActorId ||
@@ -107,6 +107,10 @@ namespace CK3TabletopMod
                     else
                         action();
                     refresh();
+                    // The outer window preserves scroll position on refresh.
+                    // A link from the exam needs to reveal the readings above it.
+                    if (returnToTop && ScrollWindow.isCurrentWindow("language"))
+                        ScrollWindow.getCurrentWindow()?.resetScroll();
                 };
             }
         }
@@ -238,7 +242,8 @@ namespace CK3TabletopMod
             WanguoLanguageRecord other = target != null ? CK3WanguoMetaSystem.GetOrCreateLanguage(target) : null;
             if (target == null || other == null) studyFirst = false;
             string title = studyFirst ? "母语  " + Ui.Short(language.name, 10) + "    /    外语  " + Ui.Short(target.name, 10)
-                : "同句对读   /   " + CK3LanguageExamples.Get(0, topic).Translation;
+                : "同句对读   /   " + CK3LanguageExamples.Get(0, topic).Translation +
+                    "  《" + CK3ScriptWorkshop.TopicTitle(topic) + "》";
             RectTransform box = Ui.Panel(parent, Ui.Language, title);
             Session view = new Session(box, language, student, refresh);
             if (studyFirst) LanguagePicker(box, view);
@@ -260,7 +265,7 @@ namespace CK3TabletopMod
 
         // Three colour-coded word tiles, same semantic colours in each reading.
         // The script atlas handles vertical Mongolian and contextual Arabic forms.
-        private static void Reading(Transform parent, WanguoLanguageRecord rec, string prefix)
+        private static void Reading(Transform parent, WanguoLanguageRecord rec, string prefix, bool hasAtlas)
         {
             int style = rec.NamingStyle;
             CK3LanguageExamples.Phrase phrase = CK3LanguageExamples.Get(style, topic);
@@ -270,7 +275,7 @@ namespace CK3TabletopMod
             RectTransform line = Native.CreateHRow(parent, 3f);
             for (int column = 0; column < 3; ++column)
             {
-                int i = style == 3 ? 2 - column : column;
+                int i = hasAtlas && style == 3 ? 2 - column : column;
                 char role = phrase.Order[i];
                 string label = CK3LanguageExamples.Role(role);
                 Color ink = role == 'S' ? Ui.Language : role == 'V' ? Ui.Script : Ui.Culture;
@@ -282,7 +287,8 @@ namespace CK3TabletopMod
                 background.color = Color.Lerp(Theme.ColBgDeep, ink, 0.09f);
                 tile.GetComponent<UnityEngine.UI.VerticalLayoutGroup>().padding = new RectOffset(2, 2, 3, 3);
                 Ui.Body(tile, role + "  " + label + "  ·  " + phrase.Glosses[i], ink).alignment = TextAnchor.MiddleCenter;
-                CK3ScriptWorkshop.Inscription(tile, style, topic, i, ink, style == 5 ? 52f : 20f);
+                if (hasAtlas)
+                    CK3ScriptWorkshop.Inscription(tile, style, topic, i, ink, style == 5 ? 52f : 20f);
                 Ui.Body(tile, phrase.Readings[i], Theme.ColFg).alignment = TextAnchor.MiddleCenter;
             }
             Ui.Body(parent, model.Rule, Theme.ColMuted);
@@ -294,7 +300,7 @@ namespace CK3TabletopMod
             RectTransform pick = Native.CreateHRow(box, 4f);
             Ui.Choice(pick, "上一种外语", Ui.Language, view.Bind(() => StepTarget(-1)));
             if (studyFirst)
-                Ui.Choice(pick, "展开语法对读", Ui.Script, view.Bind(() => studyFirst = false));
+                Ui.Choice(pick, "展开语法对读", Ui.Script, view.Bind(() => studyFirst = false, returnToTop: true));
             Ui.Choice(pick, "下一种外语", Ui.Language, view.Bind(() => StepTarget(1)));
         }
 
@@ -311,7 +317,12 @@ namespace CK3TabletopMod
             }
             if (target != null && other != null)
                 Ui.Choice(examples, "直达师承", Ui.Script, view.Bind(() => studyFirst = true));
-            Reading(box, rec, "母语");
+            bool hasAtlas = CK3ScriptWorkshop.HasInscriptions();
+            Ui.Body(box, "多种语言可共用同一语法范本。" + (hasAtlas ? "词组下附简式转写。" : "") +
+                "借入的文字见刊坊。", Theme.ColMuted);
+            if (!hasAtlas)
+                Ui.Body(box, "原文字帖未载入，简式转写从左向右读。", Ui.Script);
+            Reading(box, rec, "母语", hasAtlas);
             if (target == null || other == null) return;
             LanguagePicker(box, view);
             int syntax = Ledger.SyntaxBonus(rec.NamingStyle, other.NamingStyle);
@@ -319,7 +330,7 @@ namespace CK3TabletopMod
                 Ui.Body(box, "外语  " + Ui.Short(other.Name) + "  ·  共用上面的示范句式，每年 +" + syntax + " 点。", Ui.Language);
             else
             {
-                Reading(box, other, "外语");
+                Reading(box, other, "外语", hasAtlas);
                 if (syntax > 0)
                     Ui.Body(box, "两种范句的语序相近，每年 +" + syntax + " 点。", Ui.Culture);
             }
@@ -445,7 +456,15 @@ namespace CK3TabletopMod
             }
             if (studying && edit)
                 Ui.Choice(box, "暂停本人的课程  ·  保留进度", Theme.ColWarn, view.Bind(() => school.Pause(row), true));
-            if (score == 100) { Ui.Body(box, "已可担任两语通事。", Ui.Culture); return; }
+            if (score == 100)
+            {
+                Ui.Body(box, "已可担任两语通事。", Ui.Culture);
+                // A final correct answer may itself graduate the learner.
+                // Keep its explanation available for the remainder of this year.
+                if (edit && !row.FormerNative && row.PracticeYear == Date.getCurrentYear())
+                    Exercise(box, row, other, view);
+                return;
+            }
             if (tutor == null)
             {
                 Ui.Body(box, studying ? "原先生已离任，暂无其他成年先生。进度会保留。" : "这种语言暂无成年先生。", Theme.ColWarn);
@@ -457,8 +476,10 @@ namespace CK3TabletopMod
             {
                 int editions = CK3ScriptWorkshop.PublishedCount(target.id);
                 int explanation = school.TutorSupport(tutor.id, student.language.id);
-                Ui.Body(box, "每年 +" + pace + " 点，约 " + ((100 - score + pace - 1) / pace) +
-                    " 年结业。已含刊本 +" + editions + "、母语讲解 +" + explanation + "。", Ui.Language);
+                string when = replace ? "换师后" : studying ? "" : row == null ? "拜师后" : "复课后";
+                string timing = pace >= 100 - score ? "下次授课 +" + (100 - score) + " 点即可结业。通常每年 +" + pace + " 点，"
+                    : "每年 +" + pace + " 点，约 " + ((100 - score + pace - 1) / pace) + " 年结业。";
+                Ui.Body(box, when + timing + "已含刊本 +" + editions + "、母语讲解 +" + explanation + "。", Ui.Language);
                 Ui.Body(box, "智识、外交、相近语序和同城授课都有帮助。先生学会学员的母语后，熟练度达 25% 可多教 2 点，达 60% 多教 3 点。", Theme.ColMuted);
             }
             if (!edit) return;
@@ -490,7 +511,7 @@ namespace CK3TabletopMod
                         else tutorId = local.id;
                     }));
             }
-            else Exercise(box, row, other.NamingStyle, view);
+            else Exercise(box, row, other, view);
         }
 
         private static void Begin(Actor student, Actor tutor, Language target, bool mutual)
@@ -507,16 +528,27 @@ namespace CK3TabletopMod
             }
         }
 
-        private static void Exercise(Transform parent, Lesson row, int style, Session view)
+        private static void Exercise(Transform parent, Lesson row, WanguoLanguageRecord target, Session view)
         {
             int year = Date.getCurrentYear();
+            int style = target.NamingStyle;
             var question = CK3LanguageExamples.Ask(style, row.Student, row.Target, year);
+            string model = CK3LanguageExamples.Model(style).Model;
+            Ui.Body(parent, "第 " + year + " 年口试  ·  " + Ui.Short(target.Name, 10) + "  ·  " +
+                "《" + CK3ScriptWorkshop.TopicTitle(question.Topic) + "》" + model + "范句", Ui.Script, 9).fontStyle = FontStyle.Bold;
+            Ui.Choice(parent, "对读本年范句  ·  " + CK3LanguageExamples.Get(style, question.Topic).Translation, Ui.Script,
+                view.Bind(() =>
+                {
+                    topic = question.Topic;
+                    studyFirst = false;
+                }, edit: true, returnToTop: true));
             if (row.PracticeYear >= year)
             {
                 Ui.Body(parent, "本年已答  ·  " + question.Explanation, Theme.ColMuted);
                 return;
             }
-            Ui.Body(parent, "第 " + year + " 年口试  ·  本课每年一次，答对 +" + Ledger.PracticeGain, Ui.Script);
+            int gain = Math.Min(Ledger.PracticeGain, 100 - row.Score);
+            Ui.Body(parent, "本课每年限答一次，答对 +" + gain + " 点。切换读本不换题。", Ui.Script);
             Ui.Body(parent, question.Prompt);
             RectTransform choices = Native.CreateHRow(parent, 3f);
             for (int i = 0; i < 3; ++i)
@@ -531,7 +563,8 @@ namespace CK3TabletopMod
                     else
                     {
                         RecordMilestone(row, before, year);
-                        Ui.Toast((correct ? "答对了。" : "再想一想。") + question.Explanation);
+                        Ui.Toast(correct ? "答对了，熟练度 +" + (row.Score - before) + " 点。" +
+                            (row.Score == 100 ? "已结业。" : "") : "答错了，本课明年再试。");
                     }
                 }, true));
             }

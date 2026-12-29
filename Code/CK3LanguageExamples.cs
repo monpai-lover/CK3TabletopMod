@@ -42,10 +42,10 @@ namespace CK3TabletopMod
         {
             new Grammar("汉语", "SVO", "先说施事，再说动作和对象。动词不随主语的人称或数变形。"),
             new Grammar("拉丁语", "SOV", "宾格标出受事，动词放在句尾。词尾能指明角色，因此语序也能变化。"),
-            new Grammar("俄语", "SVO", "主格作主语，宾格作宾语。这里用第三人称单数动词，语序可随重音调整。"),
-            new Grammar("阿拉伯语", "VSO", "从右向左读。这里先说动作，再交代谁做、作用于谁。也可由名词起句。"),
+            new Grammar("俄语", "SVO", "主格作主语，宾格作宾语。这里用第三人称单数动词，语序可随强调的内容调整。"),
+            new Grammar("阿拉伯语", "VSO", "原文从右向左读。这里先说动作，再交代谁做、作用于谁。也可由名词起句。"),
             new Grammar("日语", "SOV", "助词 ga 标主语，o 标宾语。动词收在末尾，助词紧跟前面的名词。"),
-            new Grammar("蒙古语", "SOV", "竖读，由左列起。限定的宾语常有宾格后缀，谓语收尾。"),
+            new Grammar("蒙古语", "SOV", "原文竖写，由左列起。限定的宾语常有宾格后缀，谓语收尾。"),
             new Grammar("梵语", "SOV", "主格与宾格标明角色。这里将动词后置，词尾随人称和数变化。"),
             new Grammar("高棉语", "SVO", "动作放在主语和宾语之间。动词没有人称变化，时间常靠上下文说明。")
         };
@@ -79,14 +79,14 @@ namespace CK3TabletopMod
 
             "“王”后接 ga，“城”后接 o。即使先说 shiro o，城仍是宾语。",
             "kokumotsu o 中写作「を」的助词读 o，标出运送的对象。",
-            "tegami 后的 o 指明递送的是信。todokeru 收在句尾。",
+            "tegami 后的 o 指明递送的是信。句末的 todokeru 意为“送到”。",
             "tabemono 是名词“食物”。后接 o，表示它是 kubaru 的对象。",
             "kihei ga 指追赶者，teki o 指被追者。ou 单独作谓语。",
 
             "qota 后的 -yi 标出有定宾语，指守护的那座城。",
-            "tariya 泛指谷物，这里没有加前例中的宾格后缀 -yi。",
-            "bichig 表示文书，elchi 表示使者。动词在最后一列。",
-            "qoghula 泛指食物，这里不加宾格后缀。分发的动作在末列。",
+            "tariy-a 泛指谷物，这里省去宾格后缀。tegege-ne 表示运送。",
+            "elchi 是使者，bichig 是文书。句末的 abchira-na 意为“带来”。",
+            "qoghula 泛指食物，这里不加宾格后缀。句末的 taragha-na 表示分发。",
             "morin 修饰 cherig，合指骑兵。daisun 后的 -i 标出追赶的对象。",
 
             "raajaa 作主语，nagaram 作宾语，rakshati 的 -ti 标记第三人称单数。",
@@ -146,9 +146,9 @@ namespace CK3TabletopMod
             new Phrase("騎兵が", "敵を", "追う", "kihei ga", "teki o", "ou"),
 
             new Phrase("ᠬᠠᠭᠠᠨ", "ᠬᠣᠲᠠ ᠶᠢ", "ᠬᠠᠮᠠᠭᠠᠯᠠᠨ᠎ᠠ", "qaghan", "qota-yi", "qamaghala-na"),
-            new Phrase("ᠬᠤᠳᠠᠯᠳᠤᠭᠠᠴᠢ", "ᠲᠠᠷᠢᠶ᠎ᠠ", "ᠲᠡᠭᠡᠭᠡᠨ᠎ᠡ", "qudaldughachi", "tariya", "tegene"),
-            new Phrase("ᠡᠯᠴᠢ", "ᠪᠢᠴᠢᠭ", "ᠠᠪᠴᠢᠷᠠᠨ᠎ᠠ", "elchi", "bichig", "abchir-a-na"),
-            new Phrase("ᠯᠠᠮ᠎ᠠ", "ᠬᠣᠭᠤᠯᠠ", "ᠲᠠᠷᠠᠭᠠᠨ᠎ᠠ", "lam-a", "qoghula", "taraghana"),
+            new Phrase("ᠬᠤᠳᠠᠯᠳᠤᠭᠠᠴᠢ", "ᠲᠠᠷᠢᠶ᠎ᠠ", "ᠲᠡᠭᠡᠭᠡᠨ᠎ᠡ", "qudaldughachi", "tariy-a", "tegege-ne"),
+            new Phrase("ᠡᠯᠴᠢ", "ᠪᠢᠴᠢᠭ", "ᠠᠪᠴᠢᠷᠠᠨ᠎ᠠ", "elchi", "bichig", "abchira-na"),
+            new Phrase("ᠯᠠᠮ᠎ᠠ", "ᠬᠣᠭᠤᠯᠠ", "ᠲᠠᠷᠠᠭᠠᠨ᠎ᠠ", "lam-a", "qoghula", "taragha-na"),
             new Phrase("ᠮᠣᠷᠢᠨ ᠴᠡᠷᠢᠭ", "ᠳᠠᠢᠰᠤᠨ ᠢ", "ᠬᠥᠭᠡᠭᠡᠨ᠎ᠡ", "morin cherig", "daisun-i", "qoegege-ne"),
 
             new Phrase("राजा", "नगरं", "रक्षति", "raajaa", "nagaram", "rakshati"),
@@ -183,9 +183,14 @@ namespace CK3TabletopMod
 
         internal sealed class Question
         {
+            // Review opens the prompt's actual reading. Browsing other volumes
+            // must never select a new exam or consume this year's attempt.
+            internal readonly int Topic;
             internal string Prompt, Explanation;
             internal readonly string[] Choices = new string[3];
             internal int Answer;
+
+            internal Question(int topic) { Topic = topic; }
         }
 
         internal static string Role(char role)
@@ -202,7 +207,7 @@ namespace CK3TabletopMod
             int topic = (year / 3 + seed) % TopicCount;
             int word = (int)((year / 3 + year / 9 + student % 3) % 3);
             Phrase phrase = Get(style, topic);
-            var q = new Question();
+            var q = new Question(topic);
             char role = phrase.Order[word];
             q.Explanation = "「" + phrase.Readings[word] + "」是" + Role(role) + "，意为“" + phrase.Glosses[word] + "”。";
             if (kind == 0)
@@ -214,7 +219,6 @@ namespace CK3TabletopMod
             else if (kind == 1)
             {
                 q.Prompt = "依" + Model(style).Model + "范句的语序，怎样排出“" + phrase.Translation + "”？";
-                q.Explanation = phrase.Order + "  ·  " + phrase.Roman;
                 string[] orders = { "SVO", "SOV", "VSO" };
                 for (int i = 0; i < 3; ++i)
                 {
@@ -223,6 +227,7 @@ namespace CK3TabletopMod
                     q.Choices[i] = Meanings[topic]["SVO".IndexOf(order[0])] + " · " +
                         Meanings[topic]["SVO".IndexOf(order[1])] + " · " + Meanings[topic]["SVO".IndexOf(order[2])];
                 }
+                q.Explanation = phrase.Order + "  ·  " + q.Choices[q.Answer] + "  /  " + phrase.Roman;
             }
             else
             {

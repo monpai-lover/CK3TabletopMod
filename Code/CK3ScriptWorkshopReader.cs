@@ -29,7 +29,7 @@ namespace CK3TabletopMod
             new[] { "q 的竖笔落到基线下，紧随它的是 u。", "词尾的 em 也出现在《城防榜》的 urbem 里。", "中间也有 qu。和本句的 Eques 对照，找出同样的两枚字母。" },
 
             new[] { "末尾的软音符号不单独发音，标示前面的辅音软化。", "转写里的 shch 在原文中只占一个字母，右下带尾。", "两个圆圈都是元音字母，字形相同，重音位置会影响读音。" },
-            new[] { "末尾字母右下有小尾，读作 ts。", "第三个字母上有两点，转写为 yo。", "开头形似数字 3 的字母读作 z。" },
+            new[] { "末尾字母右下有小尾，读作 ts。", "第四个字母上有两点，转写为 yo。", "开头形似数字 3 的字母读作 z。" },
             new[] { "开头像门框的字母读作 p，两个圆圈都是 o。", "第二个字母形似拉丁小写 p，在此读作 r。", "转写中的撇号对应软音符号，原文占一个字位。" },
             new[] { "末尾两笔交叉，看起来像拉丁字母 x，转写为 kh。", "倒数第二个字母有两点，转写为 yo。", "开头一个字母转写为 ye。末尾的字母形似 y，读作 u。" },
             new[] { "起首字母有上下两个圆肚，形似大写 B，转写为 v。", "第 3、6、9 个字母形状相同，都转写为 e。", "倒数第二个字母像直角，转写为 g。它两旁各有一个 a。" },
@@ -47,7 +47,7 @@ namespace CK3TabletopMod
             new[] { "「騎」左边的马旁保留繁体，后接「兵」与助词。", "「敵」后跟一枚假名，读作 o。", "「追」后面的一枚假名读 u，与前面的 o 相接。" },
 
             new[] { "从顶端向下读。相同元音接在不同字母后，连笔也随之变化。", "词尾与宾格后缀之间留有窄缝，两段仍属一词。", "沿竖脊找字母，最下的尾笔与词干略分离。" },
-            new[] { "这枚长词从左列起笔，一列到底再移向右列。", "上部的齿形沿竖脊相接，末尾元音另起一笔。", "中间的小齿有重复，注意辨认最下的收笔。" },
+            new[] { "这枚长词从左列起笔，一列到底再移向右列。", "上部的齿形沿竖脊相接，末尾另起一笔的元音转写为 -a。", "转写里的 ge 连着出现两次。注意辨认重复的笔画。" },
             new[] { "左列最短。开头和末尾的字母各用其位置上的形态。", "竖脊两侧的齿与圈都是字形的一部分。", "读到右列底端，最后的元音与词干分写。" },
             new[] { "这一列较短。末尾单独写出的元音在转写里用 -a 标出。", "沿竖脊看两个圆圈。它们分别对应转写中的 o 和 u。", "留意竖脊旁并排的两个点，以及最下方单独写出的尾笔。" },
             new[] { "中间的空隙把 morin 和 cherig 分开。两词同列，合指骑兵。", "末尾单独的一小段是宾格后缀 -i，仍归入这一词组。", "转写中 ge 重复两次。沿竖脊从上往下找相邻的两处弯笔。" },
@@ -73,6 +73,10 @@ namespace CK3TabletopMod
         private static int selectedWord;
         private static bool proofing;
         private static int wrongWord = -1;
+
+        // Share the printing house's titles and atlas state with the school.
+        internal static string TopicTitle(int topic) => Titles[topic];
+        internal static bool HasInscriptions() => LoadAtlas();
 
         private static void ClearReader()
         {
@@ -206,13 +210,15 @@ namespace CK3TabletopMod
 
             RectTransform header = Native.CreateHRow(paper, 5f);
             Theme.CreateBookSealBadge(header, proofing ? "校样" : "字帖", Theme.ColBookSealBg, Theme.ColBookSealInk, 8);
-            string direction = style == 3 ? "从右向左" : style == Mongolian ? "竖书，左列起" : "从左向右";
+            bool hasAtlas = LoadAtlas();
+            string direction = !hasAtlas ? "转写从左向右" :
+                style == 3 ? "从右向左" : style == Mongolian ? "竖书，左列起" : "从左向右";
             string model = CK3LanguageExamples.Model(style).Model;
             string heading = Page.Short(rec.ScriptName, 10) + "  ·  " + model + "范本  ·  " + direction;
             PaperText(header, heading, Theme.ColBookRubric, 9).fontStyle = FontStyle.Bold;
             if (style != rec.NamingStyle)
-                PaperText(paper, "沿用外来文字。下列字帖展示借入的书写传统，本语的语法不变。", Theme.ColBookInkMuted);
-            if (!LoadAtlas())
+                PaperText(paper, "这里用" + model + "范句展示借入的文字。本语语法不变，可按词义对读。", Theme.ColBookInkMuted);
+            if (!hasAtlas)
                 PaperText(paper, "原文字帖未载入，暂以拉丁转写对读。", Theme.ColBookRubric);
 
             if (!proofing)
@@ -230,7 +236,7 @@ namespace CK3TabletopMod
             RectTransform words = Native.CreateHRow(paper, 4f);
             for (int i = 0; i < 3; i++)
             {
-                int word = ScriptEdition.WordAt(style, topic, i, proofing);
+                int word = ScriptEdition.WordAt(hasAtlas ? style : 0, topic, i, proofing);
                 WordBlock(words, press, phrase, script, topic, word, view);
             }
 
@@ -242,8 +248,9 @@ namespace CK3TabletopMod
             }
             else
             {
-                PaperText(paper, "「" + phrase.Glosses[selectedWord] + "」  " + Marginalia[style * ScriptEdition.Count + topic][selectedWord],
-                    Theme.ColBookInkBody);
+                string note = hasAtlas ? Marginalia[style * ScriptEdition.Count + topic][selectedWord]
+                    : CK3LanguageExamples.Role(phrase.Order[selectedWord]) + "  ·  " + phrase.Note;
+                PaperText(paper, "「" + phrase.Glosses[selectedWord] + "」  " + note, Theme.ColBookInkBody);
                 if (style != rec.NamingStyle)
                 {
                     int local = ScriptEdition.ParallelWord(style, rec.NamingStyle, topic, selectedWord);
@@ -251,13 +258,16 @@ namespace CK3TabletopMod
                     string modelName = CK3LanguageExamples.Model(rec.NamingStyle).Model;
                     RectTransform pair = Native.CreateHRow(paper, 6f);
                     PaperText(pair, "本语对读  ·  " + modelName + "范本", Theme.ColBookAzureInk);
-                    RectTransform original = Native.CreateVCol(pair, 0f, true);
-                    LayoutElement size = original.GetComponent<LayoutElement>();
-                    size.minWidth = size.preferredWidth = 66;
-                    Inscription(original, rec.NamingStyle, topic, local, Theme.ColBookInk, WordHeight(rec.NamingStyle));
+                    if (hasAtlas)
+                    {
+                        RectTransform original = Native.CreateVCol(pair, 0f, true);
+                        LayoutElement size = original.GetComponent<LayoutElement>();
+                        size.minWidth = size.preferredWidth = 66;
+                        Inscription(original, rec.NamingStyle, topic, local, Theme.ColBookInk, WordHeight(rec.NamingStyle));
+                    }
                     PaperText(pair, home.Readings[local] + "  ·  " + home.Glosses[local], Theme.ColBookAzureInk);
                 }
-                PaperText(paper, atlas != null ? "点字版看释义  ·  版下为简式转写" : "点选转写看释义", Theme.ColBookInkMuted, 7);
+                PaperText(paper, hasAtlas ? "点字版看释义  ·  版下为简式转写" : "点选转写看释义", Theme.ColBookInkMuted, 7);
             }
         }
 
