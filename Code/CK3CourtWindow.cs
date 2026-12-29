@@ -73,7 +73,8 @@ namespace CK3TabletopMod
         internal static void Clear()
         {
             revision++;
-            realmId = cityId = riderId = 0;
+            realmId = cityId = riderId = vassalId = 0;
+            feudal = false;
             armyPage = 0;
             audience = null;
             confirmation = null;
@@ -104,7 +105,8 @@ namespace CK3TabletopMod
             CK3CourtDocket.EnsureLoaded();
             world = World.world.map_stats;
             realmId = realm.id;
-            cityId = 0;
+            cityId = vassalId = 0;
+            feudal = false;
             riderId = focus;
             armyPage = 0;
             confirmation = null;
@@ -405,6 +407,7 @@ namespace CK3TabletopMod
 
         private static void MinistriesPage(Kingdom k, Actor ruler)
         {
+            if (AudiencePage(k)) return;
             bool spring = Drama.CanHoldSpringCourtThisYear(k);
             int wheat = Drama.ReliefWheat(k);
             var court = Folio.Panel(content, Folio.Court, spring ? "春季大朝会  ·  择一议行" : "本年朝会已毕",

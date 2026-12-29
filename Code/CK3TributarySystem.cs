@@ -602,6 +602,16 @@ namespace CK3TabletopMod
             return 0.20f;
         }
 
+        // The preview and annual collection use the same rounding and de jure premium.
+        internal static int AnnualDues(Kingdom liege, Kingdom vassal, int purse, out bool rightful)
+        {
+            rightful = CK3InstitutionSystem.IsRightfulDeJureLiege(liege, vassal, out _);
+            if (purse < 5) return 0;
+            float rate = GetObligationRate(vassal);
+            if (rightful) rate = Mathf.Min(0.35f, rate + 0.05f);
+            return Math.Max(1, Mathf.RoundToInt(purse * rate));
+        }
+
         public static string GetObligationLabel(int ob)
         {
             if (ob <= ObligationLenient) return CK3InstitutionSystem.L("宽松(10%)", "Low(10%)");
@@ -620,27 +630,31 @@ namespace CK3TabletopMod
 
         public static bool TryToggleCouncilSeatByLiege(Kingdom liege, Kingdom vassal, out string msg)
         {
-            msg = string.Empty;
-            if (liege == null || vassal == null || GetHegemon(vassal) != liege || vassal.data == null) return false;
+            msg = "仅可裁决本国直属且未交战的封臣。";
+            if (!CanConfer(liege, vassal) || !CK3CourtAuthority.MayRule(liege)) return false;
             bool next = !HasCouncilSeat(vassal);
             vassal.data.set(KeyCouncilSeat, next);
             _cacheDirty = true;
             CK3InstitutionSystem.RefreshCityCapBonus(vassal);
             CK3InstitutionSystem.NotifyExternalStateChanged();
             msg = next
-                ? string.Format("🏛 已赐予 {0} 御前议席（直辖上限+1，稳定忠诚、暂不加入派系）", vassal.name)
+                ? string.Format("🏛 已赐予 {0} 御前议席（直辖上限+1，有助于安抚封臣）", vassal.name)
                 : string.Format("已收回 {0} 的御前议席（可能导致其心生不满）", vassal.name);
             return true;
         }
 
         public static bool TrySetObligationByLiege(Kingdom liege, Kingdom vassal, int obligation, out string msg)
         {
-            msg = string.Empty;
-            if (liege == null || vassal == null || GetHegemon(vassal) != liege || vassal.data == null) return false;
-            int clamped = Mathf.Clamp(obligation, ObligationLenient, ObligationHarsh);
-            vassal.data.set(KeyObligation, clamped);
+            msg = "仅可裁决本国直属且未交战的封臣。";
+            if (!CanConfer(liege, vassal) || !CK3CourtAuthority.MayRule(liege)) return false;
+            if (obligation < ObligationLenient || obligation > ObligationHarsh)
+            {
+                msg = "契约档位无效。";
+                return false;
+            }
+            vassal.data.set(KeyObligation, obligation);
             CK3InstitutionSystem.NotifyExternalStateChanged();
-            msg = string.Format("📜 已将 {0} 的封建契约调整为 {1}", vassal.name, GetObligationLabel(clamped));
+            msg = string.Format("📜 已将 {0} 的封建契约调整为 {1}", vassal.name, GetObligationLabel(obligation));
             return true;
         }
 
@@ -1400,149 +1414,212 @@ namespace CK3TabletopMod
         // =====================================================================
         // Rich Playable Vassal Actions (Contracts, Council, Petitions, Factions!)
         // =====================================================================
-        public static bool TryPayHomageToLiege(Kingdom vassal, out string msg)
+        private static bool _grantingCity;
+
+        // A document belongs to this direct pair. Do not act through an old
+        // hierarchy cache or through a former ruler during succession.
+        internal static bool CanConfer(Kingdom liege, Kingdom vassal)
         {
-            msg = string.Empty;
-            Kingdom liege = GetHegemon(vassal);
-            if (liege == null) { msg = "当前非封臣"; return false; }
-            Actor ruler = vassal.hasKing() ? vassal.king : null;
-            if (ruler == null || !ruler.isAlive() || ruler.data.money < 25)
+            return !_grantingCity && CK3UrgentDecision.Ready && CK3CourtAuthority.Live(liege) &&
+                CurrentFactionMember(liege, vassal);
+        }
+
+        private static bool SubjectAudience(Kingdom vassal, out Kingdom liege, out string msg)
+        {
+            liege = null;
+            msg = "请以本国领主身份，向当前宗主请命。";
+            if (!CK3UrgentDecision.Ready || !CK3CourtAuthority.MayRule(vassal)) return false;
+            liege = GetHegemon(vassal);
+            if (!CanConfer(liege, vassal)) return false;
+            if (CK3CourtAuthority.Ruler(liege) == null || CK3CourtAuthority.Ruler(vassal) == null)
             {
-                msg = "金币不足（需 25 金）";
+                msg = "两国君主均在位时，方可觐见。";
                 return false;
             }
-            ruler.data.money -= 25;
-            if (liege.hasKing() && liege.king != null && liege.king.isAlive()) liege.king.data.money += 25;
-            if (vassal.data != null) vassal.data.set(KeyWithholdTribute, false);
-            KingdomInstitution lInfo = CK3InstitutionSystem.GetInfo(liege);
-            if (lInfo != null) lInfo.Mandate = Math.Min(100, lInfo.Mandate + 3);
-            CK3LordPlaySystem.ApplyVassalActionDelta(45, -18,
-                "赴 " + liege.name + " 朝觐效忠（-25金，威望+45，压力-18）！",
-                "Paid homage to " + liege.name + " (+45 Prestige, -18 Stress).");
-            msg = string.Format("🙇 已赴 {0} 朝觐效忠：威望+45，压力-18", liege.name);
+            msg = string.Empty;
+            return true;
+        }
+
+        internal static int CalmYears(Kingdom realm)
+        {
+            return realm != null && VassalSubsidyCalmUntilYear.TryGetValue(realm.id, out int until)
+                ? Math.Max(0, until - Date.getCurrentYear()) : 0;
+        }
+
+        public static bool TryPayHomageToLiege(Kingdom vassal, out string msg)
+        {
+            if (!SubjectAudience(vassal, out Kingdom liege, out msg)) return false;
+            if (!CK3UrgentDecision.TryPay(vassal, liege, 25, out msg)) return false;
+            vassal.data.set(KeyWithholdTribute, false);
+            int mandate = CK3UrgentDecision.AdjustMandate(liege, 3);
+            msg = "向" + liege.name + "奉上 25 金，重申效忠。宗主天命 +" + mandate + "。";
+            if (CK3LordPlaySystem.IsActive)
+            {
+                int gain = Math.Min(45, 99999 - CK3LordPlaySystem.Prestige);
+                int relief = Math.Min(18, CK3LordPlaySystem.Stress);
+                msg += "威望 +" + gain + "，压力 −" + relief + "。";
+                CK3LordPlaySystem.ApplyVassalActionDelta(gain, -relief, msg, "Paid 25 gold in homage to " + liege.name + ".");
+            }
+            CK3InstitutionSystem.NotifyExternalStateChanged();
             return true;
         }
 
         public static bool TryRequestCouncilSeat(Kingdom vassal, out string msg)
         {
-            msg = string.Empty;
-            Kingdom liege = GetHegemon(vassal);
-            if (liege == null) { msg = "当前非封臣"; return false; }
-            if (HasCouncilSeat(vassal)) { msg = "已位列御前议席"; return false; }
-            bool isPlayer = CK3LordPlaySystem.IsActive && CK3LordPlaySystem.GetPlayerKingdom() == vassal;
-            if (isPlayer && !CK3LordPlaySystem.TrySpendPrestige(50))
+            if (!SubjectAudience(vassal, out Kingdom liege, out msg)) return false;
+            if (HasCouncilSeat(vassal)) { msg = "已位列御前议席。"; return false; }
+            if (CK3LordPlaySystem.IsActive && !CK3LordPlaySystem.TrySpendPrestige(50))
             {
-                msg = "威望不足（需 50 威望）";
+                msg = "需 50 威望方可求取议席。";
                 return false;
             }
-            if (vassal.data != null) vassal.data.set(KeyCouncilSeat, true);
-            _cacheDirty = true;
+            vassal.data.set(KeyCouncilSeat, true);
+            BumpHierarchyVersion();
             CK3InstitutionSystem.RefreshCityCapBonus(vassal);
-            CK3LordPlaySystem.ApplyVassalActionDelta(15, -10,
-                "跻身 " + liege.name + " 御前议会（直辖上限 +1）！",
-                "Secured a Council Seat in " + liege.name + " (+1 City Cap).");
-            msg = string.Format("🏛 已跻身 {0} 御前议席！直辖城市上限 +1", liege.name);
+            msg = "已获" + liege.name + "御前议席，直辖城市上限 +1。";
+            if (CK3LordPlaySystem.IsActive)
+                CK3LordPlaySystem.ApplyVassalActionDelta(15, -10, msg, "Secured a council seat in " + liege.name + ".");
+            CK3InstitutionSystem.NotifyExternalStateChanged();
             return true;
+        }
+
+        internal static int ReductionCost(Kingdom vassal, Kingdom liege)
+        {
+            return CK3LordPlaySystem.IsActive && vassal.power < liege.power * 0.45f ? 60 : 0;
         }
 
         public static bool TryNegotiateObligation(Kingdom vassal, bool lowerTax, out string msg)
         {
-            msg = string.Empty;
-            Kingdom liege = GetHegemon(vassal);
-            if (liege == null) { msg = "当前非封臣"; return false; }
+            if (!SubjectAudience(vassal, out Kingdom liege, out msg)) return false;
             int cur = GetObligation(vassal);
             int next = lowerTax ? Math.Max(ObligationLenient, cur - 1) : Math.Min(ObligationHarsh, cur + 1);
             if (next == cur)
             {
-                msg = lowerTax ? "契约已是最宽松档（10%）" : "契约已是最严苛档（30%）";
+                msg = lowerTax ? "契约已是最宽松档（10%）。" : "契约已是最严苛档（30%）。";
                 return false;
             }
-            if (lowerTax)
+            int cost = lowerTax ? ReductionCost(vassal, liege) : 0;
+            if (cost > 0 && !CK3LordPlaySystem.TrySpendPrestige(cost))
             {
-                bool isPlayer = CK3LordPlaySystem.IsActive && CK3LordPlaySystem.GetPlayerKingdom() == vassal;
-                bool strong = vassal.power >= liege.power * 0.45f;
-                if (isPlayer && !strong && !CK3LordPlaySystem.TrySpendPrestige(60))
-                {
-                    msg = "军力不足且威望不足 60，无法压低税赋契约";
-                    return false;
-                }
+                msg = "军力不足宗主的 45%，需 60 威望方可商议减税。";
+                return false;
             }
-            if (vassal.data != null) vassal.data.set(KeyObligation, next);
-            CK3LordPlaySystem.ApplyVassalActionDelta(lowerTax ? 10 : -10, lowerTax ? -8 : 8,
-                "调整与 " + liege.name + " 的封建契约为：" + GetObligationLabel(next),
-                "Adjusted feudal contract with " + liege.name + " to " + GetObligationLabel(next));
-            msg = string.Format("📜 契约已变更为 {0}", GetObligationLabel(next));
+            vassal.data.set(KeyObligation, next);
+            msg = "与" + liege.name + "的封建契约已改为" + GetObligationLabel(next) + "。";
+            if (CK3LordPlaySystem.IsActive)
+                CK3LordPlaySystem.ApplyVassalActionDelta(lowerTax ? 10 : -10, lowerTax ? -8 : 8,
+                    msg, "Adjusted the feudal contract with " + liege.name + " to " + GetObligationLabel(next));
+            CK3InstitutionSystem.NotifyExternalStateChanged();
             return true;
         }
 
         public static bool TryToggleWithholdTribute(Kingdom vassal, out string msg)
         {
-            msg = string.Empty;
-            Kingdom liege = GetHegemon(vassal);
-            if (liege == null) { msg = "当前非封臣"; return false; }
+            if (!SubjectAudience(vassal, out Kingdom liege, out msg)) return false;
             bool next = !IsWithholdingTribute(vassal);
-            if (vassal.data != null) vassal.data.set(KeyWithholdTribute, next);
-            if (next)
+            vassal.data.set(KeyWithholdTribute, next);
+            // Let a player change course, without farming prestige or exhausting
+            // the liege's mandate by repeatedly toggling a button while paused.
+            string key = next ? "ck3_refuse_year" : "ck3_resume_year";
+            int year = Date.getCurrentYear();
+            vassal.data.get(key, out int last, -1);
+            msg = next ? "拒纳" + liege.name + "岁贡，宗主可能起兵收回封地。" : "恢复向" + liege.name + "纳贡。";
+            if (last != year)
             {
-                KingdomInstitution lInfo = CK3InstitutionSystem.GetInfo(liege);
-                if (lInfo != null) lInfo.Mandate = Math.Max(0, lInfo.Mandate - 4);
-                CK3LordPlaySystem.ApplyVassalActionDelta(15, 6,
-                    "公然拒纳 " + liege.name + " 岁贡（宗主天命-4，恐遭收回封地）！",
-                    "Withheld tribute from " + liege.name + ".");
-                msg = string.Format("🚫 已拒纳 {0} 岁贡！（宗主可能起兵讨伐收回封地）", liege.name);
+                vassal.data.set(key, year);
+                if (next) msg += "宗主天命 −" + -CK3UrgentDecision.AdjustMandate(liege, -4) + "。";
+                if (CK3LordPlaySystem.IsActive)
+                    CK3LordPlaySystem.ApplyVassalActionDelta(next ? 15 : -5, next ? 6 : -5, msg,
+                        next ? "Withheld tribute from " + liege.name + "." : "Resumed tribute to " + liege.name + ".");
             }
-            else
-            {
-                CK3LordPlaySystem.ApplyVassalActionDelta(-5, -5,
-                    "恢复向 " + liege.name + " 纳贡。",
-                    "Resumed tribute to " + liege.name + ".");
-                msg = string.Format("✓ 已恢复向 {0} 纳贡", liege.name);
-            }
+            else msg += "本年已有同一表态，数值不重复变动。";
+            CK3InstitutionSystem.NotifyExternalStateChanged();
             return true;
+        }
+
+        // Used by both the preview and command. Selection is by distance from
+        // the subject's capital, with an ID tiebreaker for stable quotations.
+        internal static City PetitionTarget(Kingdom vassal, Kingdom liege, out int cost, out string reason)
+        {
+            cost = 0;
+            reason = "目前不能请封。";
+            if (!CanConfer(liege, vassal) || World.world.cities == null || liege.cities == null) return null;
+            if (vassal.countCities() >= vassal.getMaxCities())
+            {
+                reason = "本领直辖 " + vassal.countCities() + "/" + vassal.getMaxCities() + " 已满。";
+                return null;
+            }
+            if (liege.countCities() <= 2)
+            {
+                reason = "宗主直辖不足三城，暂无可赐之地。";
+                return null;
+            }
+            City capital = vassal.capital;
+            if (capital == null || capital.kingdom != vassal || !capital.isAlive() ||
+                World.world.cities.get(capital.id) != capital)
+            {
+                reason = "本领尚未定都。";
+                return null;
+            }
+            City best = null;
+            float bestDistance = float.MaxValue;
+            for (int i = 0; i < liege.cities.Count; i++)
+            {
+                City city = liege.cities[i];
+                if (city == null || city.data == null || !city.isAlive() || city.isRekt() || city.kingdom != liege ||
+                    city == liege.capital || city.isCapitalCity() || World.world.cities.get(city.id) != city ||
+                    CK3WarSystem.IsCityOccupied(city)) continue;
+                float distance = (city.city_center - capital.city_center).sqrMagnitude;
+                if (best == null || distance < bestDistance || (distance == bestDistance && city.id < best.id))
+                {
+                    bestDistance = distance;
+                    best = city;
+                }
+            }
+            if (best == null) { reason = "宗主暂无未失守的非首都城邑可赐。"; return null; }
+            cost = CK3LordPlaySystem.IsActive && liege.countCities() <= liege.getMaxCities() ? 70 : 0;
+            reason = string.Empty;
+            return best;
         }
 
         public static bool TryPetitionLiegeForCity(Kingdom vassal, out string msg)
         {
-            msg = string.Empty;
-            Kingdom liege = GetHegemon(vassal);
-            if (liege == null) { msg = "当前非封臣"; return false; }
-            if (vassal.countCities() >= vassal.getMaxCities())
+            if (!SubjectAudience(vassal, out Kingdom liege, out msg)) return false;
+            City city = PetitionTarget(vassal, liege, out int cost, out msg);
+            if (city == null) return false;
+            if (cost > 0 && cost > CK3LordPlaySystem.Prestige)
             {
-                msg = string.Format("本领直辖 {0}/{1} 已满，无需请封", vassal.countCities(), vassal.getMaxCities());
+                msg = "宗主未超额直辖，需 70 威望方可请封旁城。";
                 return false;
             }
-            if (liege.countCities() <= 2)
+
+            string name = city.name;
+            Actor ruler = vassal.king;
+            bool lord = CK3LordPlaySystem.IsActive;
+            _grantingCity = true;
+            try
             {
-                msg = "宗主直辖城邑已少，无城可赐";
-                return false;
+                try { city.joinAnotherKingdom(vassal, pCaptured: false, pRebellion: false); }
+                catch (Exception ex) { Debug.LogWarning("[CK3TabletopMod] Petition transfer: " + ex.Message); }
+                if (city.kingdom != vassal || !city.isAlive() || city.isRekt() ||
+                    World.world?.cities?.get(city.id) != city)
+                {
+                    msg = "「" + name + "」未能交接，本次未扣威望。";
+                    return false;
+                }
+                // Only a confirmed change of owner can consume prestige.
+                BumpHierarchyVersion();
+                msg = "获宗主" + liege.name + "赐城「" + name + "」。";
+                if (lord && CK3LordPlaySystem.GetPlayerRuler() == ruler)
+                {
+                    int bonus = Math.Min(25, 99999 - CK3LordPlaySystem.Prestige + cost);
+                    msg += (cost == 0 ? "免请封费，" : "请封花费 70 威望，") + "受封获 " + bonus + " 威望。";
+                    CK3LordPlaySystem.ApplyVassalActionDelta(25 - cost, -12, msg, "Received " + name + " from " + liege.name + ".");
+                }
+                CK3InstitutionSystem.NotifyExternalStateChanged();
+                return true;
             }
-            bool isPlayer = CK3LordPlaySystem.IsActive && CK3LordPlaySystem.GetPlayerKingdom() == vassal;
-            bool liegeOverCap = liege.countCities() > liege.getMaxCities();
-            if (isPlayer && !liegeOverCap && !CK3LordPlaySystem.TrySpendPrestige(70))
-            {
-                msg = "宗主未超额直辖，需 70 威望方可请封旁城";
-                return false;
-            }
-            Vector2 vPos = vassal.capital != null ? vassal.capital.city_center : Vector2.zero;
-            City best = null;
-            float bestD2 = float.MaxValue;
-            for (int i = 0; i < liege.cities.Count; i++)
-            {
-                City c = liege.cities[i];
-                if (c == null || !c.isAlive() || c == liege.capital || c.isCapitalCity()) continue;
-                float d2 = (c.city_center - vPos).sqrMagnitude;
-                if (d2 < bestD2) { bestD2 = d2; best = c; }
-            }
-            if (best == null) { msg = "宗主无非首都城邑可请封"; return false; }
-            string cn = best.name;
-            best.joinAnotherKingdom(vassal, pCaptured: false, pRebellion: false);
-            HierarchyVersion++;
-            CK3InstitutionSystem.NotifyExternalStateChanged();
-            CK3LordPlaySystem.ApplyVassalActionDelta(25, -12,
-                "获宗主 " + liege.name + " 恩赐封城：" + cn + "！",
-                "Petitioned " + liege.name + " and received city " + cn + "!");
-            msg = string.Format("🏰 请封成功！获赐城邑「{0}」", cn);
-            return true;
+            finally { _grantingCity = false; }
         }
 
         /// <summary>
@@ -1745,9 +1822,10 @@ namespace CK3TabletopMod
 
             string wLabel = GetFeudalWarLabel(warKind);
             string extra = joined > 0 ? string.Format("（联合 {0} 名不满封臣结成派系！）", joined) : string.Empty;
-            CK3LordPlaySystem.ApplyVassalActionDelta(30, 8,
-                string.Format("对宗主 {0} 发动{1}{2}", liege.name, wLabel, extra),
-                string.Format("Declared {0} against {1}!", wLabel, liege.name));
+            if (CK3LordPlaySystem.IsActive && CK3CourtAuthority.MayRule(leaderVassal))
+                CK3LordPlaySystem.ApplyVassalActionDelta(30, 8,
+                    string.Format("对宗主 {0} 发动{1}{2}", liege.name, wLabel, extra),
+                    string.Format("Declared {0} against {1}!", wLabel, liege.name));
             msg = string.Format("⚔ 已对 {0} 发动{1}{2}", liege.name, wLabel, extra);
             return true;
         }
@@ -2053,11 +2131,7 @@ namespace CK3TabletopMod
                 int gold = trib.king.data.money;
                 if (gold < 5) continue;
 
-                string djNm;
-                bool isDj = CK3InstitutionSystem.IsRightfulDeJureLiege(heg, trib, out djNm);
-                float obRate = GetObligationRate(trib);
-                float effRate = isDj ? Mathf.Min(0.35f, obRate + 0.05f) : obRate;
-                int payment = Math.Max(1, Mathf.RoundToInt(gold * effRate));
+                int payment = AnnualDues(heg, trib, gold, out _);
                 payment = CK3CourtFunds.AnnualPayment(trib, heg, payment);
                 if (payment == 0) continue;
 
@@ -2917,14 +2991,15 @@ namespace CK3TabletopMod
             if (vassal.data != null) vassal.data.set(KeyWithholdTribute, false);
 
             int gain = GrantOpinion(liege, vassal, 22);
-            VassalSubsidyCalmUntilYear[vassal.id] = Date.getCurrentYear() + 4;
+            int calm = Math.Max(CalmYears(vassal), 4);
+            VassalSubsidyCalmUntilYear[vassal.id] = Date.getCurrentYear() + calm;
             BumpHierarchyVersion();
             CK3InstitutionSystem.NotifyExternalStateChanged();
 
             msg = string.Format(
-                CK3InstitutionSystem.L("向附庸 {0} 拨款 {1} 金，好感 +{2}，该附庸 4 年内不参加新派系。",
-                    "Subsidized {0} ({1}g) for +{2} Opinion and 4 years away from new factions."),
-                vassal.name, amount, gain);
+                CK3InstitutionSystem.L("向附庸 {0} 拨款 {1} 金，好感 +{2}，该附庸 {3} 年内不参加新派系。",
+                    "Subsidized {0} ({1}g) for +{2} Opinion and {3} years away from new factions."),
+                vassal.name, amount, gain, calm);
             if (CK3LordPlaySystem.IsActive && CK3LordPlaySystem.GetPlayerKingdom() == liege)
             {
                 CK3LordPlaySystem.ApplyVassalActionDelta(8, -4, msg, msg);
