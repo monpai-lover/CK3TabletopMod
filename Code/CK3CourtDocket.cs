@@ -385,10 +385,14 @@ namespace CK3TabletopMod
             bool available;
             switch (office)
             {
-                case Office.Printing: available = CK3ScriptWorkshop.CanSponsor(realm, out offer.Preview, out offer.Key); break;
-                case Office.Translation: available = CK3LanguageSchool.CanSponsor(realm, out offer.Preview, out offer.Key); break;
-                case Office.Exchange: available = CK3CultureExchange.CanSponsor(realm, out offer.Preview, out offer.Key); break;
-                case Office.Worship: available = CK3FaithSystem.CanSponsor(realm, out offer.Preview, out offer.Key); break;
+                case Office.Printing: available = CK3ScriptWorkshop.CanSponsor(realm, out offer.Preview, out offer.Key,
+                    out offer.Visit.Subject, out offer.Visit.Target); break;
+                case Office.Translation: available = CK3LanguageSchool.CanSponsor(realm, out offer.Preview, out offer.Key,
+                    out offer.Visit.Subject, out offer.Visit.Target); break;
+                case Office.Exchange: available = CK3CultureExchange.CanSponsor(realm, out offer.Preview, out offer.Key,
+                    out offer.Visit.Subject, out offer.Visit.Target); break;
+                case Office.Worship: available = CK3FaithSystem.CanSponsor(realm, out offer.Preview, out offer.Key,
+                    out offer.Visit.Subject, out offer.Visit.Target); break;
                 default: return offer;
             }
             if (!available) offer.Key = null;
@@ -428,7 +432,8 @@ namespace CK3TabletopMod
                     return Sponsor(office, realm, out message);
                 });
             })) return message;
-            string receipt = OfficeName(office) + "　私库 −" + cost + " 金　" + Folio.Short(message, 130);
+            view.Book.Visits[(int)office] = shown.Visit;
+            string receipt = GrantHeading(office) + Folio.Short(message, 130);
             view.Book.Note(view.Year, Seal.Patron, receipt);
             reviewedFrame = -1;
             CK3InstitutionSystem.NotifyExternalStateChanged();

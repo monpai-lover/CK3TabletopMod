@@ -369,6 +369,13 @@ namespace CK3TabletopMod
 
         internal static bool CanSponsor(Kingdom realm, out string preview, out string key)
         {
+            return CanSponsor(realm, out preview, out key, out _, out _);
+        }
+
+        internal static bool CanSponsor(Kingdom realm, out string preview, out string key,
+            out long subject, out long target)
+        {
+            subject = target = 0;
             key = null;
             preview = "本年已聘师，或暂无通畅的传习路线。可在文化页查验受业城。";
             Route route = CourtChoice(realm);
@@ -376,6 +383,8 @@ namespace CK3TabletopMod
             Lesson study = route.Study;
             City city = World.world.cities.get(study.Town);
             if (!ValidCity(city) || city.kingdom != realm) return false;
+            subject = study.Host;
+            target = study.Town;
             Lesson after = study.Advance(CourtProgress, Date.getCurrentYear());
             preview = CK3FolioUI.Short(city.name, 7) + " 向" + TeacherName(study, 7) + "习「" +
                 study.Tradition + "」　" + study.Progress + "% → " + after.Progress + "%";

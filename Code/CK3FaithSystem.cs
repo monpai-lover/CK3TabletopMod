@@ -573,7 +573,19 @@ namespace CK3TabletopMod
 
         internal static bool CanSponsor(Kingdom realm, out string preview, out string key)
         {
+            return CanSponsor(realm, out preview, out key, out _, out _);
+        }
+
+        internal static bool CanSponsor(Kingdom realm, out string preview, out string key,
+            out long subject, out long target)
+        {
+            subject = target = 0;
             City city = Beneficiary(realm, out preview);
+            if (city != null)
+            {
+                subject = realm.getReligion().id;
+                target = city.id;
+            }
             key = city == null ? null : realm.getReligion().id + "|" + city.id + "|" +
                 (Live(city.leader) && city.leader.city == city && city.leader.kingdom == realm ? city.leader.id : 0);
             return city != null;

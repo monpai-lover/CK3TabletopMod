@@ -186,13 +186,28 @@ namespace CK3TabletopMod
             internal string Text;
         }
 
+        internal struct Destination
+        {
+            // The two IDs are scoped by office. Printing uses a one-based book number.
+            internal long Subject, Target;
+            internal bool Valid(Office office)
+            {
+                return Subject > 0 && Target > 0 && (office != Office.Printing || Target <= ScriptEdition.Count);
+            }
+        }
+
         // Names alone cannot distinguish two pupils or towns. A changed benefit,
         // even for the same recipient, deserves another look before any debit.
         internal struct Offer
         {
             internal string Key, Preview;
+            internal Destination Visit;
             internal bool Open { get { return !string.IsNullOrEmpty(Key) && !string.IsNullOrEmpty(Preview); } }
-            internal bool SameAs(Offer now) { return Open && now.Key == Key && now.Preview == Preview; }
+            internal bool SameAs(Offer now)
+            {
+                return Open && now.Key == Key && now.Preview == Preview &&
+                    now.Visit.Subject == Visit.Subject && now.Visit.Target == Visit.Target;
+            }
         }
 
         internal sealed class Book
@@ -201,6 +216,7 @@ namespace CK3TabletopMod
             internal readonly List<Minute> History = new List<Minute>(MaxHistory);
             internal readonly int[] Filed = { -1, -1, -1, -1, -1, -1 };
             internal int FundYear = -1, FundMask;
+            internal readonly Destination[] Visits = new Destination[Offices];
             private bool funding;
 
             internal bool CanFile(int year)
@@ -268,7 +284,11 @@ namespace CK3TabletopMod
                 try
                 {
                     if (!settle(price)) return false;
-                    if (FundYear != year) FundMask = 0;
+                    if (FundYear != year)
+                    {
+                        FundMask = 0;
+                        Array.Clear(Visits, 0, Visits.Length);
+                    }
                     FundYear = year;
                     FundMask |= 1 << (int)office;
                     return true;
@@ -306,6 +326,14 @@ namespace CK3TabletopMod
                     output.AppendFormat(CultureInfo.InvariantCulture, "K|{0}|{1}|{2}", id, b.FundYear, b.FundMask);
                     foreach (int year in b.Filed) output.Append('|').Append(year.ToString(CultureInfo.InvariantCulture));
                     output.Append('\n');
+                    // Optional rows let old ledgers retain the same annual limits.
+                    for (int i = 0; i < Offices; ++i)
+                    {
+                        Destination d = b.Visits[i];
+                        if ((b.FundMask & (1 << i)) != 0 && d.Valid((Office)i))
+                            output.AppendFormat(CultureInfo.InvariantCulture, "V|{0}|{1}|{2}|{3}|{4}\n",
+                                id, b.FundYear, i, d.Subject, d.Target);
+                    }
                     foreach (Petition p in b.Pending)
                         output.AppendFormat(CultureInfo.InvariantCulture, "P|{0}|{1}|{2}|{3}|{4}|{5}|{6}\n",
                             id, (int)p.Cause, p.City, p.Partner, p.Official, p.Filed, p.Deferred ? 1 : 0);
@@ -350,7 +378,14 @@ namespace CK3TabletopMod
                     }
                     else if (result.Courts.TryGetValue(id, out b))
                     {
-                        if (f[0] == "P" && f.Length == 8 && b.Pending.Count < MaxPending)
+                        if (f[0] == "V" && f.Length == 6 && Number(f[2], 0, year, out when) && when == b.FundYear &&
+                            Number(f[3], 0, Offices - 1, out kind) && (b.FundMask & (1 << kind)) != 0)
+                        {
+                            var d = new Destination();
+                            if (Id(f[4], out d.Subject) && Id(f[5], out d.Target) && d.Valid((Office)kind) &&
+                                b.Visits[kind].Subject == 0) b.Visits[kind] = d;
+                        }
+                        else if (f[0] == "P" && f.Length == 8 && b.Pending.Count < MaxPending)
                         {
                             var town = new District();
                             if (!Number(f[2], 0, Subjects - 1, out kind) || !Id(f[3], out town.City) || town.City <= 0 ||

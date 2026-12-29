@@ -14,6 +14,21 @@ namespace CK3TabletopMod
         private static Rite selected;
         private static bool councilOpen;
 
+        internal static bool SelectParish(Religion faith, City city)
+        {
+            if (!Ready() || !Live(faith) || !Live(city) || city.units == null) return false;
+            bool present = false;
+            foreach (Actor person in city.units)
+                if (Live(person) && person.city == city && person.kingdom == city.kingdom && person.religion == faith)
+                { present = true; break; }
+            if (!present) return false;
+            ++revision;
+            ResetView();
+            viewFaith = faith.id;
+            viewTown = city.id;
+            return true;
+        }
+
         private static void ResetView()
         {
             viewFaith = viewTown = 0;

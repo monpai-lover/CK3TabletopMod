@@ -10,6 +10,17 @@ namespace CK3TabletopMod
         private enum Page { Overview, Writing, Speech, Exchange, Integration, Worship }
         private static Page page;
         private static long subjectId = -1;
+        private static long fundingCourt, fundingSubject;
+        private static Page fundingSection;
+
+        internal static void FromCourt(Kingdom realm, long subject, CK3CourtDocket.Office office)
+        {
+            fundingCourt = realm.id;
+            fundingSubject = subject;
+            fundingSection = office == CK3CourtDocket.Office.Worship ? Page.Worship :
+                office == CK3CourtDocket.Office.Exchange ? Page.Exchange : Page.Speech;
+        }
+
 
         private static void SelectPage(long id, Page next)
         {
@@ -20,6 +31,7 @@ namespace CK3TabletopMod
         internal static void ClearFolios()
         {
             folioRevision++;
+            fundingCourt = fundingSubject = 0;
             integrationSubject = integrationTown = -1;
             SelectPage(-1, Page.Overview);
         }
@@ -61,6 +73,21 @@ namespace CK3TabletopMod
             }
             else
                 Tab(row, sw, id, Page.Worship, "宗教 · 教务", CK3FolioUI.Faith, render);
+            if (fundingSection != section || fundingSubject != id) fundingCourt = 0;
+            if (fundingCourt > 0)
+            {
+                Kingdom realm = World.world.kingdoms?.get(fundingCourt);
+                int token = folioRevision;
+                if (CK3CourtAuthority.Live(realm))
+                    CK3FolioUI.Choice(row, "返回四司", CK3FolioUI.Court, () =>
+                    {
+                        if (token != folioRevision || sw == null || ScrollWindow.getCurrentWindow() != sw ||
+                            !sw.isActiveAndEnabled || row == null || !row.gameObject.activeInHierarchy ||
+                            !CK3CourtAuthority.Live(realm) || realm.id != fundingCourt) return;
+                        fundingCourt = 0;
+                        CK3CourtWindow.OpenPetitions(realm, true);
+                    });
+            }
             return page;
         }
 

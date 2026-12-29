@@ -18,13 +18,22 @@ namespace CK3TabletopMod
         private static readonly string[] OfficeNames = { "刊坊委印", "译馆助学", "传习聘师", "国教供奉" };
         private static Session active;
         private static int page;
+        private static long pageRealm;
         private static Petition selected;
 
         private static void ResetView()
         {
             active = null;
+            pageRealm = 0;
             page = 0;
             selected = null;
+        }
+
+        internal static void EnterPetitions(Kingdom realm, bool patrons)
+        {
+            ResetView();
+            pageRealm = realm.id;
+            page = patrons ? 1 : 0;
         }
 
         private static string Heading(Petition p)
@@ -68,7 +77,7 @@ namespace CK3TabletopMod
                 return;
             }
             int year = Date.getCurrentYear();
-            if (active == null || active.Realm != realm.id) ResetView();
+            if (pageRealm != realm.id) EnterPetitions(realm, false);
             Book book;
             bool own = ReceivesMail(realm);
             ReceivePetitions(realm);
@@ -245,10 +254,27 @@ namespace CK3TabletopMod
             }
         }
 
+        private static string GrantHeading(Office office)
+        {
+            return OfficeName(office) + "　私库 −" + Prices[(int)office] + " 金　";
+        }
+
+        // Only display text comes from the minutes. Neither the payment guard
+        // nor the destination ever relies on parsing names or a translated label.
+        private static string GrantedBenefit(Session view, Office office)
+        {
+            string heading = GrantHeading(office);
+            foreach (Minute entry in view.Book.History)
+                if (entry.Year == view.Year && entry.Seal == Seal.Patron && entry.Text != null &&
+                    entry.Text.StartsWith(heading, StringComparison.Ordinal) && entry.Text.Length > heading.Length)
+                    return entry.Text.Substring(heading.Length);
+            return Benefit(office);
+        }
+
         private static void ShowPatrons(Transform parent, Session view, Kingdom realm, int purse, UnityAction refresh)
         {
             var box = Folio.Panel(parent, Folio.Court, "四司呈报　　私库 " + purse + " 金",
-                "每司每年可拨一次，受领后从君主私库扣款。");
+                "每司每年可拨一次。左栏从私库拨款，右栏免费查阅。");
             Color[] accents = { Folio.Script, Folio.Language, Folio.Culture, Folio.Faith };
             for (int i = 0; i < Offices; i++)
             {
@@ -265,10 +291,26 @@ namespace CK3TabletopMod
                     Folio.Toast(Donate(view, office, offer));
                     refresh();
                 }, enabled: view.Allowed && offer.Open && purse >= cost);
-                Fixed(button, 91);
+                Fixed(button, 87);
                 var detail = Native.CreateVCol(row, 2, true);
-                Folio.Body(detail, offer.Open ? offer.Preview : Benefit(office), accents[i]);
+                string text = funded ? GrantedBenefit(view, office) : offer.Open ? offer.Preview : Benefit(office);
+                Folio.Body(detail, text, accents[i]);
                 if (note != null) Folio.Body(detail, note, funded ? Ink.ColGood : Ink.ColMuted);
+                Destination visit = funded ? view.Book.Visits[i] : offer.Visit;
+                var link = Folio.Choice(row, DestinationLabel(office, visit), accents[i], () =>
+                {
+                    if (!view.Viewing()) return;
+                    if (view.Year != Date.getCurrentYear() || World.world.kingdoms.get(view.Realm) != realm ||
+                        funded == view.Book.Available(office, view.Year) ||
+                        (!funded && offer.Open && !offer.SameAs(Proposal(office, realm))))
+                    {
+                        Folio.Toast("呈报有变，已刷新四司名册。");
+                        refresh();
+                        return;
+                    }
+                    FollowGrant(realm, office, visit);
+                });
+                Fixed(link, 45);
             }
         }
 

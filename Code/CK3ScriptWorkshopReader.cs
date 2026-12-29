@@ -87,6 +87,17 @@ namespace CK3TabletopMod
             SelectTopic(0);
         }
 
+        internal static void SelectVolume(Language language, int number)
+        {
+            if (!Live(language) || number < 1 || number > ScriptEdition.Count) return;
+            var record = CK3WanguoMetaSystem.GetOrCreateLanguage(language);
+            if (record == null || record.LanguageId != language.id) return;
+            generation++;
+            readingLanguage = language.id;
+            readingScript = record.ScriptName;
+            SelectTopic(number - 1);
+        }
+
         private static void SelectTopic(int topic)
         {
             selectedTopic = topic;

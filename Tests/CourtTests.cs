@@ -174,7 +174,32 @@ namespace CK3TabletopMod
                 "Fourteen gold for a visiting teacher");
             Check.True(book.Fund(Office.Worship, 10, purse, settle) && purse == 0,
                 "Twelve gold for worship");
-            book = Ledger.Read(ledger.Save(), 11).Get(1);
+            for (int i = 0; i < book.Visits.Length; i++)
+                book.Visits[i] = new Destination { Subject = long.MaxValue - i, Target = i == 0 ? 5 : 700 + i };
+            string grantSave = ledger.Save();
+            book = Ledger.Read(grantSave, 11).Get(1);
+            for (int i = 0; i < book.Visits.Length; ++i)
+            {
+                Check.Equal(long.MaxValue - i, book.Visits[i].Subject, "A grant remembers the correct language, culture or religion");
+                Check.Equal((long)(i == 0 ? 5 : 700 + i), book.Visits[i].Target, "A grant remembers its volume, student or town");
+            }
+            string basic = grantSave.Substring(0, grantSave.IndexOf("V|", StringComparison.Ordinal));
+            Book old = Ledger.Read(basic, 11).Get(1);
+            Check.True(old.FundMask == 15 && old.Visits[0].Subject == 0, "Previous saves keep all annual limits without links");
+            string damaged = "V|1|10|0|1|99999\nV|1|10|1|-2|2\nV|1|10|2|1|0\nV|1|11|3|1|2\n";
+            old = Ledger.Read(basic + damaged, 11).Get(1);
+            for (int i = 0; i < book.Visits.Length; i++)
+                Check.Equal(0L, old.Visits[i].Subject, "Bad links do not point at other beneficiaries");
+            Check.Equal(15, old.FundMask, "Bad links do not permit a second grant");
+            Check.Equal(701L, Ledger.Read(grantSave + "V|1|10|1|8|7\n", 11).Get(1).Visits[1].Target,
+                "A later duplicate cannot replace a real receipt");
+            var first = new Offer { Key = "k", Preview = "p", Visit = book.Visits[1] };
+            var changed = first;
+            changed.Visit.Target++;
+            Check.True(!first.SameAs(changed), "A different student must be reviewed before signing");
+            changed = first;
+            changed.Visit.Subject++;
+            Check.True(!first.SameAs(changed), "A changed language must be reviewed before signing");
             Check.Equal(15, book.FundMask, "All four grants survive a save");
             purse = 12;
             Check.True(!book.Fund(Office.Worship, 11, purse, price => false) &&
@@ -183,6 +208,8 @@ namespace CK3TabletopMod
             Check.True(book.Fund(Office.Worship, 11, purse, settle) &&
                 purse == 0 && book.FundYear == 11 && book.FundMask == 8,
                 "An accepted proposal starts a fresh year of patronage");
+            for (int i = 0; i < book.Visits.Length; ++i)
+                Check.Equal(0L, book.Visits[i].Subject, "The first grant of the new year clears old links");
         }
     }
 }

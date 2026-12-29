@@ -57,6 +57,15 @@ namespace CK3TabletopMod
             }
         }
 
+        internal static bool SelectTown(Culture culture, City city)
+        {
+            if (!Ready() || !ValidCity(city) || new Network().Find(city).Study.Host != culture.id) return false;
+            ResetView();
+            viewCulture = culture.id;
+            selectedTown = city.id;
+            return true;
+        }
+
         private static void ResetView()
         {
             generation++;

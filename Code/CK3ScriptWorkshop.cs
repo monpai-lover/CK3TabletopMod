@@ -193,9 +193,18 @@ namespace CK3TabletopMod
 
         internal static bool CanSponsor(Kingdom realm, out string preview, out string key)
         {
+            return CanSponsor(realm, out preview, out key, out _, out _);
+        }
+
+        internal static bool CanSponsor(Kingdom realm, out string preview, out string key,
+            out long subject, out long target)
+        {
+            subject = target = 0;
             key = null;
             Order order;
             if (!CheckOrder(realm, out order, out preview)) return false;
+            subject = order.Language.id;
+            target = order.Topic + 1;
             int prior = order.Press != null ? order.Press.Progress(order.Topic) : 0;
             int next = Math.Min(100, prior + ScriptEdition.PatronPoints);
             preview = "《" + Titles[order.Topic] + "》" + prior + "% → " + next + "%  ·  " +

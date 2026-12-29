@@ -94,7 +94,12 @@ namespace CK3TabletopMod
         internal static void Open(Kingdom realm) { Open(realm, null); }
         internal static void OpenMinistries(Kingdom realm) { Open(realm, Page.Ministers); }
         internal static void OpenCaptives(Kingdom realm) { Open(realm, Page.Captives); }
-        internal static void OpenPetitions(Kingdom realm) { Open(realm, Page.Petitions); }
+        internal static void OpenPetitions(Kingdom realm, bool patrons = false)
+        {
+            if (!CK3CourtAuthority.Live(realm)) return;
+            CK3CourtDocket.EnterPetitions(realm, patrons);
+            Open(realm, Page.Petitions);
+        }
 
         private static void Open(Kingdom realm, Page? preferred, long focus = 0)
         {

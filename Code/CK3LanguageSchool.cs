@@ -366,6 +366,13 @@ namespace CK3TabletopMod
 
         internal static bool CanSponsor(Kingdom realm, out string preview, out string key)
         {
+            return CanSponsor(realm, out preview, out key, out _, out _);
+        }
+
+        internal static bool CanSponsor(Kingdom realm, out string preview, out string key,
+            out long subject, out long target)
+        {
+            subject = target = 0;
             key = null;
             preview = "请先在语言页为本国学员拜师。每名学员每年仅受助一次。";
             Lesson course = SponsorCandidate(realm);
@@ -373,6 +380,8 @@ namespace CK3TabletopMod
             Actor pupil = FindSpeaker(course.Student);
             Language language = FindLanguage(course.Target);
             if (pupil == null || language == null) return false;
+            subject = course.Native;
+            target = course.Student;
             int after = Math.Min(100, course.Score + Ledger.SponsorGain);
             preview = CK3FolioUI.Short(pupil.getName(), 8) + " 学" + CK3FolioUI.Short(language.name, 8) +
                 "　" + course.Score + "% → " + after + "%";

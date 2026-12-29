@@ -448,6 +448,8 @@ namespace CK3TabletopMod
             hlg.childForceExpandHeight = false;
 
             LayoutElement le = go.GetComponent<LayoutElement>();
+            // Keep short seals legible beside a long, wrapping entry.
+            le.minWidth = 12f + fontSize * Mathf.Max(1, label?.Length ?? 0);
             // Include both two-pixel margins and allow for tall CJK font metrics.
             le.minHeight = le.preferredHeight = Mathf.Max(fontSize + 7f, fontSize * 1.5f + 4f);
             le.flexibleWidth = 0f;
