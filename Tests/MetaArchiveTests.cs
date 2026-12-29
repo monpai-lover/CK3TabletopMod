@@ -20,6 +20,7 @@ namespace CK3TabletopMod
             ids.Reverse();
             Check.True(saved.SequenceEqual(CK3MetaArchive.SavedIds(ids, id => id > 150 || id == 1)),
                 "Order is independent of dictionary insertion");
+            RuntimeRetention();
 
             Check.Equal("100%0A%7C", CK3MetaArchive.Rows("LNG|5|100%0A%7C|2\r\n").Single()[2],
                 "Legacy saves never unescape percent signs");
@@ -37,6 +38,38 @@ namespace CK3TabletopMod
             Check.True(rows.All(row => row.Length == 6 && row[4] == value && row[5] == "9"),
                 "Pipes, percent signs, newlines and Unicode survive exactly");
             Check.True(saved.SequenceEqual(rows.Select(row => long.Parse(row[1]))), "64-bit IDs survive serialization");
+        }
+
+        private static void RuntimeRetention()
+        {
+            const int live = 2048, total = 4096;
+            int limit = CK3MetaArchive.HistoryLimit;
+            Check.True(!CK3MetaArchive.OverBudget(live + limit, live, live + limit),
+                "Stable worlds at the history limit do not rebuild every year");
+            Check.True(CK3MetaArchive.OverBudget(live + limit + 1, live),
+                "One more retirement starts compaction");
+            Check.True(CK3MetaArchive.OverBudget(1, 1, total),
+                "Name reservations cannot accumulate forever without a record");
+
+            var rows = Enumerable.Range(1, total).ToDictionary(i => (long)i, i => new[] { "row" + i });
+            rows[live + 1][0] = "ROW1";
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "native-only" };
+            var kept = CK3MetaArchive.Retained(rows, 0, id => id <= live, row => names.Add(row[0]));
+            Check.Equal(live + limit, kept.Count, "A stale empty display list never displaces registered records");
+            Check.True(Enumerable.Range(1, live).All(id => ReferenceEquals(rows[id], kept[id])),
+                "Open pages and interrupted stages retain their live objects");
+            Check.True(kept.ContainsKey(total - limit + 1) && !kept.ContainsKey(total - limit),
+                "Memory and disk retain the same retired IDs");
+            Check.True(names.Contains("NATIVE-ONLY") && names.Contains("row1") && names.Contains("row4096") &&
+                !names.Contains("row3000"), "Release expired names without freeing a live duplicate or a pending name");
+            Check.Equal(total, CK3MetaArchive.Retained(rows, 0, null).Count,
+                "An unavailable registry cannot erase valid records");
+
+            for (long id = total + 1; id <= total + limit; id++) kept.Add(id, new[] { "new" + id });
+            var revived = CK3MetaArchive.Retained(kept, live + 1, id => id <= live || id == total);
+            Check.Equal(live + 1 + limit, revived.Count, "A returned ID no longer consumes a retired slot");
+            Check.True(ReferenceEquals(rows[total], revived[total]) && revived.ContainsKey(total + 1) &&
+                !revived.ContainsKey(total - 1), "Restored metadata survives later generations");
         }
     }
 }

@@ -45,6 +45,30 @@ namespace CK3TabletopMod
             }
         }
 
+        // The engine's display lists may lag behind its registry. Their count is
+        // only a cheap trigger. A stale list must never decide which IDs survive.
+        // A renamed entry can temporarily reserve both its saved and live names.
+        internal static bool OverBudget(int records, int listed, int names = 0)
+        {
+            return records - listed > HistoryLimit || names - listed > Math.Max(records, HistoryLimit);
+        }
+
+        // Build a replacement off to the side. Keep the original record objects:
+        // an existing window or paused yearly stage may still refer to them.
+        internal static Dictionary<long, T> Retained<T>(Dictionary<long, T> records, int listed,
+            Func<long, bool> registered, Action<T> onKeep = null)
+        {
+            int capacity = records.Count - listed > HistoryLimit ? listed + HistoryLimit : records.Count;
+            var kept = new Dictionary<long, T>(capacity);
+            foreach (long id in SavedIds(records.Keys, registered))
+            {
+                T record = records[id];
+                kept.Add(id, record);
+                onKeep?.Invoke(record);
+            }
+            return kept;
+        }
+
         // All living entries are authoritative. Only retired IDs compete for
         // the history budget. If managers are still loading, keep every entry.
         internal static IEnumerable<long> SavedIds(IEnumerable<long> ids, Func<long, bool> alive)

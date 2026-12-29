@@ -171,11 +171,11 @@ namespace CK3TabletopMod
             "婚姻", "离婚", "教士", "女性", "近亲", "饮食", "传播"
         };
 
-        private static readonly Dictionary<long, WanguoReligionRecord> Religions = new Dictionary<long, WanguoReligionRecord>(32);
-        private static readonly Dictionary<long, WanguoLanguageRecord> Languages = new Dictionary<long, WanguoLanguageRecord>(32);
-        private static readonly Dictionary<long, WanguoCultureRecord> Cultures = new Dictionary<long, WanguoCultureRecord>(32);
-        private static readonly HashSet<string> UsedReligionNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        private static readonly HashSet<string> UsedLanguageNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private static Dictionary<long, WanguoReligionRecord> Religions = new Dictionary<long, WanguoReligionRecord>(32);
+        private static Dictionary<long, WanguoLanguageRecord> Languages = new Dictionary<long, WanguoLanguageRecord>(32);
+        private static Dictionary<long, WanguoCultureRecord> Cultures = new Dictionary<long, WanguoCultureRecord>(32);
+        private static HashSet<string> UsedReligionNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private static HashSet<string> UsedLanguageNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         private static MapStats _loadedMap;
         private static bool _worldSynced;
@@ -404,11 +404,12 @@ namespace CK3TabletopMod
 
         public static void OnWorldCleared()
         {
-            Religions.Clear();
-            Languages.Clear();
-            Cultures.Clear();
-            UsedReligionNames.Clear();
-            UsedLanguageNames.Clear();
+            // Clear() would keep the previous world's peak capacity.
+            Religions = new Dictionary<long, WanguoReligionRecord>(32);
+            Languages = new Dictionary<long, WanguoLanguageRecord>(32);
+            Cultures = new Dictionary<long, WanguoCultureRecord>(32);
+            UsedReligionNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            UsedLanguageNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             _loadedMap = null;
             _worldSynced = false;
             StateVersion++;
@@ -557,6 +558,56 @@ namespace CK3TabletopMod
             StateVersion++;
         }
 
+        private static bool ArchiveReady()
+        {
+            return _worldSynced && _loadedMap != null && World.world != null &&
+                ReferenceEquals(_loadedMap, World.world.map_stats) && CK3InstitutionSystem.Ready &&
+                !SmoothLoader.isLoading() && !CK3MapReplaySystem.IsReplaying;
+        }
+
+        private static void ReserveName(HashSet<string> names, string name)
+        {
+            if (!string.IsNullOrEmpty(name)) names.Add(name);
+        }
+
+        // Apply the save's history limit during long sessions without autosaves.
+        // Keep even a temporarily inactive ID while it remains registered. Use
+        // the native enumerator for names added or changed before a record exists.
+        private static void TrimRetiredRecords()
+        {
+            if (!ArchiveReady()) return;
+            var nativeReligions = World.world.religions?.list;
+            if (nativeReligions != null &&
+                CK3MetaArchive.OverBudget(Religions.Count, nativeReligions.Count, UsedReligionNames.Count))
+            {
+                var registry = World.world.religions;
+                var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (Religion entry in registry)
+                    if (entry?.data != null) ReserveName(names, entry.name);
+                Religions = CK3MetaArchive.Retained(Religions, nativeReligions.Count, id => registry.get(id) != null,
+                    record => ReserveName(names, record?.Name));
+                UsedReligionNames = names;
+            }
+            var nativeLanguages = World.world.languages?.list;
+            if (nativeLanguages != null &&
+                CK3MetaArchive.OverBudget(Languages.Count, nativeLanguages.Count, UsedLanguageNames.Count))
+            {
+                var registry = World.world.languages;
+                var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (Language entry in registry)
+                    if (entry?.data != null) ReserveName(names, entry.name);
+                Languages = CK3MetaArchive.Retained(Languages, nativeLanguages.Count, id => registry.get(id) != null,
+                    record => ReserveName(names, record?.Name));
+                UsedLanguageNames = names;
+            }
+            var nativeCultures = World.world.cultures?.list;
+            if (nativeCultures != null && CK3MetaArchive.OverBudget(Cultures.Count, nativeCultures.Count))
+            {
+                var registry = World.world.cultures;
+                Cultures = CK3MetaArchive.Retained(Cultures, nativeCultures.Count, id => registry.get(id) != null);
+            }
+        }
+
         public static void OnWorldReadySync()
         {
             if (!TabletopConfig.Enabled || World.world == null) return;
@@ -695,6 +746,7 @@ namespace CK3TabletopMod
 
                 // 3. Real Ethnic Assimilation & Cultural/Script Mandate Stability Tick!
                 TickCityEthnicAssimilation(curYear);
+                if (curYear >= 0) TrimRetiredRecords();
 
                 StateVersion++;
             }
@@ -709,7 +761,7 @@ namespace CK3TabletopMod
             if (_loadedMap == null || World.world == null || !ReferenceEquals(_loadedMap, World.world.map_stats)) return;
             if (_loadedMap.custom_data == null) _loadedMap.custom_data = new SaveCustomData();
             SaveCustomData cd = _loadedMap.custom_data;
-            bool settled = _worldSynced && CK3InstitutionSystem.Ready && !SmoothLoader.isLoading();
+            bool settled = ArchiveReady() && Date.getCurrentYear() >= 0;
 
             if (Religions.Count == 0 && Languages.Count == 0 && Cultures.Count == 0)
             {
@@ -725,7 +777,7 @@ namespace CK3TabletopMod
                 // 1. Religions
                 foreach (long id in CK3MetaArchive.SavedIds(Religions.Keys, candidate =>
                 {
-                    if (!settled || World.world.religions == null) return true;
+                    if (!settled || World.world.religions?.list == null) return true;
                     Religion entry = World.world.religions.get(candidate);
                     return entry != null && entry.data != null && entry.id == candidate && entry.isAlive() && !entry.isRekt();
                 }))
@@ -759,7 +811,7 @@ namespace CK3TabletopMod
                 // 2. Languages
                 foreach (long id in CK3MetaArchive.SavedIds(Languages.Keys, candidate =>
                 {
-                    if (!settled || World.world.languages == null) return true;
+                    if (!settled || World.world.languages?.list == null) return true;
                     Language entry = World.world.languages.get(candidate);
                     return entry != null && entry.data != null && entry.id == candidate && entry.isAlive() && !entry.isRekt();
                 }))
@@ -789,7 +841,7 @@ namespace CK3TabletopMod
                 // 3. Cultures
                 foreach (long id in CK3MetaArchive.SavedIds(Cultures.Keys, candidate =>
                 {
-                    if (!settled || World.world.cultures == null) return true;
+                    if (!settled || World.world.cultures?.list == null) return true;
                     Culture entry = World.world.cultures.get(candidate);
                     return entry != null && entry.data != null && entry.id == candidate && entry.isAlive() && !entry.isRekt();
                 }))
@@ -2651,8 +2703,8 @@ namespace CK3TabletopMod
         private static void RefreshLinguaFrancaRanks()
         {
             if (World.world == null || World.world.languages == null || World.world.languages.list == null) return;
-            List<KeyValuePair<WanguoLanguageRecord, int>> ranked = new List<KeyValuePair<WanguoLanguageRecord, int>>(Languages.Count);
             List<Language> list = World.world.languages.list;
+            List<KeyValuePair<WanguoLanguageRecord, int>> ranked = new List<KeyValuePair<WanguoLanguageRecord, int>>(list.Count);
             for (int i = 0; i < list.Count; i++)
             {
                 Language l = list[i];
