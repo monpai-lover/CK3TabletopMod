@@ -448,8 +448,8 @@ namespace CK3TabletopMod
             hlg.childForceExpandHeight = false;
 
             LayoutElement le = go.GetComponent<LayoutElement>();
-            le.minHeight = fontSize + 7f;
-            le.preferredHeight = fontSize + 7f;
+            // Include both two-pixel margins and allow for tall CJK font metrics.
+            le.minHeight = le.preferredHeight = Mathf.Max(fontSize + 7f, fontSize * 1.5f + 4f);
             le.flexibleWidth = 0f;
             le.flexibleHeight = 0f;
 

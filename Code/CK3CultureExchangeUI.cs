@@ -370,6 +370,7 @@ namespace CK3TabletopMod
             var box = Folio.Panel(parent, accent, title,
                 from + (s.Relay ? " 经他乡转授 " : " 传入 ") + Folio.Short(target.getCulture().name, 9) +
                 "   ·   " + Folio.Short(target.kingdom.name, 9) + "领");
+            DrawRoad(box, route);
             var journey = Native.CreateHRow(box, 5);
             if (s.Road == Road.Residents)
             {
@@ -383,7 +384,6 @@ namespace CK3TabletopMod
             }
             else Folio.Choice(journey, "师承  " + CityName(s.Teacher, 8), Native.ColGold,
                 view.Bind(() => Visit(s.Teacher)), false, ValidCity(World.world.cities.get(s.Teacher)));
-            DrawRoad(journey, s.Progress, accent);
             Folio.Choice(journey, "受业  " + CityName(s.Town, 8), Folio.Culture, view.Bind(() => Visit(s.Town)));
             if (route.Occupied)
                 Folio.Body(box, "受业城失守，暂停传习与收益，保留技艺。", accent);
@@ -402,36 +402,19 @@ namespace CK3TabletopMod
             if (condition != null) Folio.Body(box, condition, Native.ColAmber);
         }
 
-        // The route is a miniature itinerary. Marker and ledger number share the same progress.
-        private static void DrawRoad(Transform parent, int progress, Color accent)
+        private static void DrawRoad(Transform parent, Route route)
         {
-            var lane = new GameObject("ExchangeRoad", typeof(RectTransform), typeof(UnityEngine.UI.LayoutElement));
+            var lane = new GameObject("ExchangeRoad", typeof(RectTransform), typeof(CK3CultureRoad),
+                typeof(UnityEngine.UI.LayoutElement));
             lane.transform.SetParent(parent, false);
-            var layout = lane.GetComponent<UnityEngine.UI.LayoutElement>();
-            layout.minHeight = layout.preferredHeight = 16;
-            layout.preferredWidth = layout.minWidth = 88;
-            float t = progress / 100f;
-            Mark(lane.transform, 0f, 1f, 0f, 2f, CK3WanguoTheme.ColMuted);
-            if (progress > 0) Mark(lane.transform, 0f, t, 0f, 2f, accent);
-            for (int i = 0; i < 3; i++)
-                Mark(lane.transform, i * 0.5f, i * 0.5f, 3f, 6f, i * 50 <= progress ? accent : CK3WanguoTheme.ColMuted);
-            var seal = Mark(lane.transform, t, t, 7f, 7f, Native.ColGold);
-            seal.localRotation = Quaternion.Euler(0f, 0f, 45f);
-        }
-
-        private static RectTransform Mark(Transform parent, float begin, float end, float w, float h, Color color)
-        {
-            var obj = new GameObject("Waymark", typeof(RectTransform), typeof(UnityEngine.UI.Image));
-            var rect = obj.GetComponent<RectTransform>();
-            rect.SetParent(parent, false);
-            rect.anchorMin = new Vector2(begin, 0.5f);
-            rect.anchorMax = new Vector2(end, 0.5f);
-            rect.sizeDelta = new Vector2(w, h);
-            rect.anchoredPosition = Vector2.zero;
-            var image = obj.GetComponent<UnityEngine.UI.Image>();
-            image.raycastTarget = false;
-            image.color = color;
-            return rect;
+            var size = lane.GetComponent<UnityEngine.UI.LayoutElement>();
+            size.minHeight = size.preferredHeight = 44f;
+            size.flexibleWidth = 1f;
+            var scene = lane.GetComponent<CK3CultureRoad>();
+            scene.raycastTarget = false;
+            scene.Channel = route.Study.Road;
+            scene.Progress = route.Study.Progress;
+            scene.Halted = route.Occupied || (!route.Open && !route.Study.Learned);
         }
 
         private static void Change(City target, long realmId, Route expected, Route? replacement, UnityAction refresh)
