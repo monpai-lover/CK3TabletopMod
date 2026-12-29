@@ -440,9 +440,10 @@ namespace CK3TabletopMod
             int learned;
             Lesson selected = PreferredCourse(actor, out learned);
             if (selected == null) return "暂无外语研习";
-            string lead = learned > 0 ? "可译 " + learned + " 语" : !selected.Active ? "已停课" :
-                NativeOf(selected.Tutor) == selected.Target ? "研习中" : "待换师";
-            return lead + " · " + CK3FolioUI.Short(FindLanguage(selected.Target).name, 8) + " " + selected.Score + "%";
+            string lead = learned > 0 ? "可译 " + learned + " 语 · " : "";
+            string state = selected.Active ? NativeOf(selected.Tutor) == selected.Target ? "在学 " : "待换师 " :
+                learned == 0 ? "已停课 " : "";
+            return lead + state + CK3FolioUI.Short(FindLanguage(selected.Target).name, 8) + " " + selected.Score + "%";
         }
     }
 }

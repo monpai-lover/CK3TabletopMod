@@ -16,6 +16,7 @@ namespace CK3TabletopMod
         private static long sourceId, studentId, targetId, tutorId;
         private static int topic, registerPage, generation;
         private static bool studyFirst;
+        private static string rosterQuery;
         private const int PageSize = 4;
 
         private static void ResetView()
@@ -23,6 +24,7 @@ namespace CK3TabletopMod
             ++generation;
             sourceId = studentId = targetId = tutorId = 0;
             topic = registerPage = 0;
+            rosterQuery = string.Empty;
             studyFirst = false;
         }
 
@@ -177,7 +179,92 @@ namespace CK3TabletopMod
             return null;
         }
 
-        private static Language ForeignLanguage(long native, int direction)
+        // Resolve one candidate only on a manual search. A query for a name,
+        // town or realm includes people who are busy, so a particular student
+        // remains reachable. The quick selectors look for a free seat instead.
+        private static void SearchPeople(Language source, Language target, bool learner, string query = null)
+        {
+            if (FindLanguage(sourceId) != source || FindLanguage(targetId) != target) return;
+            bool availableOnly = query == null;
+            if (!availableOnly)
+            {
+                rosterQuery = query.Trim();
+                if (rosterQuery.Length == 0) { Ui.Toast("请输入姓名、居城或国名。"); return; }
+            }
+            Language spoken = learner ? source : target;
+            long wanted = learner ? target.id : source.id;
+            long current = learner ? studentId : tutorId;
+            // Index the bounded register once, not once per resident.
+            var unavailable = new HashSet<long>();
+            var existing = new HashSet<long>();
+            if (availableOnly)
+            {
+                for (int i = 0; i < school.Lessons.Count; ++i)
+                {
+                    Lesson lesson = school.Lessons[i];
+                    if (lesson.Target == wanted)
+                    {
+                        existing.Add(lesson.Student);
+                        if (lesson.Score == 100) unavailable.Add(lesson.Student);
+                    }
+                    if (lesson.Active && (learner || lesson.Tutor != studentId || lesson.Target != wanted))
+                        unavailable.Add(lesson.Student);
+                }
+            }
+            int places = Ledger.Capacity - school.Lessons.Count;
+            if (!learner && school.Find(studentId, targetId) == null) --places;
+            Kingdom home = CK3LordPlaySystem.IsActive ? CK3LordPlaySystem.GetPlayerKingdom() : null;
+            bool pastCurrent = current <= 0;
+            Actor wrap = null, found = null, single = null;
+            int count = spoken.units?.Count ?? 0;
+            for (int i = 0; i < count; ++i)
+            {
+                Actor actor = spoken.units[i];
+                if (actor == null) continue;
+                if (actor.id == current) { pastCurrent = true; continue; }
+                if (actor.language != spoken || !Speaker(actor)) continue;
+                if (availableOnly)
+                {
+                    if (home != null && actor.kingdom != home) continue;
+                    bool free = !unavailable.Contains(actor.id) && (places > 0 || places == 0 && existing.Contains(actor.id));
+                    if (!free && (learner || single != null)) continue;
+                    if (!CanDirect(actor)) continue;
+                    if (!free) { single = actor; continue; }
+                }
+                else if ((!Matches(actor.getName()) && !Matches(actor.kingdom?.name) && !Matches(Residence(actor)?.name)) ||
+                    FindSpeaker(actor.id) != actor) continue;
+                if (pastCurrent) { found = actor; break; }
+                if (wrap == null) wrap = actor;
+            }
+            found = found ?? wrap;
+            if (found == null)
+            {
+                if (!availableOnly) Ui.Toast("没有其他匹配的成年使用者。");
+                else if (learner) Ui.Toast("没有其他可以修习这门外语的学员。");
+                else if (single != null && !CanDirect(FindSpeaker(current)))
+                {
+                    tutorId = single.id;
+                    Ui.Toast("暂无空闲的互教人选，已选一位可单向授课的本国先生。");
+                }
+                else Ui.Toast("暂无其他可互教的先生，仍可单向拜师。");
+                return;
+            }
+            if (learner)
+            {
+                // Do not follow PreferredCourse: keep the language pair the
+                // player specifically asked to study, including paused courses.
+                SyncPrimary(found);
+                studentId = found.id;
+            }
+            else tutorId = found.id;
+        }
+
+        private static bool Matches(string value)
+        {
+            return value != null && value.IndexOf(rosterQuery, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static Language ForeignLanguage(long native, int direction, bool teachersOnly = false)
         {
             List<Language> list = World.world.languages.list;
             if (list == null) return null;
@@ -195,22 +282,23 @@ namespace CK3TabletopMod
                 start = (start + direction + list.Count) % list.Count;
                 Language language = list[start];
                 if (!Living(language) || language.id == native) continue;
-                if (!choosingDefault || (language.units != null && language.units.Count > 0)) return language;
-                if (fallback == null) fallback = language;
+                if (!choosingDefault && !teachersOnly) return language;
+                if (ForLanguage(language, 0, 0) != null) return language;
+                if (!teachersOnly && fallback == null) fallback = language;
             }
             return fallback;
         }
 
-        private static void StepTarget(int direction)
+        private static void StepTarget(int direction, bool teachersOnly = false)
         {
             if (!Ready()) return;
-            Language next = ForeignLanguage(sourceId, direction);
+            Language next = ForeignLanguage(sourceId, direction, teachersOnly);
             if (next != null && next.id != targetId)
             {
                 targetId = next.id;
                 tutorId = 0;
             }
-            else Ui.Toast("目前没有其他可选语言。");
+            else Ui.Toast(teachersOnly ? "没有其他可拜师的外语。" : "目前没有其他可选语言。");
         }
 
         private static void StepPerson(long languageId, bool learner, int direction)
@@ -257,6 +345,7 @@ namespace CK3TabletopMod
                 return;
             }
             targetId = target.id;
+            Interpreters(box, language, target, student);
             Lesson row = student != null ? school.Find(student.id, target.id) : null;
             Actor tutor = row != null && row.Active ? FindSpeaker(row.Tutor) : null;
             if (tutor == null || tutor.language != target) tutor = ForLanguage(target, tutorId, 0);
@@ -305,6 +394,8 @@ namespace CK3TabletopMod
             if (studyFirst)
                 Ui.Choice(pick, "展开语法对读", Ui.Script, view.Bind(() => studyFirst = false, returnToTop: true));
             Ui.Choice(pick, "下一种外语", Ui.Language, view.Bind(() => StepTarget(1)));
+            if (World.world.languages.list.Count > 2)
+                Ui.Choice(pick, "下一门有先生的外语", Ui.Culture, view.Bind(() => StepTarget(1, true)));
         }
 
         private static void Readings(Transform box, WanguoLanguageRecord rec, Language target,
@@ -337,12 +428,43 @@ namespace CK3TabletopMod
                 if (syntax > 0)
                     Ui.Body(box, "两种范句的语序相近，每年 +" + syntax + " 点。", Ui.Culture);
             }
-            Language source = FindLanguage(rec.LanguageId);
-            int spoken = BestBetween(source, target);
-            string relation;
-            int written = CK3WanguoMetaSystem.GetBaseLanguageComprehension(source, target, out relation);
-            Ui.Body(box, "书面互懂 " + written + "%  ·  " + (spoken > 0 ? "世界最佳口译 " + spoken + "%" : "尚无通事") +
-                "  ·  改用同文不改变口语熟练度。\n传习和外交只计双方境内的通事，听讼只计本国。", Ui.Language);
+        }
+
+        private static void Interpreters(Transform box, Language source, Language target, Actor student)
+        {
+            int written = CK3WanguoMetaSystem.GetBaseLanguageComprehension(source, target, out _);
+            // A fully shared script can make oral translation unnecessary for
+            // a contract. It doesn't make an actual interpreter disappear.
+            int best = FindInterpreter(source, target, null, null, out Actor world);
+            Ui.Body(box, "书面互懂 " + written + "%  ·  " + (best > 0 ? "世界最佳口译 " + best + "%" : "尚无通事") +
+                "  ·  改用同文不改变口语熟练度。", Ui.Language);
+            if (world == null) return;
+            Kingdom realm = CK3LordPlaySystem.IsActive ? CK3LordPlaySystem.GetPlayerKingdom() : student?.kingdom;
+            if (!CK3CourtAuthority.Live(realm)) realm = null;
+            if (realm == null || world.kingdom == realm)
+                InterpreterCard(box, world, source, target, best, realm == null ? "世界最佳" : "境内通事  ·  世界最佳");
+            else
+            {
+                int localScore = FindInterpreter(source, target, realm, realm, out Actor local);
+                CK3MetaWideWindowPatches.CreateTwoColRow(box, 6f, out var home, out var abroad);
+                if (local != null) InterpreterCard(home, local, source, target, localScore, "境内通事");
+                else Ui.Body(home, Ui.Short(realm.name, 8) + "境内暂无两语通事。", Theme.ColMuted);
+                InterpreterCard(abroad, world, source, target, best, "世界最佳");
+            }
+            Ui.Body(box, "点头像查人。传习和外交只计双方境内的通事，听讼只计本国。", Theme.ColMuted);
+        }
+
+        private static void InterpreterCard(Transform box, Actor actor, Language source, Language target,
+            int score, string label)
+        {
+            RectTransform row = Native.CreateHRow(box, 4f);
+            CK3MetaWideWindowPatches.CreateNativeActorPortraitBox(row, actor, null, actor.id, 25f);
+            RectTransform info = Native.CreateVCol(row, 1f, true);
+            Ui.Body(info, label + "  " + score + "%", Ui.Culture).fontStyle = FontStyle.Bold;
+            Ui.Body(info, Ui.Short(actor.getName(), 7) + "  ·  " +
+                (actor.kingdom != null ? Ui.Short(actor.kingdom.name, 7) : "旅人"));
+            if (actor.language != source && actor.language != target)
+                Ui.Body(info, "两门外语互译，取较低值。", Theme.ColMuted);
         }
 
         private static void PersonCard(Transform column, Actor person, bool learner, bool locked, Session view)
@@ -448,6 +570,31 @@ namespace CK3TabletopMod
             CK3MetaWideWindowPatches.OpenLanguage(target, false);
         }
 
+        private static void ClassRoster(Transform box, Actor student, Actor tutor, Language target,
+            Session view, bool edit, bool locked)
+        {
+            Language native = student.language;
+            bool canSeek = edit && tutor != null && !locked && school.Current(student.id) == null &&
+                (!CanDirect(tutor) || target.units?.Count > 1);
+            if (!edit || native.units?.Count > 1 || canSeek)
+            {
+                RectTransform quick = Native.CreateHRow(box, 4f);
+                if (!edit || native.units?.Count > 1)
+                    Ui.Choice(quick, !edit ? "查找本国学员" : "找可学此语的学员", Ui.Language,
+                        view.Bind(() => SearchPeople(native, target, true)));
+                if (canSeek)
+                    Ui.Choice(quick, CanDirect(tutor) ? "找可互教的先生" : "互教需本国先生  ·  查找", Ui.Culture,
+                        view.Bind(() => SearchPeople(native, target, false)));
+            }
+            if ((native.units?.Count ?? 0) <= 8 && (locked || (target.units?.Count ?? 0) <= 8)) return;
+            Ui.Body(box, "按姓名、居城或国名查找。再次查找可换下一人。", Theme.ColMuted);
+            RectTransform search = Native.CreateHRow(box, 4f);
+            var field = Native.CreateInputField(search, rosterQuery ?? string.Empty, 18f);
+            Ui.Choice(search, "查学员", Ui.Language, view.Bind(() => SearchPeople(native, target, true, field.text ?? "")));
+            if (!locked && tutor != null)
+                Ui.Choice(search, "查先生", Ui.Culture, view.Bind(() => SearchPeople(native, target, false, field.text ?? "")));
+        }
+
         private static void PairPanel(Transform parent, Actor student, Actor tutor, Lesson row, Language target,
             WanguoLanguageRecord other, Session view)
         {
@@ -462,14 +609,8 @@ namespace CK3TabletopMod
             PersonCard(right, tutor, false, studying && !replace, view);
             if (student == null) { Ui.Body(box, "母语尚无成年使用者。", Theme.ColWarn); return; }
             bool edit = CanDirect(student);
-            if (!edit)
-            {
-                Ui.Body(box, "领主只能为本国学员安排课业。外籍先生可以受聘授课。", Theme.ColWarn);
-                Ui.Choice(box, "查找本国学员", Ui.Language, view.Bind(() =>
-                {
-                    if (!SelectLearner(LocalSpeaker(FindLanguage(sourceId)))) Ui.Toast("本国尚无以这门语言为母语的成年居民。");
-                }));
-            }
+            ClassRoster(box, student, tutor, target, view, edit, studying && !replace);
+            if (!edit) Ui.Body(box, "领主只能为本国学员安排课业。外籍先生可以受聘授课。", Theme.ColWarn);
             OtherCourses(box, student, row, view);
             if (row != null)
             {
@@ -564,13 +705,6 @@ namespace CK3TabletopMod
                 if (canTeachBoth && !opposite)
                     Ui.Choice(options, mutual ? "结伴互教  ·  双向" : available ? "互教名额不足" : "先生已有课业或已精通", Ui.Culture,
                         view.Bind(() => Begin(student, tutor, target, true), true), false, mutual);
-                else if (!canTeachBoth)
-                    Ui.Choice(options, "互教需本国先生  ·  查找", Ui.Culture, view.Bind(() =>
-                    {
-                        Actor local = LocalSpeaker(target);
-                        if (local == null) Ui.Toast("本国暂无以这门外语为母语的成年先生，可向外籍先生单向拜师。");
-                        else tutorId = local.id;
-                    }));
             }
             else Exercise(box, row, other, view);
         }
@@ -656,8 +790,17 @@ namespace CK3TabletopMod
                     row.Local ? ExchangeName(actor, tutor) : "在读";
                 string label = Ui.Short(actor.getName(), 9) + "    /    " + Ui.Short(target.name, 9) +
                     "    ·    " + status + "   " + row.Score + "%";
-                Ui.Choice(panel, label, Ui.Language, view.Bind(() => { Follow(row); studyFirst = true; }),
-                    row.Student == studentId && row.Target == targetId);
+                Ui.Choice(panel, label, Ui.Language, view.Bind(() =>
+                {
+                    if (FindSpeaker(row.Student) != actor || actor.language != language || row.Native != language.id ||
+                        FindLanguage(row.Target) != target || school.Find(actor.id, target.id) != row)
+                    {
+                        Ui.Toast("名册已有变动，请重新选择学员。");
+                        return;
+                    }
+                    Follow(row);
+                    studyFirst = true;
+                }, returnToTop: true), row.Student == studentId && row.Target == targetId);
             }
             if (pages <= 1) return;
             RectTransform nav = Native.CreateHRow(panel, 3f);
