@@ -189,27 +189,24 @@ namespace CK3TabletopMod
             {
                 int from = (int)(pair.Key >> 16), to = (int)(pair.Key & ushort.MaxValue);
                 if (!previous[from].HasManualName) continue;
-                // Lower-only surveys copy the upper titles. Never overwrite an
-                // unrelated manual name or duplicate one on a repeated preview.
-                if (proposed[to].HasManualName && !proposed[to].SameManualName(previous[from])) continue;
                 claims.Add(new NameClaim { From = from, To = to, Area = pair.Value });
             }
             if (claims.Count == 0) return null;
             claims.Sort((a, b) => a.Area != b.Area ? b.Area.CompareTo(a.Area) :
                 a.From != b.From ? a.From.CompareTo(b.From) : a.To.CompareTo(b.To));
 
-            // A mutual majority is necessarily the largest incident overlap on
-            // both sides. It is selected here and protected during reassignment.
-            var successor = new ushort[previous.Count];
-            var owner = new ushort[proposed.Count];
-            foreach (var claim in claims)
+            // First reconstruct the same awards on repeated previews, even if
+            // several old places have identical spellings. Only an independent
+            // pre-existing edit requires excluding conflicting destinations.
+            var successor = AwardNames(claims, previous, proposed);
+            for (int from = 0; from < successor.Length; from++)
             {
-                if (successor[claim.From] != 0 || owner[claim.To] != 0) continue;
-                successor[claim.From] = (ushort)(claim.To + 1);
-                owner[claim.To] = (ushort)(claim.From + 1);
+                int to = successor[from] - 1;
+                if (to < 0 || !proposed[to].HasManualName || proposed[to].SameManualName(previous[from])) continue;
+                claims.RemoveAll(c => proposed[c.To].HasManualName && !proposed[c.To].SameManualName(previous[c.From]));
+                successor = AwardNames(claims, previous, proposed);
+                break;
             }
-            if (claims.Exists(c => successor[c.From] == 0) && claims.Exists(c => owner[c.To] == 0))
-                RecoverContestedNames(claims, previous, proposed, successor, owner);
 
             for (int from = 0; from < successor.Length; from++)
             {
@@ -225,6 +222,23 @@ namespace CK3TabletopMod
                 if (origin.HasReadings) target.Readings = (string[])origin.Readings.Clone();
                 target.LocalStem = target.Display = string.Empty;
             }
+            return successor;
+        }
+
+        private static ushort[] AwardNames(List<NameClaim> claims, List<DeJureTitle> previous, List<DeJureTitle> proposed)
+        {
+            // A mutual majority is necessarily the largest incident overlap on
+            // both sides. It is selected here and protected during reassignment.
+            var successor = new ushort[previous.Count];
+            var owner = new ushort[proposed.Count];
+            foreach (var claim in claims)
+            {
+                if (successor[claim.From] != 0 || owner[claim.To] != 0) continue;
+                successor[claim.From] = (ushort)(claim.To + 1);
+                owner[claim.To] = (ushort)(claim.From + 1);
+            }
+            if (claims.Exists(c => successor[c.From] == 0) && claims.Exists(c => owner[c.To] == 0))
+                RecoverContestedNames(claims, previous, proposed, successor, owner);
             return successor;
         }
 
@@ -257,6 +271,8 @@ namespace CK3TabletopMod
             var seen = new int[count];
             var via = new int[count];
             var gain = new int[count];
+            var rejected = new int[owner.Length];
+            int revision = 1;
             // A dense web of overlapping claims must not stall the preview.
             // On exhaustion keep all awards from completed paths.
             long visits = Math.Max(4096L, 32L * claims.Count);
@@ -264,6 +280,11 @@ namespace CK3TabletopMod
             {
                 int root = claims[i].From;
                 if (first[root] != i + 1 || successor[root] != 0) continue;
+                // A merger can produce hundreds of claims for the same single
+                // destination. Later, smaller ones cannot do better until an
+                // owner has moved. Leave search time for unrelated islands.
+                int only = next[i] == 0 ? claims[i].To : -1;
+                if (only >= 0 && rejected[only] == revision) continue;
                 int mark = root + 1;
                 queue[0] = root;
                 position[root] = 0;
@@ -308,6 +329,12 @@ namespace CK3TabletopMod
                         }
                     }
                 }
+                if (finish == 0)
+                {
+                    if (only >= 0) rejected[only] = revision;
+                    continue;
+                }
+                revision++;
                 while (finish != 0)
                 {
                     NameClaim c = claims[finish - 1];

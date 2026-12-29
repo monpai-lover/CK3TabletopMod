@@ -409,7 +409,7 @@ namespace CK3TabletopMod
 
         // Each row is an old county, each column is a proposed county. Extra
         // rows without expected destinations supply land without player names.
-        private static void Contest(int[,] overlaps, int[] expected, string reason, bool same = false)
+        private static void Contest(int[,] overlaps, int[] expected, string reason, string[] labels = null)
         {
             var before = new List<ushort>();
             var after = new List<ushort>();
@@ -429,8 +429,8 @@ namespace CK3TabletopMod
                     var from = old.Titles[0][i];
                     from.Name = "原名" + i;
                     from.Named = true;
-                    from.ToponymStyle = same || i % 2 == 0 ? 0 : Locked;
-                    SetReading(from, 3, same ? "同名" : "别称" + i);
+                    from.ToponymStyle = labels != null || i % 2 == 0 ? 0 : Locked;
+                    SetReading(from, 3, labels == null ? "别称" + i : labels[i]);
                 }
                 for (int pass = 0; pass < 2; pass++)
                 {
@@ -459,7 +459,9 @@ namespace CK3TabletopMod
             Contest(new[,] { { 4, 3 }, { 4, 0 } }, new[] { 1, 0 },
                 "redirect the first winner to preserve both names");
             Contest(new[,] { { 4, 3 }, { 4, 0 } }, new[] { 1, 0 },
-                "a repeated proposal with equal labels still represents both places", true);
+                "a repeated proposal with equal labels still represents both places", new[] { "同名", "同名" });
+            Contest(new[,] { { 2, 0, 0 }, { 3, 0, 2 }, { 3, 1, 1 } }, new[] { 0, 2, 1 },
+                "existing homonyms do not change a repeated contest", new[] { "海湾", "林地", "海湾" });
             Contest(new[,] { { 5, 3 }, { 4, 0 } }, new[] { 0, -1 },
                 "a majority of both regions protects the original winner");
             Contest(new[,] { { 5, 2 }, { 5, 0 } }, new[] { 0, -1 },
@@ -474,7 +476,16 @@ namespace CK3TabletopMod
                 { 3, 2, 0, 0 }, { 5, 5, 0, 0 } }, new[] { 0, 2, 3, 1 },
                 "a second route of the same length can preserve more land than the first");
 
-            // A single chain that would overflow a recursive island search.
+            var source = Survey(1,1,1);
+            var targetMap = Survey(1,1,2);
+            SetReading(source.Titles[0][0], 1, "Elm");
+            SetReading(targetMap.Titles[0][0], 1, "Birch");
+            var independent = CK3DeJureContinuity.Match(source, targetMap);
+            Check.True(independent.ManualSuccessor(0, 0) == 1 &&
+                Custom(targetMap.Titles[0][0], 1) == "Birch" && Custom(targetMap.Titles[0][1], 1) == "Elm",
+                "respect a pre-existing edit and use another real overlap");
+
+            // A long chain must not depend on recursive stack depth.
             const int count = 2048;
             var a = new ushort[2 * count - 1];
             var b = new ushort[a.Length];
