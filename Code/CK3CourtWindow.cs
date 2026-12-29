@@ -12,11 +12,11 @@ namespace CK3TabletopMod
 {
     /// <summary>A native court for the selected kingdom. Old event popups and this
     /// window use the same decisions. Pending objects are checked again on click.</summary>
-    internal static class CK3CourtWindow
+    internal static partial class CK3CourtWindow
     {
         private const string WindowId = "ck3_court";
-        private enum Page { Petitions, Urgent, Ministers, Captives }
-        private static readonly string[] Labels = { "听讼", "急奏", "朝会与选官", "天牢" };
+        private enum Page { Petitions, Urgent, Ministers, Captives, Stable }
+        private static readonly string[] Labels = { "听讼", "急奏", "朝会与选官", "天牢", "骑营" };
         private static readonly string[] Ministries = { "户部 · 赈济", "兵部 · 募卒", "礼部 · 修史" };
         private static readonly string[] FactionChoices = { "让步", "赐银 50 金", "逮捕首领", "拒绝 · 开战" };
         private static readonly Color Red = new Color32(250, 126, 108, 255);
@@ -51,14 +51,14 @@ namespace CK3TabletopMod
             {
                 Ruler = CK3CourtAuthority.Ruler(k);
                 id = Ruler != null ? Ruler.id : 0;
-                Governs = !lord || (Ruler != null && Lord.GetPlayerKingdom() == k && Lord.PlayerActorId == id);
+                Governs = CK3CourtAuthority.CanSign(k, Ruler);
             }
 
             internal bool Current(Kingdom k)
             {
                 return Governs && year == Date.getCurrentYear() && lord == Lord.IsActive &&
                     Ruler == CK3CourtAuthority.Ruler(k) && (Ruler == null || Ruler.id == id) &&
-                    (!lord || (Lord.GetPlayerKingdom() == k && Lord.PlayerActorId == id));
+                    CK3CourtAuthority.CanSign(k, Ruler);
             }
         }
 
@@ -73,7 +73,8 @@ namespace CK3TabletopMod
         internal static void Clear()
         {
             revision++;
-            realmId = cityId = 0;
+            realmId = cityId = riderId = 0;
+            armyPage = 0;
             audience = null;
             confirmation = null;
             page = Page.Petitions;
@@ -94,7 +95,7 @@ namespace CK3TabletopMod
         internal static void OpenCaptives(Kingdom realm) { Open(realm, Page.Captives); }
         internal static void OpenPetitions(Kingdom realm) { Open(realm, Page.Petitions); }
 
-        private static void Open(Kingdom realm, Page? preferred)
+        private static void Open(Kingdom realm, Page? preferred, long focus = 0)
         {
             if (!CK3CourtAuthority.Live(realm) || World.world.map_stats == null ||
                 !TabletopConfig.Enabled || !TabletopConfig.EnableInstitutions || SmoothLoader.isLoading() ||
@@ -104,6 +105,8 @@ namespace CK3TabletopMod
             world = World.world.map_stats;
             realmId = realm.id;
             cityId = 0;
+            riderId = focus;
+            armyPage = 0;
             confirmation = null;
             result = string.Empty;
             page = preferred ?? (UrgentCount(realm) != 0 ? Page.Urgent : Page.Petitions);
@@ -198,6 +201,7 @@ namespace CK3TabletopMod
             for (int i = 0; i < Labels.Length; i++)
             {
                 Page target = (Page)i;
+                if (target == Page.Stable && CK3NativeEngine.IsActive) continue;
                 int count = i == 0 ? petitions : i == 1 ? urgent : i == 3 ? prisoners.Count : 0;
                 Folio.Choice(tabs, Labels[i] + (count > 0 ? "  " + count : ""),
                     target == Page.Urgent && urgent > 0 ? Red : Folio.Court, () =>
@@ -217,6 +221,7 @@ namespace CK3TabletopMod
                 CK3CourtDocket.Build(content, k, () => { if (token == revision && IsCurrent(k)) Render(k, false); });
             else if (page == Page.Urgent) Urgent(k, urgent);
             else if (page == Page.Ministers) MinistriesPage(k, ruler);
+            else if (page == Page.Stable) StablePage(k);
             else Prisoners(k, prisoners);
             Layout(scroll);
         }
@@ -272,15 +277,18 @@ namespace CK3TabletopMod
             if (uprising != null && uprising.KingdomId == k.id)
             {
                 var box = Folio.Panel(content, Red, uprising.TitleZh, uprising.BodyZh);
-                Folio.Body(box, "怀柔需 35 金，私库不足时改扣 6 天命。自治会析出封臣。" +
-                    (Lord.IsActive ? "离间需 30 威望，" : "离间") + "有 35% 几率激化反抗。");
+                bool exposed = uprising.IntrigueFailed;
+                Folio.Body(box, "怀柔用 35 金，钱不足则扣 6 天命。自治会分封此城。\n" +
+                    (exposed ? "离间已败露，再试必然引发起兵。" + (Lord.IsActive ? "仍需 30 威望。" : "") :
+                        (Lord.IsActive ? "离间需 30 威望，" : "离间") + "有 35% 几率引发起兵。"));
                 var row = Native.CreateHRow(box, 2f);
-                string[] labels = { "出兵镇压", "怀柔减税", "准许自治", "离间首领" };
+                string[] labels = { "出兵镇压", "怀柔减税", "准许自治", exposed ? "离间 · 起兵" : "离间首领" };
                 for (int i = 0; i < labels.Length; i++)
                 {
                     int index = i;
                     ActionButton(row, k, labels[i], (out string m) => CK3UprisingEventSystem.ResolveChoice(index, out m),
-                        danger:i == 0 || i == 3, valid:() => uprising == CK3UprisingEventSystem.PendingEvent);
+                        danger:i == 0 || i == 3, valid:() => uprising == CK3UprisingEventSystem.PendingEvent &&
+                            (index != 3 || exposed == uprising.IntrigueFailed));
                 }
             }
             var hostage = Drama.PendingPlayerHostageChoice;
@@ -326,14 +334,17 @@ namespace CK3TabletopMod
             {
                 var box = Folio.Panel(content, Red, faction.FactionName + "  ·  " + faction.LeaderName +
                     "  ·  军力比 " + Mathf.RoundToInt(faction.PowerRatio * 100f) + "%", faction.DemandSummaryZh);
-                Folio.Body(box, "逮捕首领有五成机会平息派系并增加 8 天命，失败将引发内战。");
+                bool resisted = faction.ArrestFailed;
+                Folio.Body(box, resisted ? "首领已拒捕。再次出兵逮捕将引发内战。" :
+                    "逮捕首领有五成机会平息派系并增加至多 8 天命，失败将引发内战。");
                 var row = Native.CreateHRow(box, 2f);
                 for (int i = 0; i < FactionChoices.Length; i++)
                 {
                     int choice = i;
-                    ActionButton(row, k, FactionChoices[i], (out string m) =>
-                        CK3TributarySystem.ResolvePlayerFactionUltimatum(choice, out m), danger:i >= 2,
-                        valid:() => faction == CK3TributarySystem.ActivePlayerFactionUltimatum);
+                    ActionButton(row, k, choice == 2 && resisted ? "逮捕 · 开战" : FactionChoices[i],
+                        (out string m) => CK3TributarySystem.ResolvePlayerFactionUltimatum(choice, out m),
+                        danger:i >= 2, valid:() => faction == CK3TributarySystem.ActivePlayerFactionUltimatum &&
+                            (choice != 2 || resisted == faction.ArrestFailed));
                 }
             }
             var war = CK3WarSystem.PendingPlayerUltimatum;
@@ -353,28 +364,30 @@ namespace CK3TabletopMod
                     succession.OldRulerName + " 在位 " + succession.ReignYears + " 年，斩敌 " + succession.OldKills +
                     " 人。今由 " + succession.NewRulerName + " 承继" +
                     (string.IsNullOrEmpty(succession.GovLabel) ? "。" : "，沿用" + succession.GovLabel + "。"));
-                ActionButton(box, k, "昭告天下", (out string m) =>
-                {
-                    Lord.DismissSuccessionCard(); m = "继位诏书已宣读。"; return true;
-                }, valid:() => succession == Lord.ActiveSuccessionCard);
+                ActionButton(box, k, "昭告天下",
+                    (out string m) => Lord.TryDismissSuccessionCard(succession, out m),
+                    valid:() => succession == Lord.ActiveSuccessionCard);
             }
             var ev = Lord.ActiveEvent;
             if (ev == null) return;
+            if (succession != null)
+            {
+                Folio.Body(content, "宣读继位诏书后，再听取个人奏议。", Folio.Script);
+                return;
+            }
             var narrative = Folio.Panel(content, Folio.Faith, ev.TitleZh, ev.BodyZh);
             for (int i = 0; i < ev.Choices.Count; i++)
             {
                 int choice = i;
                 LordEventChoice option = ev.Choices[i];
                 if (!string.IsNullOrEmpty(option.HintZh)) Folio.Body(narrative, option.HintZh);
-                ActionButton(narrative, k, option.LabelZh, (out string m) =>
-                {
-                    Lord.ResolveEventChoice(choice);
-                    bool done = Lord.ActiveEvent != ev;
-                    m = done ? option.LabelZh : "私库不足，本案仍待裁决。";
-                    return done;
-                }, enabled:option.GoldCost <= 0 || (audience.Ruler != null && audience.Ruler.money >= option.GoldCost),
+                ActionButton(narrative, k, option.LabelZh,
+                    (out string m) => Lord.TryResolveEventChoice(ev, choice, out m),
+                    enabled:option.GoldCost <= 0 || (audience.Ruler != null && audience.Ruler.money >= option.GoldCost),
                     valid:() => Lord.ActiveEvent == ev && Lord.GetPlayerKingdom() == k);
             }
+            ActionButton(narrative, k, "不议此事  ·  结束本案", (out string m) =>
+                Lord.TryResolveEventChoice(ev, -1, out m), valid:() => Lord.ActiveEvent == ev);
         }
 
         private static string Practice(ExamScholar scholar)
@@ -393,8 +406,11 @@ namespace CK3TabletopMod
         private static void MinistriesPage(Kingdom k, Actor ruler)
         {
             bool spring = Drama.CanHoldSpringCourtThisYear(k);
+            int wheat = Drama.ReliefWheat(k);
             var court = Folio.Panel(content, Folio.Court, spring ? "春季大朝会  ·  择一议行" : "本年朝会已毕",
-                "赈济让未失守城邑动荡最多降低 10，粮仓最多补 8 份小麦。募卒从都城居民中征召至多 4 人。修史载入国史，天命最多增加 6。");
+                "赈济使每座未失守城的动荡最多降低 10，粮仓最多补 " + wheat + " 份小麦" +
+                (wheat > 8 ? "（官语已刊《赈济簿》）" : "") +
+                "。募卒从都城征召至多 4 人。修史记入国史，天命最多增加 6。");
             var actions = Native.CreateHRow(court, 2f);
             City capital = k.capital;
             for (int i = 0; i < Ministries.Length; i++)
@@ -402,7 +418,7 @@ namespace CK3TabletopMod
                 int ministry = i;
                 ActionButton(actions, k, Ministries[i], (out string m) => Drama.TryHoldSpringCourt(k, ministry, out m),
                     spring && (i != 1 || (InRealm(capital, k) && !CK3WarSystem.IsCityOccupied(capital))),
-                    valid:() => ministry != 1 || k.capital == capital);
+                    valid:() => ministry == 0 ? Drama.ReliefWheat(k) == wheat : ministry != 1 || k.capital == capital);
             }
 
             List<ExamScholar> pool = Drama.GetExamScholars(k);

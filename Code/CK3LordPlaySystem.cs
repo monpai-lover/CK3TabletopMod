@@ -20,27 +20,21 @@ namespace CK3TabletopMod
         public string HintZh;
         public string HintEn;
         public int GoldCost;
+        internal LordEventEffect Terms;
         public Action<Kingdom, Actor> Apply;
     }
 
     public sealed class LordNarrativeEvent
     {
         public int EventId;
+        internal int IssuedYear;
+        internal long CapitalId;
+        internal City RecruitingCapital;
         public string TitleZh;
         public string TitleEn;
         public string BodyZh;
         public string BodyEn;
         public List<LordEventChoice> Choices = new List<LordEventChoice>(3);
-    }
-
-    public sealed class LordSuccessionCard
-    {
-        public string OldRulerName;
-        public int ReignYears;
-        public int OldKills;
-        public string NewRulerName;
-        public string RealmTitle;
-        public string GovLabel;
     }
 
     public struct ArmyOrderState
@@ -93,18 +87,27 @@ namespace CK3TabletopMod
         private static int _stress = 12;
         private static bool _rulerLeadsArmy;
 
-        // Decision cooldowns (stored by game year)
-        private static int _cdFeastYear = -999;
-        private static int _cdHuntYear = -999;
-        private static int _cdTourYear = -999;
-        private static int _cdHeirYear = -999;
-        private static int _cdGuardYear = -999;
-        private static int _cdDecreeYear = -999;
+        private static readonly string[] DecisionDates =
+        {
+            "ck3_lord_feast_year", "ck3_lord_hunt_year", "ck3_lord_tour_year",
+            "ck3_lord_heir_year", "ck3_lord_guard_year", "ck3_lord_decree_year"
+        };
+        private static readonly int[] DecisionIntervals = { 3, 3, 5, 4, 2, 6 };
+        private static readonly LordEventEffect[] PaidDecisions =
+        {
+            new LordEventEffect(gold: -40, prestige: 45, stress: -28, mandate: 5),
+            new LordEventEffect(gold: -35, prestige: 55, stress: -32, trait: "strong"),
+            new LordEventEffect(gold: -60, prestige: 85, mandate: 15)
+        };
 
         // Narrative event cadence & modals
         private static int _lastTickYear = -1;
         private static int _nextEventYear = -1;
         private static int _lastEventId = -1;
+        private static MapStats _world;
+        private static Kingdom _realm;
+        private static Actor _ruler;
+        private static bool _acting;
         public static LordNarrativeEvent ActiveEvent { get; private set; }
         public static LordSuccessionCard ActiveSuccessionCard { get; private set; }
 
@@ -137,18 +140,21 @@ namespace CK3TabletopMod
         public static bool TrySpendPrestige(int amount)
         {
             if (amount <= 0) return true;
-            if (_prestige < amount) return false;
+            Actor ruler = GetPlayerRuler();
+            if (ruler == null || _prestige < amount || CK3MapReplaySystem.IsReplaying || SmoothLoader.isLoading()) return false;
             _prestige -= amount;
-            SyncStatsToActor(GetPlayerRuler());
+            SyncStatsToActor(ruler);
+            SaveToMapStats();
             return true;
         }
 
         public static void ApplyVassalActionDelta(int prestigeDelta, int stressDelta, string chronicleZh, string chronicleEn)
         {
-            if (!_active) return;
+            Actor ruler = GetPlayerRuler();
+            if (ruler == null || CK3MapReplaySystem.IsReplaying || SmoothLoader.isLoading()) return;
             _prestige = Mathf.Clamp(_prestige + prestigeDelta, 0, 99999);
             _stress = Mathf.Clamp(_stress + stressDelta, 0, 100);
-            SyncStatsToActor(GetPlayerRuler());
+            SyncStatsToActor(ruler);
             if (!string.IsNullOrEmpty(chronicleZh) || !string.IsNullOrEmpty(chronicleEn))
             {
                 AddChronicle(CK3InstitutionSystem.L(chronicleZh, chronicleEn));
@@ -174,8 +180,19 @@ namespace CK3TabletopMod
         public static void OnWorldCleared()
         {
             _active = false;
+            _world = null;
+            _realm = null;
+            _ruler = null;
+            _acting = false;
             _playerKingdomId = -1;
             _playerActorId = -1;
+            _lastRulerName = string.Empty;
+            _lastRulerKills = 0;
+            _reignStartYear = 0;
+            _prestige = 120;
+            _stress = 12;
+            _lifestyle = LordLifestyle.Martial;
+            _rulerLeadsArmy = false;
             _selectedArmyId = -1;
             _inspectedForeignKingdomId = -1;
             ActiveEvent = null;
@@ -185,48 +202,47 @@ namespace CK3TabletopMod
             _lastTickYear = -1;
             _nextEventYear = -1;
             _lastEventId = -1;
-            _cdFeastYear = _cdHuntYear = _cdTourYear = _cdHeirYear = _cdGuardYear = _cdDecreeYear = -999;
             LastYearReportZh = string.Empty;
             _snapKingdomId = -1L;
         }
 
         public static void OnWorldReady()
         {
-            ArmyOrders.Clear();
-            ActiveEvent = null;
-            ActiveSuccessionCard = null;
-            _selectedArmyId = -1;
-            _inspectedForeignKingdomId = -1;
-            _lastTickYear = -1;
+            OnWorldCleared();
+            _world = World.world?.map_stats;
             TryLoadFromMapStats();
         }
 
         public static Kingdom GetPlayerKingdom()
         {
-            if (!_active || _playerKingdomId <= 0 || World.world == null || World.world.kingdoms == null) return null;
-            Kingdom k = World.world.kingdoms.get(_playerKingdomId);
-            if (k == null || !k.isAlive() || k.isRekt() || !k.isCiv()) return null;
-            return k;
+            if (!_active || _playerKingdomId <= 0 || World.world == null || !ReferenceEquals(_world, World.world.map_stats))
+                return null;
+            return CK3CourtAuthority.Live(_realm) && _realm.id == _playerKingdomId ? _realm : null;
         }
 
         public static Actor GetPlayerRuler()
         {
-            Kingdom k = GetPlayerKingdom();
-            if (k == null) return null;
-            if (k.hasKing() && k.king != null && k.king.isAlive() && !k.king.isRekt())
-            {
-                return k.king;
-            }
-            if (_playerActorId > 0 && World.world.units != null)
-            {
-                Actor a = World.world.units.get(_playerActorId);
-                if (a != null && a.isAlive() && !a.isRekt() && a.kingdom == k) return a;
-            }
-            return null;
+            Actor ruler = CK3CourtAuthority.Ruler(GetPlayerKingdom());
+            return ruler != null && ruler == _ruler && ruler.id == _playerActorId ? ruler : null;
+        }
+
+        // F5 is also available with institutions disabled. Ordinary pause
+        // allows rulings, whereas loading and historical replay do not.
+        private static bool InteractiveWorld()
+        {
+            return TabletopConfig.Enabled && !CK3NativeEngine.IsActive && !SmoothLoader.isLoading() &&
+                !CK3MapReplaySystem.IsReplaying && World.world != null && World.world.map_stats != null &&
+                World.world.kingdoms != null && World.world.units != null;
+        }
+
+        private static bool CurrentLord(Kingdom k, Actor ruler)
+        {
+            return InteractiveWorld() && k != null && k == GetPlayerKingdom() && ruler != null && ruler == GetPlayerRuler();
         }
 
         public static void ToggleLordMode()
         {
+            if (_acting || !InteractiveWorld()) return;
             if (_active)
             {
                 ExitLordMode();
@@ -249,8 +265,13 @@ namespace CK3TabletopMod
 
         public static void ExitLordMode()
         {
+            if (_acting) return;
             _active = false;
             _selectedArmyId = -1;
+            _playerKingdomId = -1;
+            _playerActorId = -1;
+            _realm = null;
+            _ruler = null;
             ActiveEvent = null;
             ActiveSuccessionCard = null;
             ArmyOrders.Clear();
@@ -261,14 +282,21 @@ namespace CK3TabletopMod
         private static void EnterLordModeShell()
         {
             // Keep WorldBox's 2D pixel units visible in Lord Mode (user preference: never auto-hide units!)
+            _world = World.world.map_stats;
             _active = true;
         }
 
         public static void AssumeControlOfKingdom(Kingdom k)
         {
-            if (k == null || !k.isAlive() || k.isRekt() || !k.isCiv()) return;
+            if (_acting || !InteractiveWorld() || !CK3CourtAuthority.Live(k)) return;
+            if (_active && ReferenceEquals(_world, World.world.map_stats) && _realm == k && _playerKingdomId == k.id)
+            {
+                Tick();
+                return;
+            }
 
             EnterLordModeShell();
+            _realm = k;
             _playerKingdomId = k.id;
             _selectedArmyId = -1;
             _inspectedForeignKingdomId = -1;
@@ -278,34 +306,32 @@ namespace CK3TabletopMod
 
             int curYear = Date.getCurrentYear();
             _reignStartYear = curYear;
+            _lastTickYear = curYear;
+            _lastEventId = -1;
             _nextEventYear = curYear + 3;
 
-            Actor ruler = k.hasKing() ? k.king : null;
-            if (ruler != null && ruler.isAlive())
+            Actor ruler = _ruler = CK3CourtAuthority.Ruler(k);
+            if (ruler != null)
             {
                 _playerActorId = ruler.id;
                 _lastRulerName = ruler.getName();
                 _lastRulerKills = ruler.data != null ? ruler.data.kills : 0;
-                if (ruler.data != null)
+                ruler.data.get("ck3_prestige", out int savedP, 150);
+                ruler.data.get("ck3_stress", out int savedS, 12);
+                _prestige = Mathf.Clamp(savedP, 0, 99999);
+                _stress = Mathf.Clamp(savedS, 0, 100);
+
+                // Grant the opening allowance once, only after a verified credit.
+                ruler.data.get("ck3_starting_purse", out int funded, 0);
+                if (funded == 0)
                 {
-                    int savedP, savedS;
-                    ruler.data.get("ck3_prestige", out savedP, 150);
-                    ruler.data.get("ck3_stress", out savedS, 12);
-                    _prestige = Mathf.Clamp(savedP, 0, 99999);
-                    _stress = Mathf.Clamp(savedS, 0, 100);
-                }
-                else
-                {
-                    _prestige = 150;
-                    _stress = 12;
-                }
-                // Ensure a playable Day-1 royal treasury so Feasts/Hunts/Guards are immediately usable
-                int funded = 0;
-                if (ruler.data != null) ruler.data.get("ck3_starting_purse", out funded, 0);
-                if (funded == 0 && ruler.data != null)
-                {
-                    if (ruler.money < 120) ruler.addMoney(120 - ruler.money);
-                    ruler.data.set("ck3_starting_purse", 1);
+                    _acting = true;
+                    try
+                    {
+                        if (ruler.money >= 120 || TryChangePurse(k, ruler, 120 - ruler.money, out _))
+                            ruler.data.set("ck3_starting_purse", 1);
+                    }
+                    finally { _acting = false; }
                 }
             }
             else
@@ -404,40 +430,171 @@ namespace CK3TabletopMod
 
         public static void DismissSuccessionCard()
         {
+            TryDismissSuccessionCard(ActiveSuccessionCard, out _);
+        }
+
+        internal static bool TryDismissSuccessionCard(LordSuccessionCard expected, out string msg)
+        {
+            if (_acting || expected == null || !ReferenceEquals(expected, ActiveSuccessionCard) ||
+                !CurrentLord(_realm, _ruler))
+            {
+                msg = CK3InstitutionSystem.L("继位情况已变，请核对在位君主。", "The succession notice is no longer current.");
+                return false;
+            }
             ActiveSuccessionCard = null;
+            SaveToMapStats();
+            msg = CK3InstitutionSystem.L("继位诏书已宣读。", "The succession was proclaimed.");
+            return true;
         }
 
         public static void ResolveEventChoice(int choiceIndex)
         {
-            LordNarrativeEvent ev = ActiveEvent;
-            if (ev == null || choiceIndex >= ev.Choices.Count) return;
-            if (choiceIndex < 0)
+            TryResolveEventChoice(ActiveEvent, choiceIndex, out string msg);
+            ShowToast(msg);
+        }
+
+        internal static bool TryResolveEventChoice(LordNarrativeEvent expected, int choiceIndex, out string msg)
+        {
+            Kingdom realm = _realm;
+            Actor ruler = _ruler;
+            if (_acting || expected == null || !ReferenceEquals(expected, ActiveEvent) ||
+                ActiveSuccessionCard != null || !CurrentLord(realm, ruler))
+            {
+                msg = CK3InstitutionSystem.L("此议已不在当前君主案前。", "This ruler cannot decide that case.");
+                return false;
+            }
+            if (choiceIndex == -1)
             {
                 ActiveEvent = null;
                 SaveToMapStats();
-                return;
+                msg = CK3InstitutionSystem.L("本次提议作罢，未动用私库。", "Declined without spending any gold.");
+                return true;
             }
-            Kingdom k = GetPlayerKingdom();
-            Actor ruler = GetPlayerRuler();
-            if (k == null) return;
-            LordEventChoice choice = ev.Choices[choiceIndex];
-            if (choice.GoldCost > 0 && (ruler == null || !ruler.isAlive() || ruler.money < choice.GoldCost))
+            LordEventEffect terms = CK3LordEventRules.Offer(expected.EventId, choiceIndex);
+            if (terms == null || expected.Choices == null || choiceIndex >= expected.Choices.Count ||
+                expected.Choices[choiceIndex]?.Terms != terms)
             {
-                ShowToast(CK3InstitutionSystem.L("私库不足，需 " + choice.GoldCost + " 金。", "The treasury needs " + choice.GoldCost + " gold."));
-                return;
+                msg = CK3InstitutionSystem.L("无效的裁决选项。", "Invalid choice.");
+                return false;
             }
-            ActiveEvent = null;
+            if (ruler.money < terms.Cost)
+            {
+                msg = CK3InstitutionSystem.L("本议需 " + terms.Cost + " 金，私库现有 " + ruler.money + " 金。",
+                    "Need " + terms.Cost + " gold. The purse holds " + ruler.money + ".");
+                return false;
+            }
+
+            _acting = true;
             try
             {
-                if (choice.GoldCost > 0) ruler.spendMoney(choice.GoldCost);
-                if (choice.Apply != null) choice.Apply(k, ruler);
+                if (terms.Recruits > 0)
+                {
+                    if (!TryMuster(realm, ruler, expected.RecruitingCapital, expected.CapitalId,
+                        terms.Recruits, terms.Cost, out _, out msg)) return false;
+                }
+                else if (!TryApplyTerms(realm, ruler, terms, out msg)) return false;
+
+                ActiveEvent = null;
                 SyncStatsToActor(ruler);
                 SaveToMapStats();
+                AddChronicle(CK3InstitutionSystem.L(expected.TitleZh, expected.TitleEn) + " · " + msg);
+                CK3InstitutionSystem.NotifyExternalStateChanged();
+                return true;
+            }
+            finally { _acting = false; }
+        }
+
+        // Native spendMoney and addMoney update ActorData before the effect
+        // accesses current_tile. A failed effect must not leave a debit behind.
+        private static bool TryChangePurse(Kingdom k, Actor ruler, int delta, out string msg)
+        {
+            msg = string.Empty;
+            if (delta == 0) return true;
+            if (ruler.current_tile == null || ruler.current_tile.zone == null)
+            {
+                msg = CK3InstitutionSystem.L("君主所在位置尚未确定，私库未动。", "Ruler location unavailable. No gold changed hands.");
+                return false;
+            }
+            var purse = ruler.data;
+            int before = purse.money;
+            if (delta < 0 && before < -delta)
+            {
+                msg = CK3InstitutionSystem.L("私库不足，需 " + -delta + " 金。", "The ruler needs " + -delta + " gold.");
+                return false;
+            }
+            if (before + delta >= 0 && before + delta <= 99999)
+            {
+                try
+                {
+                    if (delta < 0) ruler.spendMoney(-delta);
+                    else ruler.addMoney(delta);
+                    if (purse.money == before + delta && CurrentLord(k, ruler) && ruler.data == purse) return true;
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning("[CK3TabletopMod] Lord treasury transfer failed: " + ex.Message);
+                }
+                purse.money = before;
+            }
+            msg = CK3InstitutionSystem.L("交割未能完成，私库余额不变。", "Payment failed. The original balance was restored.");
+            return false;
+        }
+
+        private static bool TryApplyTerms(Kingdom k, Actor ruler, LordEventEffect terms, out string msg)
+        {
+            var purse = ruler.data;
+            int gold = purse.money;
+            int health = ruler.getHealth();
+            int mandate = CK3UrgentDecision.Mandate(k);
+            LordEventDelta delta = terms.Project(gold, _prestige, _stress, mandate, health, ruler.getMaxHealth());
+            bool tryTrait = terms.Trait != null && !ruler.hasTrait(terms.Trait);
+            msg = CK3InstitutionSystem.L("该选项已无可得收益，未扣费。请另择一项或作罢。",
+                "This choice offers no further benefit. Choose another option or decline.");
+            if (!delta.BenefitsRuler && !tryTrait) return false;
+            if (!TryChangePurse(k, ruler, delta.Gold, out msg)) return false;
+
+            bool applied = false, addedTrait = false;
+            try
+            {
+                if (delta.Health > 0) ruler.setHealth(health + delta.Health);
+                if (tryTrait)
+                {
+                    addedTrait = ruler.addTrait(terms.Trait, false) && ruler.hasTrait(terms.Trait);
+                    if (addedTrait) ruler.setStatsDirty();
+                }
+                if (!CurrentLord(k, ruler) || ruler.data != purse ||
+                    (delta.Health > 0 && ruler.getHealth() != health + delta.Health))
+                {
+                    msg = CK3InstitutionSystem.L("未能施行，私库余额不变。", "The order failed. No gold was spent.");
+                    return false;
+                }
+                if (delta.Mandate != 0) delta.Mandate = CK3UrgentDecision.AdjustMandate(k, delta.Mandate);
+                if (!delta.BenefitsRuler && !addedTrait)
+                {
+                    msg = CK3InstitutionSystem.L("已达上限，私库余额不变。", "The benefit is already at its limit. No gold spent.");
+                    return false;
+                }
+                _prestige += delta.Prestige;
+                _stress += delta.Stress;
+                applied = true;
             }
             catch (Exception ex)
             {
-                Debug.LogWarning("[CK3TabletopMod] Event choice error: " + ex.Message);
+                Debug.LogWarning("[CK3TabletopMod] Lord event effect failed: " + ex.Message);
+                msg = CK3InstitutionSystem.L("未能施行，私库余额不变。", "The order failed. No gold was spent.");
+                return false;
             }
+            finally
+            {
+                if (!applied)
+                {
+                    purse.money = gold;
+                    if (delta.Health > 0 && ruler.data == purse && ruler.isAlive()) purse.health = health;
+                    if (tryTrait && ruler.data == purse && ruler.hasTrait(terms.Trait)) ruler.removeTrait(terms.Trait);
+                }
+            }
+            msg = CK3InstitutionSystem.L(Describe(terms, true, delta, addedTrait), Describe(terms, false, delta, addedTrait));
+            return true;
         }
 
         // =====================================================================
@@ -446,65 +603,91 @@ namespace CK3TabletopMod
 
         public static void Tick()
         {
-            if (!_active || SmoothLoader.isLoading() || World.world == null) return;
-
+            if (_acting || !_active || !InteractiveWorld() || !ReferenceEquals(_world, World.world.map_stats)) return;
             Kingdom k = GetPlayerKingdom();
             if (k == null)
             {
-                // Player kingdom was annexed or vanished -> keep shell alive so user can pick another realm
+                // Keep the realm picker available after annexation. A reused
+                // numeric ID cannot inherit the old orders or personal cases.
+                if (_playerKingdomId > 0)
+                {
+                    _realm = null;
+                    _ruler = null;
+                    _playerKingdomId = _playerActorId = _selectedArmyId = -1;
+                    ActiveEvent = null;
+                    ActiveSuccessionCard = null;
+                    ArmyOrders.Clear();
+                    SaveToMapStats();
+                }
                 return;
             }
-
-            // 1. Dynamic Succession Handoff Check
-            Actor curKing = k.hasKing() ? k.king : null;
-            if (curKing != null && curKing.isAlive() && !curKing.isRekt())
+            _realm = k;
+            int year = Date.getCurrentYear();
+            Actor curKing = CK3CourtAuthority.Ruler(k);
+            if (curKing == null)
             {
-                if (_playerActorId > 0 && curKing.id != _playerActorId)
+                // Keep the previous ruler's identity for the eventual notice,
+                // but never ask a regency to pay for that ruler's private orders.
+                _ruler = null;
+                if (ActiveEvent != null || ActiveSuccessionCard != null)
                 {
-                    int years = Mathf.Max(1, Date.getCurrentYear() - _reignStartYear);
+                    ActiveEvent = null;
+                    ActiveSuccessionCard = null;
+                    SaveToMapStats();
+                }
+                return;
+            }
+            if (curKing.id != _playerActorId || (_ruler != null && _ruler != curKing))
+            {
+                bool succeeding = _playerActorId > 0;
+                ActiveEvent = null;
+                ActiveSuccessionCard = null;
+                if (succeeding)
+                {
                     KingdomInstitution info = CK3InstitutionSystem.GetInfo(k);
                     ActiveSuccessionCard = new LordSuccessionCard
                     {
-                        OldRulerName = string.IsNullOrEmpty(_lastRulerName) ? CK3InstitutionSystem.L("先君", "Predecessor") : _lastRulerName,
-                        ReignYears = years,
+                        OldRulerName = string.IsNullOrEmpty(_lastRulerName) ? CK3InstitutionSystem.L("前任君主", "Predecessor") : _lastRulerName,
+                        ReignYears = Math.Max(1, year - _reignStartYear),
                         OldKills = _lastRulerKills,
                         NewRulerName = curKing.getName(),
                         RealmTitle = info != null ? CK3InstitutionSystem.ComposeTitle(k.name, info.Tier) : k.name,
                         GovLabel = info != null ? CK3InstitutionSystem.GovLabel(info.Gov) : string.Empty
                     };
-                    _playerActorId = curKing.id;
-                    _lastRulerName = curKing.getName();
-                    _lastRulerKills = curKing.data != null ? curKing.data.kills : 0;
-                    _reignStartYear = Date.getCurrentYear();
-                    _stress = Mathf.Clamp(_stress - 15, 0, 100);
-                    _prestige = Mathf.Max(80, _prestige / 2);
-                    SyncStatsToActor(curKing);
-                    SaveToMapStats();
-                    AddChronicle(CK3InstitutionSystem.L(
-                        "先君驾崩，新君 " + curKing.getName() + " 继位。",
-                        "Succession: " + curKing.getName() + " ascended the throne."));
-                    TriggerCriticalAutoPause(CK3InstitutionSystem.L(
-                        "先君驾崩，新君 " + curKing.getName() + " 继位！",
-                        "Succession: " + curKing.getName() + " ascended!"));
+                    _stress = Math.Max(0, _stress - 15);
+                    _prestige = Math.Max(80, _prestige / 2);
                 }
-                else
+                _ruler = curKing;
+                _playerActorId = curKing.id;
+                _lastRulerName = curKing.getName();
+                _lastRulerKills = curKing.data.kills;
+                _reignStartYear = year;
+                _nextEventYear = year + 3;
+                SyncStatsToActor(curKing);
+                SaveToMapStats();
+                if (succeeding)
                 {
-                    _playerActorId = curKing.id;
-                    _lastRulerName = curKing.getName();
-                    _lastRulerKills = curKing.data != null ? curKing.data.kills : 0;
+                    string notice = CK3InstitutionSystem.L(_lastRulerName + " 继位，承掌 " + k.name + "。",
+                        _lastRulerName + " succeeded to the throne of " + k.name + ".");
+                    AddChronicle(notice);
+                    TriggerCriticalAutoPause(notice);
                 }
             }
+            else
+            {
+                _ruler = curKing;
+                _lastRulerName = curKing.getName();
+                _lastRulerKills = curKing.data.kills;
+            }
 
-            // 2. Maintain/Prune Army March Orders
             UpdateActiveArmyOrders(k);
-
-            // 3. Yearly Lifestyle Progression & Narrative Events
-            int year = Date.getCurrentYear();
             if (_lastTickYear < 0) _lastTickYear = year;
             if (year > _lastTickYear)
             {
                 _lastTickYear = year;
-                OnNewGameYear(k, curKing, year);
+                _acting = true;
+                try { OnNewGameYear(k, curKing, year); }
+                finally { _acting = false; }
             }
         }
 
@@ -521,7 +704,8 @@ namespace CK3TabletopMod
             if (ruler != null && ruler.isAlive())
             {
                 int yearlyGold = 18 + tier * 10 + (_lifestyle == LordLifestyle.Stewardship ? 25 : 0);
-                ruler.addMoney(yearlyGold);
+                TryChangePurse(k, ruler, Math.Max(0, Math.Min(yearlyGold, 99999 - ruler.money)), out _);
+                if (!CurrentLord(k, ruler)) return;
 
                 // Lifestyle passive stress / health / mandate effects
                 if (_lifestyle == LordLifestyle.Learning) _stress = Mathf.Clamp(_stress - 4, 0, 100);
@@ -634,40 +818,71 @@ namespace CK3TabletopMod
             return GetPendingHelmItems(k);
         }
 
+        private static bool CanOpenCourt(Kingdom k)
+        {
+            return TabletopConfig.EnableInstitutions && CK3InstitutionSystem.Ready && InteractiveWorld() &&
+                (_active ? CurrentLord(k, _ruler) : CK3CourtAuthority.Live(k));
+        }
+
         public static List<HelmInboxItem> GetPendingHelmItems(Kingdom k)
         {
             List<HelmInboxItem> items = new List<HelmInboxItem>(8);
-            if (k == null || !k.isAlive() || !k.isCiv()) return items;
+            if (!CK3CourtAuthority.Live(k)) return items;
+            bool court = CanOpenCourt(k);
+            if (court && _active && ActiveSuccessionCard != null)
+            {
+                LordSuccessionCard card = ActiveSuccessionCard;
+                items.Add(new HelmInboxItem
+                {
+                    Urgency = 0,
+                    Title = CK3InstitutionSystem.L("新君继位 · " + card.NewRulerName, "Succession · " + card.NewRulerName),
+                    Consequence = CK3InstitutionSystem.L("查看前任治绩，宣读继位诏书。", "Review the last reign and proclaim succession."),
+                    Action = delegate { if (ActiveSuccessionCard == card && CanOpenCourt(k)) CK3CourtWindow.Open(k); }
+                });
+            }
+            if (court && _active && ActiveEvent != null)
+            {
+                LordNarrativeEvent story = ActiveEvent;
+                items.Add(new HelmInboxItem
+                {
+                    Urgency = 0,
+                    Title = CK3InstitutionSystem.L(story.TitleZh, story.TitleEn),
+                    Consequence = CK3InstitutionSystem.L("查阅提议与私库开支。", "Review the proposal and its cost."),
+                    Action = delegate { if (ActiveEvent == story && CanOpenCourt(k)) CK3CourtWindow.Open(k); }
+                });
+            }
 
             // 1. [0 红急] 敌国战书待裁决
             WarUltimatum ult = CK3WarSystem.PendingPlayerUltimatum;
-            if (ult != null && ult.TargetId == k.id)
+            if (court && ult != null && ult.TargetId == k.id)
             {
                 items.Add(new HelmInboxItem
                 {
                     Urgency = 0,
                     Title = string.Format(CK3InstitutionSystem.L("战书：{0} 要求{1}", "Ultimatum: {0} demands {1}"), ult.SenderName, ult.DemandSummaryZh),
-                    Consequence = CK3InstitutionSystem.L("拒则立刻爆发战争，允则让步换取 10 年和平", "Reject -> War immediately; Accept -> Concede for 10y truce"),
-                    Action = delegate { CK3CourtWindow.Open(k); }
+                    Consequence = CK3InstitutionSystem.L("接受条件后，对方十年内不得向本国宣战。拒绝则迎战。",
+                        "Accept for ten years of protection against the sender, or reject and face war."),
+                    Action = delegate { if (ult == CK3WarSystem.PendingPlayerUltimatum && CanOpenCourt(k)) CK3CourtWindow.Open(k); }
                 });
             }
 
             // 1b. [0 红急] 封建派系最后通牒
             PendingFactionUltimatum fUlt = CK3TributarySystem.ActivePlayerFactionUltimatum;
-            if (fUlt != null && fUlt.LiegeId == k.id)
+            if (court && fUlt != null && fUlt.LiegeId == k.id)
             {
                 items.Add(new HelmInboxItem
                 {
                     Urgency = 0,
                     Title = string.Format(CK3InstitutionSystem.L("派系通牒：{0}（军力比 {1:P0}）", "Faction Ultimatum: {0} ({1:P0})"), fUlt.FactionName, fUlt.PowerRatio),
-                    Consequence = fUlt.DemandSummaryZh,
-                    Action = delegate { CK3CourtWindow.Open(k); }
+                    Consequence = fUlt.ArrestFailed ? CK3InstitutionSystem.L("逮捕失手，再试会引发内战。",
+                        "The arrest failed. Retrying leads to civil war.") : fUlt.DemandSummaryZh,
+                    Action = delegate { if (fUlt == CK3TributarySystem.ActivePlayerFactionUltimatum && CanOpenCourt(k)) CK3CourtWindow.Open(k); }
                 });
             }
 
             // 1c. [0 红急] 天下大乱
             int chaosBoiling, chaosTotal;
-            if (CK3UprisingEventSystem.IsRealmInGrandChaos(k, out chaosBoiling, out chaosTotal))
+            if (court && CK3UprisingEventSystem.IsRealmInGrandChaos(k, out chaosBoiling, out chaosTotal))
             {
                 items.Add(new HelmInboxItem
                 {
@@ -680,27 +895,27 @@ namespace CK3TabletopMod
 
             // 1d. [0 红急] 挟天子以令诸侯抉择
             EmperorHostageChoice hChoice = CK3CourtDramaSystem.PendingPlayerHostageChoice;
-            if (hChoice != null && hChoice.HolderKingdomId == k.id)
+            if (court && hChoice != null && hChoice.HolderKingdomId == k.id)
             {
                 items.Add(new HelmInboxItem
                 {
                     Urgency = 0,
                     Title = string.Format(CK3InstitutionSystem.L("挟天子抉择：奉迎 {0} 天子「{1}」", "Hostage Emperor: Seize {0}'s {1}"), hChoice.PuppetKingdomName, hChoice.PuppetEmperorName),
                     Consequence = CK3InstitutionSystem.L("奉迎即停战，天命最多增加 18。放弃后按原战分继续。", "Accept for peace and up to 18 Mandate. Decline to resume normal warscore rules."),
-                    Action = delegate { CK3CourtWindow.Open(k); }
+                    Action = delegate { if (hChoice == CK3CourtDramaSystem.PendingPlayerHostageChoice && CanOpenCourt(k)) CK3CourtWindow.Open(k); }
                 });
             }
 
             // 1e. [0 红急] 权臣朝局危机
             CourtCrisisEvent cCrisis = CK3CourtDramaSystem.PendingPlayerCourtCrisis;
-            if (cCrisis != null && cCrisis.KingdomId == k.id)
+            if (court && cCrisis != null && cCrisis.KingdomId == k.id)
             {
                 items.Add(new HelmInboxItem
                 {
                     Urgency = 0,
                     Title = string.Format(CK3InstitutionSystem.L("朝局危机：权臣「{0}」图谋政变", "Court Crisis: {0} Plotting Coup"), cCrisis.PlotterName),
                     Consequence = CK3InstitutionSystem.L("须决断封赏拉拢、削夺兵权或先下手处决", "Choose a reward, dismissal or execution"),
-                    Action = delegate { CK3CourtWindow.Open(k); }
+                    Action = delegate { if (cCrisis == CK3CourtDramaSystem.PendingPlayerCourtCrisis && CanOpenCourt(k)) CK3CourtWindow.Open(k); }
                 });
             }
 
@@ -721,21 +936,21 @@ namespace CK3TabletopMod
 
             // 2. [0 红急] 待决起义事件
             CK3UprisingEventData up = CK3UprisingEventSystem.PendingEvent;
-            if (up != null &&
-                (up.KingdomId == k.id ||
-                 (World.world != null && World.world.kingdoms != null &&
-                  CK3TributarySystem.IsInRealmOf(World.world.kingdoms.get(up.KingdomId), k))))
+            if (court && up != null && up.KingdomId == k.id)
             {
                 items.Add(new HelmInboxItem
                 {
                     Urgency = 0,
                     Title = string.Format(CK3InstitutionSystem.L("起义急报：{0}（动荡 {1}）", "Uprising: {0} (Unrest {1})"), up.CityName, up.UnrestScore),
-                    Consequence = CK3InstitutionSystem.L("不及时处置将爆发敌对起义军割据", "Unchecked unrest erupts into hostile rebel war"),
-                    Action = delegate { CK3UprisingEventSystem.OpenEventWindow(); }
+                    Consequence = up.IntrigueFailed ? CK3InstitutionSystem.L("离间已败露，再试必将激起反抗。",
+                        "The plot was exposed. A second attempt will provoke a revolt.") :
+                        CK3InstitutionSystem.L("怀柔需 35 金，私库不足时改扣 6 天命。" + (_active ? "离间需 30 威望。" : string.Empty),
+                            "Relief costs 35 gold or, if short, 6 Mandate." + (_active ? " Intrigue needs 30 Prestige." : string.Empty)),
+                    Action = delegate { if (up == CK3UprisingEventSystem.PendingEvent && CanOpenCourt(k)) CK3CourtWindow.Open(k); }
                 });
             }
 
-            int petitions = CK3InstitutionSystem.Ready && TabletopConfig.EnableInstitutions
+            int petitions = court
                 ? CK3CourtDocket.PendingCount(k) : 0;
             if (petitions > 0)
                 items.Add(new HelmInboxItem
@@ -743,13 +958,14 @@ namespace CK3TabletopMod
                     Urgency = 1,
                     Title = CK3InstitutionSystem.L("听讼待批 " + petitions + " 件", petitions + " petitions"),
                     Consequence = CK3InstitutionSystem.L("可查原委和期限，逾期将失信于民。", "Hear petitions before their deadlines."),
-                    Action = delegate { CK3CourtWindow.OpenPetitions(k); }
+                    Action = delegate { if (CanOpenCourt(k)) CK3CourtWindow.OpenPetitions(k); }
                 });
 
             // 3. [0/2] 可强制胜利或危急的战争
             foreach (War w in k.getWars())
             {
-                if (w == null || !w.isAlive() || w.hasEnded() || w.isTotalWar()) continue;
+                if (w == null || !w.isAlive() || w.hasEnded() || w.isTotalWar() ||
+                    CK3CourtDramaSystem.AwaitsHostageDecision(w)) continue;
                 bool isMainAtk = w.main_attacker == k;
                 bool isMainDef = w.main_defender == k;
                 if (!isMainAtk && !isMainDef) continue;
@@ -811,7 +1027,7 @@ namespace CK3TabletopMod
             }
 
             // 5b. [1 金缓] 天牢待处置俘虏
-            List<CaptiveRecord> capList = CK3CourtDramaSystem.GetCaptivesOf(k);
+            List<CaptiveRecord> capList = court ? CK3CourtDramaSystem.GetCaptivesOf(k) : null;
             if (capList != null && capList.Count > 0)
             {
                 items.Add(new HelmInboxItem
@@ -819,7 +1035,7 @@ namespace CK3TabletopMod
                     Urgency = 1,
                     Title = string.Format(CK3InstitutionSystem.L("天牢俘虏：{0} 人待处置", "Royal Dungeon: {0} Captives"), capList.Count),
                     Consequence = CK3InstitutionSystem.L("可勒索赎金、招降效力、明正典刑或仁德释还", "Ransom, Recruit, Execute, or Release captives"),
-                    Action = delegate { CK3DiplomacyNativeWindow.OpenForKingdomWindow(k); }
+                    Action = delegate { if (CanOpenCourt(k)) CK3CourtWindow.OpenCaptives(k); }
                 });
             }
 
@@ -1149,24 +1365,26 @@ namespace CK3TabletopMod
 
         public static int GetDecisionCooldownLeft(int decisionId)
         {
-            int y = Date.getCurrentYear();
-            switch (decisionId)
-            {
-                case 0: return Mathf.Max(0, _cdFeastYear + 3 - y);
-                case 1: return Mathf.Max(0, _cdHuntYear + 3 - y);
-                case 2: return Mathf.Max(0, _cdTourYear + 5 - y);
-                case 3: return Mathf.Max(0, _cdHeirYear + 4 - y);
-                case 4: return Mathf.Max(0, _cdGuardYear + 2 - y);
-                case 5: return Mathf.Max(0, _cdDecreeYear + 6 - y);
-                default: return 0;
-            }
+            Kingdom k = GetPlayerKingdom();
+            if (k == null || (uint)decisionId >= DecisionDates.Length) return 0;
+            k.data.get(DecisionDates[decisionId], out int last, -999);
+            int year = Date.getCurrentYear();
+            if (last < 0 || last > year) return 0;
+            return Math.Max(0, DecisionIntervals[decisionId] - (year - last));
         }
 
         public static bool ExecuteDecision(int decisionId)
         {
             Kingdom k = GetPlayerKingdom();
             Actor ruler = GetPlayerRuler();
-            if (k == null) return false;
+            if (_acting || (uint)decisionId >= DecisionDates.Length || !CurrentLord(k, ruler)) return false;
+            _acting = true;
+            try { return ExecuteDecision(k, ruler, decisionId); }
+            finally { _acting = false; }
+        }
+
+        private static bool ExecuteDecision(Kingdom k, Actor ruler, int decisionId)
+        {
             int cd = GetDecisionCooldownLeft(decisionId);
             if (cd > 0)
             {
@@ -1175,60 +1393,30 @@ namespace CK3TabletopMod
             }
 
             int y = Date.getCurrentYear();
-            int gold = ruler != null ? ruler.money : 0;
 
             switch (decisionId)
             {
-                case 0: // 举办盛大宴会 (Feast)
+                case 0: // Feast
+                case 1: // Hunt
+                case 2: // Grand Tour
                 {
-                    int cost = 40;
-                    if (ruler == null || gold < cost) { ShowToast(CK3InstitutionSystem.L("金币不足（需 40 金）", "Need 40 Gold")); return false; }
-                    if (ruler != null) ruler.spendMoney(cost);
-                    _stress = Mathf.Clamp(_stress - 28, 0, 100);
-                    _prestige += 45;
-                    AdjustRealmMandate(k, 5);
-                    _cdFeastYear = y;
-                    SyncStatsToActor(ruler);
-                    AddChronicle(CK3InstitutionSystem.L("于都城大宴群臣，压力骤降，百官归心。", "Hosted a Grand Feast; stress fell and vassals rejoiced."));
-                    ShowToast(CK3InstitutionSystem.L("盛大宴会：压力 -28，威望 +45，天命 +5", "Grand Feast: Stress -28, Prestige +45, Mandate +5"));
-                    break;
-                }
-                case 1: // 皇家围猎 (Hunt)
-                {
-                    int cost = 35;
-                    if (ruler == null || gold < cost) { ShowToast(CK3InstitutionSystem.L("金币不足（需 35 金）", "Need 35 Gold")); return false; }
-                    if (ruler != null)
+                    if (!TryApplyTerms(k, ruler, PaidDecisions[decisionId], out string result))
                     {
-                        ruler.spendMoney(cost);
-                        ruler.addTrait("strong", false);
-                        ruler.setStatsDirty();
+                        ShowToast(result);
+                        return false;
                     }
-                    _stress = Mathf.Clamp(_stress - 32, 0, 100);
-                    _prestige += 55;
-                    _cdHuntYear = y;
-                    SyncStatsToActor(ruler);
-                    AddChronicle(CK3InstitutionSystem.L("率侍卫秋狝围猎，射获巨鹿，威望大振。", "Led a Royal Hunt, lowering stress and bolstering martial fame."));
-                    ShowToast(CK3InstitutionSystem.L("皇家围猎：压力 -32，威望 +55，体魄强健", "Royal Hunt: Stress -32, Prestige +55"));
-                    break;
-                }
-                case 2: // 巡幸疆域 (Grand Tour)
-                {
-                    int cost = 60;
-                    if (ruler == null || gold < cost) { ShowToast(CK3InstitutionSystem.L("金币不足（需 60 金）", "Need 60 Gold")); return false; }
-                    if (ruler != null) ruler.spendMoney(cost);
-                    _prestige += 85;
-                    AdjustRealmMandate(k, 15);
-                    _cdTourYear = y;
-                    SyncStatsToActor(ruler);
-                    AddChronicle(CK3InstitutionSystem.L("车驾巡幸四方州郡，抚慰边民，天命大固。", "Conducted a Grand Tour across the realm, boosting Mandate +15."));
-                    ShowToast(CK3InstitutionSystem.L("巡幸疆域：天命 +15，威望 +85", "Grand Tour: Mandate +15, Prestige +85"));
+                    string title = decisionId == 0 ? CK3InstitutionSystem.L("盛大宴会", "Grand Feast") :
+                        decisionId == 1 ? CK3InstitutionSystem.L("皇家围猎", "Royal Hunt") :
+                        CK3InstitutionSystem.L("巡幸疆域", "Grand Tour");
+                    AddChronicle(title + " · " + result);
+                    ShowToast(title + " · " + result);
                     break;
                 }
                 case 3: // 宫廷联姻 / 求嗣 (Marriage / Seek Heir)
                 {
-                    if (ruler == null || !ruler.isAlive())
+                    if (!ruler.isAdult())
                     {
-                        ShowToast(CK3InstitutionSystem.L("当前无在位君主", "No living ruler"));
+                        ShowToast(CK3InstitutionSystem.L("君主尚未成年。", "The ruler has not come of age."));
                         return false;
                     }
                     if (ruler.lover == null || !ruler.lover.isAlive())
@@ -1238,9 +1426,13 @@ namespace CK3TabletopMod
                         {
                             ruler.setLover(spouse);
                             spouse.setLover(ruler);
+                            if (ruler.lover != spouse || spouse.lover != ruler)
+                            {
+                                ShowToast(CK3InstitutionSystem.L("婚约未成，未计冷却。", "No marriage was made. No cooldown applied."));
+                                return false;
+                            }
                             _prestige += 40;
                             _stress = Mathf.Clamp(_stress - 12, 0, 100);
-                            _cdHeirYear = y;
                             SyncStatsToActor(ruler);
                             AddChronicle(CK3InstitutionSystem.L("大婚纳妃：" + ruler.getName() + " 与 " + spouse.getName() + " 结为连理。",
                                 "Royal Wedding: " + ruler.getName() + " wed " + spouse.getName() + "."));
@@ -1254,89 +1446,86 @@ namespace CK3TabletopMod
                     }
                     else
                     {
-                        WorldTile birthTile = ruler.current_tile ?? (k.capital != null ? k.capital.getTile() : null);
-                        if (birthTile == null) return false;
-                        Actor baby = BabyMaker.makeBaby(ruler, ruler.lover, ActorSex.None, false, 0, birthTile, true, true);
-                        if (baby != null)
+                        Actor spouse = ruler.lover;
+                        if (spouse.data == null || spouse.isRekt() || !spouse.isAdult() || spouse.lover != ruler ||
+                            World.world.units.get(spouse.id) != spouse)
                         {
-                            if (ruler.clan != null) baby.setClan(ruler.clan);
-                            if (k.capital != null) baby.joinCity(k.capital);
-                            baby.setKingdom(k);
-                            _prestige += 50;
-                            _stress = Mathf.Clamp(_stress - 15, 0, 100);
-                            _cdHeirYear = y;
-                            SyncStatsToActor(ruler);
-                            AddChronicle(CK3InstitutionSystem.L("皇室喜得贵子：" + baby.getName() + " 诞生，国本稳固！",
-                                "Royal Heir Born: " + baby.getName() + " secures the dynasty!"));
-                            ShowToast(CK3InstitutionSystem.L("喜得皇嗣：" + baby.getName(), "Heir Born: " + baby.getName()));
+                            ShowToast(CK3InstitutionSystem.L("配偶已变更或不在世，未计冷却。", "The marriage is no longer valid. No cooldown applied."));
+                            return false;
                         }
+                        City capital = k.capital;
+                        if (capital != null && (capital.isRekt() || !capital.isAlive() || capital.kingdom != k)) capital = null;
+                        WorldTile birthTile = ruler.current_tile ?? capital?.getTile();
+                        Actor baby = birthTile == null ? null :
+                            BabyMaker.makeBaby(ruler, spouse, ActorSex.None, false, 0, birthTile, true, true);
+                        if (baby == null)
+                        {
+                            ShowToast(CK3InstitutionSystem.L("此次未得子嗣，未计冷却。", "No child was born. No cooldown applied."));
+                            return false;
+                        }
+                        if (ruler.clan != null) baby.setClan(ruler.clan);
+                        if (capital != null) baby.joinCity(capital);
+                        baby.setKingdom(k);
+                        _prestige += 50;
+                        _stress = Mathf.Clamp(_stress - 15, 0, 100);
+                        AddChronicle(CK3InstitutionSystem.L("皇室添丁：" + baby.getName() + " 诞生。",
+                            "A royal child was born, " + baby.getName() + "."));
+                        ShowToast(CK3InstitutionSystem.L("皇室添丁：" + baby.getName(), "Royal birth: " + baby.getName()));
                     }
                     break;
                 }
                 case 4: // 招募禁卫近卫 (Muster Royal Guards)
                 {
-                    int cost = 50;
-                    if (ruler == null || gold < cost) { ShowToast(CK3InstitutionSystem.L("金币不足（需 50 金）", "Need 50 Gold")); return false; }
-                    City cap = k.capital;
-                    if (cap == null || cap.isRekt()) { ShowToast(CK3InstitutionSystem.L("王国暂无首都", "No capital city")); return false; }
-                    WorldTile spawnTile = cap.getTile();
-                    if (spawnTile == null) return false;
-
-                    if (ruler != null) ruler.spendMoney(cost);
-                    Army army = EnsureCityArmy(cap, ruler, spawnTile);
-                    int spawned = 0;
-                    string raceId = (ruler != null && ruler.asset != null) ? ruler.asset.id : "human";
-                    Subspecies sub = ruler != null ? ruler.subspecies : null;
-
-                    for (int i = 0; i < 12; i++)
+                    City city = k.capital;
+                    if (!TryMuster(k, ruler, city, city?.id ?? 0, 12, 50, out _, out string result))
                     {
-                        Actor guard = World.world.units.spawnNewUnit(raceId, spawnTile, false, false, 6f, sub, false, true);
-                        if (guard == null) continue;
-                        guard.setKingdom(k);
-                        guard.joinCity(cap);
-                        guard.setProfession(UnitProfession.Warrior, true);
-                        if (army != null) guard.setArmy(army);
-                        if (i < 4) guard.addTrait("veteran", false);
-                        spawned++;
+                        ShowToast(result);
+                        return false;
                     }
-                    if (_rulerLeadsArmy && army != null && ruler != null && ruler.isAlive())
-                    {
-                        army.setCaptain(ruler, false);
-                    }
-                    if (army != null) _selectedArmyId = army.id;
-                    _cdGuardYear = y;
-                    SyncStatsToActor(ruler);
-                    AddChronicle(CK3InstitutionSystem.L("于首都招募 " + spawned + " 名精锐禁卫编入中军。",
-                        "Mustered " + spawned + " elite Royal Guards at the capital."));
-                    ShowToast(CK3InstitutionSystem.L("招募禁卫完成：+" + spawned + " 精兵并已选中中军！",
-                        "Mustered +" + spawned + " Royal Guards (Army Selected!)"));
+                    _selectedArmyId = city.army.id;
+                    if (_rulerLeadsArmy) city.army.setCaptain(ruler, false);
+                    AddChronicle(result);
+                    ShowToast(result);
                     break;
                 }
                 case 5: // 颁布王室法典 (Royal Decree)
                 {
                     int costPrestige = 120;
                     if (_prestige < costPrestige) { ShowToast(CK3InstitutionSystem.L("威望不足（需 120 威望）", "Need 120 Prestige")); return false; }
-                    _prestige -= costPrestige;
                     KingdomInstitution info = CK3InstitutionSystem.GetInfo(k);
                     if (info != null && info.CrownAuth < 3)
                     {
-                        CK3InstitutionSystem.GodSetCrownAuthority(k, info.CrownAuth + 1);
+                        int target = info.CrownAuth + 1;
+                        CK3InstitutionSystem.GodSetCrownAuthority(k, target);
+                        if (info.CrownAuth != target)
+                        {
+                            ShowToast(CK3InstitutionSystem.L("王权未能提升，未耗威望。", "Crown authority was unchanged. No prestige spent."));
+                            return false;
+                        }
                         AddChronicle(CK3InstitutionSystem.L("颁布王室新典：王权提升至 Lv." + (info.CrownAuth) + "！",
                             "Enacted Royal Decree: Crown Authority raised to Lv." + (info.CrownAuth) + "!"));
                         ShowToast(CK3InstitutionSystem.L("王室法典生效：王权提升！", "Royal Decree: Crown Authority Raised!"));
                     }
                     else
                     {
-                        AdjustRealmMandate(k, 18);
-                        AddChronicle(CK3InstitutionSystem.L("颁布盛世法典：天命大增 +18！", "Enacted Imperial Code: Mandate +18!"));
-                        ShowToast(CK3InstitutionSystem.L("盛世法典生效：天命 +18！", "Imperial Code: Mandate +18!"));
+                        int gain = CK3UrgentDecision.AdjustMandate(k, 18);
+                        if (gain <= 0)
+                        {
+                            ShowToast(CK3InstitutionSystem.L("天命已满，未耗威望。", "Mandate is at its limit. No prestige spent."));
+                            return false;
+                        }
+                        string result = CK3InstitutionSystem.L("盛世法典 · 天命 +" + gain, "Imperial Code · Mandate +" + gain);
+                        AddChronicle(result);
+                        ShowToast(result);
                     }
-                    _cdDecreeYear = y;
-                    SyncStatsToActor(ruler);
+                    _prestige -= costPrestige;
                     break;
                 }
             }
 
+            _prestige = Mathf.Clamp(_prestige, 0, 99999);
+            k.data.set(DecisionDates[decisionId], y);
+            SyncStatsToActor(ruler);
             SaveToMapStats();
             return true;
         }
@@ -1364,11 +1553,20 @@ namespace CK3TabletopMod
         public static int RallyAllArmies()
         {
             Kingdom k = GetPlayerKingdom();
-            if (k == null || k.capital == null || k.capital.isRekt()) return 0;
+            Actor ruler = GetPlayerRuler();
+            if (_acting || !CurrentLord(k, ruler) || k.capital == null || k.capital.isRekt()) return 0;
+            _acting = true;
+            try { return RallyAllArmies(k, ruler); }
+            finally { _acting = false; }
+        }
+
+        private static int RallyAllArmies(Kingdom k, Actor ruler)
+        {
             WorldTile rallyTile = k.capital.getTile();
             if (rallyTile == null) return 0;
 
             int rallied = 0;
+            bool hasArmy = false;
             long firstArmyId = -1;
             List<City> cities = k.cities;
             if (cities != null)
@@ -1376,7 +1574,8 @@ namespace CK3TabletopMod
                 for (int i = 0; i < cities.Count; i++)
                 {
                     City c = cities[i];
-                    if (c == null || c.isRekt()) continue;
+                    if (c == null || c.isRekt() || !c.isAlive() || c.kingdom != k ||
+                        World.world.cities == null || World.world.cities.get(c.id) != c) continue;
                     Army a = c.army;
                     if (a == null || !a.isAlive())
                     {
@@ -1391,42 +1590,30 @@ namespace CK3TabletopMod
                             }
                         }
                     }
-                    if (a != null && a.isAlive() && a.units != null && a.units.Count > 0)
+                    if (OwnArmy(k, c, a) && HasAssignedSoldier(c, a))
                     {
+                        hasArmy = true;
+                        if (!IssueMarchOrder(a.id, rallyTile, silent: true)) continue;
                         if (firstArmyId < 0) firstArmyId = a.id;
-                        IssueMarchOrder(a.id, rallyTile, silent: true);
                         rallied++;
                     }
                 }
             }
 
-            // If no standing armies exist yet (e.g. Year 1 bookmark start), raise a starter Royal Levy at the capital immediately!
-            if (rallied == 0 && k.capital != null && !k.capital.isRekt())
+            // Keep the free opening levy for unarmed realms, drawing its
+            // soldiers and first captain from the actual capital population.
+            if (!hasArmy)
             {
-                Actor ruler = GetPlayerRuler();
-                Army levy = EnsureCityArmy(k.capital, ruler, rallyTile);
-                if (levy != null && levy.isAlive())
+                City capital = k.capital;
+                if (!TryMuster(k, ruler, capital, capital.id, 10, 0, out _, out string result))
                 {
-                    int currentSize = levy.units != null ? levy.units.Count : 0;
-                    int need = Mathf.Max(0, 10 - currentSize);
-                    string raceId = (ruler != null && ruler.asset != null) ? ruler.asset.id : "human";
-                    Subspecies sub = ruler != null ? ruler.subspecies : null;
-                    for (int i = 0; i < need; i++)
-                    {
-                        Actor u = World.world.units.spawnNewUnit(raceId, rallyTile, false, false, 6f, sub, false, true);
-                        if (u == null) continue;
-                        u.setKingdom(k);
-                        u.joinCity(k.capital);
-                        u.setProfession(UnitProfession.Warrior, true);
-                        u.setArmy(levy);
-                    }
-                    if (_rulerLeadsArmy && ruler != null && ruler.isAlive())
-                    {
-                        levy.setCaptain(ruler, false);
-                    }
-                    firstArmyId = levy.id;
-                    rallied = 1;
+                    ShowToast(result);
+                    return 0;
                 }
+                _selectedArmyId = capital.army.id;
+                if (_rulerLeadsArmy) capital.army.setCaptain(ruler, false);
+                ShowToast(result);
+                return 1;
             }
 
             if (firstArmyId > 0) _selectedArmyId = firstArmyId;
@@ -1437,8 +1624,7 @@ namespace CK3TabletopMod
             }
             else
             {
-                ShowToast(CK3InstitutionSystem.L("尚无可集结军团，可先点击「招募禁卫」！",
-                    "No armies ready — click 'Muster Guards' first!"));
+                ShowToast(CK3InstitutionSystem.L("已有军团，但当前无法集结。", "Your existing armies could not rally."));
             }
             return rallied;
         }
@@ -1650,33 +1836,36 @@ namespace CK3TabletopMod
 
         private static void TriggerContextualEvent(Kingdom k, Actor ruler)
         {
+            if (!CurrentLord(k, ruler) || ActiveEvent != null || ActiveSuccessionCard != null) return;
             bool atWar = k.hasEnemies();
-            KingdomInstitution info = CK3InstitutionSystem.GetInfo(k);
-            int mandate = info != null ? info.Mandate : 70;
-            bool isCold = CK3EraAtmosphereController.Instance != null && CK3EraAtmosphereController.Instance.SnowAmount > 0.35f;
-
-            // Weighted contextual pool (0..15)
-            List<int> pool = new List<int>(16);
-            for (int i = 0; i < 16; i++)
+            bool cold = CK3EraAtmosphereController.Instance != null && CK3EraAtmosphereController.Instance.SnowAmount > 0.35f;
+            bool boats = k.countBoats() > 0;
+            bool canRecruit = k.capital?.data != null && CanMuster(k, k.capital, k.capital.id, out _);
+            int mandate = CK3UrgentDecision.Mandate(k);
+            var pool = new List<int>(24);
+            for (int i = 0; i < CK3LordEventRules.Count; i++)
             {
-                if (i == _lastEventId) continue;
-                pool.Add(i);
+                int weight = CK3LordEventRules.Weight(i, _lastEventId, atWar, cold, boats, canRecruit, _stress, mandate);
+                for (int j = 0; j < weight; j++) pool.Add(i);
             }
-            if (atWar) { pool.Add(0); pool.Add(1); pool.Add(12); }
-            if (_stress >= 55) { pool.Add(2); pool.Add(13); }
-            if (mandate < 55) { pool.Add(3); pool.Add(10); }
-            if (isCold) { pool.Add(8); pool.Add(8); }
-
-            int picked = pool[UnityEngine.Random.Range(0, pool.Count)];
-            _lastEventId = picked;
-            ActiveEvent = BuildNarrativeEvent(picked, k, ruler);
+            if (pool.Count == 0) return;
+            _lastEventId = pool[UnityEngine.Random.Range(0, pool.Count)];
+            ActiveEvent = BuildNarrativeEvent(_lastEventId, k, ruler);
         }
 
         private static LordNarrativeEvent BuildNarrativeEvent(int id, Kingdom k, Actor ruler)
         {
+            if (id < 0 || id >= CK3LordEventRules.Count || k == null || ruler == null) return null;
             string rName = k.name;
-            string kingName = ruler != null ? ruler.getName() : rName;
-            LordNarrativeEvent ev = new LordNarrativeEvent { EventId = id };
+            string kingName = ruler.getName() ?? rName;
+            City capital = CK3LordEventRules.NeedsCapital(id) ? k.capital : null;
+            var ev = new LordNarrativeEvent
+            {
+                EventId = id,
+                IssuedYear = Date.getCurrentYear(),
+                CapitalId = capital != null && capital.data != null ? capital.id : 0,
+                RecruitingCapital = capital
+            };
 
             switch (id)
             {
@@ -1684,206 +1873,287 @@ namespace CK3TabletopMod
                     ev.TitleZh = "军前请战·边关急报"; ev.TitleEn = "War Council at the Frontier";
                     ev.BodyZh = rName + " 战云密布，先锋大将入帐请命：愿率死士夜袭敌营，或加固壁垒以待援军。";
                     ev.BodyEn = "Your vanguard commander asks permission for a daring night raid or a disciplined fortification.";
-                    AddChoice(ev, "批复奇袭（威望+60，压力+10）", "Approve night raid (+60 Prestige, +10 Stress)", "铁血军威", "Bold",
-                        (kg, ac) => { _prestige += 60; _stress = Mathf.Clamp(_stress + 10, 0, 100); if (ac != null) ac.addTrait("brave", false); });
-                    AddChoice(ev, "稳扎稳打（金币-20，天命+8）", "Fortify lines (-20 Gold, +8 Mandate)", "稳健用兵", "Cautious",
-                        (kg, ac) => { AdjustRealmMandate(kg, 8); }, 20);
+                    AddChoice(ev, "准许夜袭", "Authorize the raid");
+                    AddChoice(ev, "拨银加固壁垒", "Fortify the camp");
                     break;
                 case 1:
                     ev.TitleZh = "凯旋献俘·论功行赏"; ev.TitleEn = "Triumphal Spoils";
                     ev.BodyZh = "前线捷报频传，缴获大批甲胄粮草。群臣期盼 " + kingName + " 颁旨定夺战利品归属。";
                     ev.BodyEn = "Captured war spoils arrive at court. How shall you distribute the triumph?";
-                    AddChoice(ev, "尽数赏赐三军（威望+80，天命+6）", "Reward the troops (+80 Prestige, +6 Mandate)", "军心振奋", "Generous",
-                        (kg, ac) => { _prestige += 80; AdjustRealmMandate(kg, 6); });
-                    AddChoice(ev, "充入内库充盈国用（金币+75，压力-5）", "Fill the royal treasury (+75 Gold, -5 Stress)", "充实国库", "Pragmatic",
-                        (kg, ac) => { if (ac != null) ac.addMoney(75); _stress = Mathf.Clamp(_stress - 5, 0, 100); });
+                    AddChoice(ev, "论功赏军", "Reward the troops");
+                    AddChoice(ev, "收归内库", "Replenish the treasury");
                     break;
                 case 2:
                     ev.TitleZh = "夜阑忧国·心神俱疲"; ev.TitleEn = "Sleepless Nights of Rule";
                     ev.BodyZh = "案牍堆积如山，烛火摇曳。近侍见 " + kingName + " 眉头紧锁，劝请暂歇朝政。";
                     ev.BodyEn = "Stacks of decrees weigh heavily on your mind as the palace candles burn low.";
-                    AddChoice(ev, "微服游园听琴（金币-25，压力-30）", "Stroll incognito (-25 Gold, -30 Stress)", "舒缓心神", "Relax",
-                        (kg, ac) => { _stress = Mathf.Clamp(_stress - 30, 0, 100); }, 25);
-                    AddChoice(ev, "秉烛批阅不辍（威望+45，压力+14）", "Work through the night (+45 Prestige, +14 Stress)", "勤政爱民", "Diligent",
-                        (kg, ac) => { _prestige += 45; _stress = Mathf.Clamp(_stress + 14, 0, 100); AdjustRealmMandate(kg, 5); });
+                    AddChoice(ev, "微服游园听琴", "Rest in the gardens");
+                    AddChoice(ev, "秉烛批阅奏章", "Work through the night");
                     break;
                 case 3:
-                    ev.TitleZh = "藩镇上表·暗流涌动"; ev.TitleEn = "Murmurs Among the Magnates";
-                    ev.BodyZh = "数位边郡封臣联名上书，借口岁赋繁重请求减免军役。朝堂气氛顿显紧张。";
+                    ev.TitleZh = "边郡上书·暗流涌动"; ev.TitleEn = "Murmurs Among the Magnates";
+                    ev.BodyZh = "乡绅联名上书，称岁赋繁重，请朝廷出资分担军役。朝堂一时争论不休。";
                     ev.BodyEn = "Several provincial magnates petition for lighter levies, testing your authority.";
-                    AddChoice(ev, "恩威并施安抚地方（金币-45，天命+12）", "Grant tax relief (-45 Gold, +12 Mandate)", "怀柔安邦", "Appease",
-                        (kg, ac) => { AdjustRealmMandate(kg, 12); }, 45);
-                    AddChoice(ev, "严词申斥震慑百官（威望+70，压力+12）", "Rebuke them firmly (+70 Prestige, +12 Stress)", "彰显王威", "Firm",
-                        (kg, ac) => { _prestige += 70; _stress = Mathf.Clamp(_stress + 12, 0, 100); });
+                    AddChoice(ev, "拨款安抚边郡", "Relieve the provinces");
+                    AddChoice(ev, "严词驳回", "Rebuke the petitioners");
                     break;
                 case 4:
                     ev.TitleZh = "丝路商团·异域贡宝"; ev.TitleEn = "Caravan from Distant Realms";
                     ev.BodyZh = "一支满载香料、锦缎与奇书的远方商队抵达 " + rName + " 首都，请求特许通商。";
                     ev.BodyEn = "A wealthy merchant caravan carrying silks and rare manuscripts seeks a royal charter.";
-                    AddChoice(ev, "赐予通关文牒征商税（金币+90）", "Grant charter & tax (+90 Gold)", "商路繁荣", "Trade",
-                        (kg, ac) => { if (ac != null) ac.addMoney(90); });
-                    AddChoice(ev, "重金购藏异域典籍（金币-30，威望+65，压力-10）", "Buy rare manuscripts (-30 Gold, +65 Prestige)", "礼贤尚学", "Scholar",
-                        (kg, ac) => { if (ac != null) { ac.addTrait("wise", false); } _prestige += 65; _stress = Mathf.Clamp(_stress - 10, 0, 100); }, 30);
+                    AddChoice(ev, "收税发给通关文牒", "Tax the caravan");
+                    AddChoice(ev, "购藏异域典籍", "Buy rare manuscripts");
                     break;
                 case 5:
                     ev.TitleZh = "开科取士·寒门英才"; ev.TitleEn = "A Brilliant Scholar at Court";
                     ev.BodyZh = "殿试中一位寒门士子策论针砭时弊、条理分明，令主考官惊叹不已。";
                     ev.BodyEn = "A common-born scholar dazzles the court examiners with visionary statecraft.";
-                    AddChoice(ev, "破格提拔入中枢（天命+10，威望+40）", "Appoint to the high council (+10 Mandate, +40 Prestige)", "唯才是举", "Merit",
-                        (kg, ac) => { AdjustRealmMandate(kg, 10); _prestige += 40; });
-                    AddChoice(ev, "派往州郡督查税赋（金币+65）", "Send to audit provincial taxes (+65 Gold)", "开源节流", "Tax",
-                        (kg, ac) => { if (ac != null) ac.addMoney(65); });
+                    AddChoice(ev, "赐座中枢议政", "Hear the scholar's advice");
+                    AddChoice(ev, "派往州郡查账", "Audit provincial taxes");
                     break;
                 case 6:
                     ev.TitleZh = "五谷丰登·祥瑞呈献"; ev.TitleEn = "Bountiful Harvest";
                     ev.BodyZh = "今年风调雨顺，田畴金浪翻涌，地方官献上嘉禾称颂圣明。";
                     ev.BodyEn = "Golden fields yield an extraordinary harvest across your provinces.";
-                    AddChoice(ev, "开仓减赋与民同乐（天命+12，压力-12）", "Lower taxes & celebrate (+12 Mandate, -12 Stress)", "仁德之君", "Benevolent",
-                        (kg, ac) => { AdjustRealmMandate(kg, 12); _stress = Mathf.Clamp(_stress - 12, 0, 100); });
-                    AddChoice(ev, "广积军粮充实武库（金币+80，威望+25）", "Stockpile grain & coin (+80 Gold, +25 Prestige)", "居安思危", "Store",
-                        (kg, ac) => { if (ac != null) ac.addMoney(80); _prestige += 25; });
+                    AddChoice(ev, "开仓与民同乐", "Share the harvest");
+                    AddChoice(ev, "变卖贡粮充实私库", "Sell the grain tribute");
                     break;
                 case 7:
                     ev.TitleZh = "宫廷刺客·暗影袭来"; ev.TitleEn = "Shadow in the Corridor";
                     ev.BodyZh = "深夜长廊寒光一闪，幸得贴身护卫舍命格挡，擒获一名来历不明的刺客！";
                     ev.BodyEn = "Your bodyguard intercepts a blade in the dark and captures the assassin alive.";
-                    AddChoice(ev, "严审幕后主使（威望+55，压力+10）", "Interrogate ruthlessly (+55 Prestige, +10 Stress)", "明察暗访", "Intrigue",
-                        (kg, ac) => { _prestige += 55; _stress = Mathf.Clamp(_stress + 10, 0, 100); });
-                    AddChoice(ev, "重赏护卫增设禁军（金币-35，压力-12）", "Reward guard & reinforce security (-35 Gold, -12 Stress)", "固若金汤", "Guard",
-                        (kg, ac) => { _stress = Mathf.Clamp(_stress - 12, 0, 100); }, 35);
+                    AddChoice(ev, "严审幕后主使", "Interrogate the assassin");
+                    AddChoice(ev, "重赏护卫", "Reward the bodyguard");
                     break;
                 case 8:
                     ev.TitleZh = "大雪封道·赈灾济民"; ev.TitleEn = "Bitter Winter Relief";
                     ev.BodyZh = "严寒席卷北境，山道积雪没膝，饥民聚集城门祈求朝廷开仓施粥。";
                     ev.BodyEn = "Heavy blizzards bury the northern roads as hungry villagers gather at the gates.";
-                    AddChoice(ev, "倾囊赈济活民无数（金币-50，天命+16，威望+50）", "Open the granaries (-50 Gold, +16 Mandate)", "仁政归心", "Mercy",
-                        (kg, ac) => { AdjustRealmMandate(kg, 16); _prestige += 50; }, 50);
-                    AddChoice(ev, "命地方豪绅自行募捐（威望-20，金币+20）", "Let local lords handle it (-20 Prestige, +20 Gold)", "节省内库", "Frugal",
-                        (kg, ac) => { _prestige = Mathf.Max(0, _prestige - 20); if (ac != null) ac.addMoney(20); });
+                    AddChoice(ev, "运粮赈济灾民", "Deliver winter relief");
+                    AddChoice(ev, "请乡绅筹资", "Seek local support");
                     break;
                 case 9:
                     ev.TitleZh = "能工巧匠·神兵铸成"; ev.TitleEn = "Masterwork Armory";
-                    ev.BodyZh = "将作监大匠耗时三载，为 " + kingName + " 锻出一副精工明光铠与百炼宝剑。";
-                    ev.BodyEn = "Your master smiths unveil a magnificent suit of ceremonial armor and a fine blade.";
-                    AddChoice(ev, "重赏工匠亲佩宝剑（金币-35，威望+90）", "Reward smiths & wear it (-35 Gold, +90 Prestige)", "君临天下", "Glory",
-                        (kg, ac) => { if (ac != null) { ac.setHealth(ac.getMaxHealth()); } _prestige += 90; }, 35);
-                    AddChoice(ev, "推广工艺武装禁卫（金币-45，首都+6精兵）", "Equip elite guards (-45 Gold, +6 Warriors)", "强军利器", "Army",
-                        (kg, ac) => { SpawnBonusGuards(kg, ac, 6); }, 45);
+                    ev.BodyZh = "将作监大匠耗时三载，为 " + kingName + " 制成一副新铠。御医请君主趁试甲之际疗养旧伤，军官却盼着用这笔钱整训守军。";
+                    ev.BodyEn = "The smiths present new armor. Your physician urges rest while the officers ask to outfit fresh recruits.";
+                    AddChoice(ev, "重赏工匠，疗养旧伤", "Reward the smith and recover");
+                    AddChoice(ev, "制甲征募都城守军", "Equip new city guards");
                     break;
                 case 10:
                     ev.TitleZh = "太史观星·天象示警"; ev.TitleEn = "Portents in the Heavens";
                     ev.BodyZh = "彗星划破夜空，民间议论纷纷。太史令入宫奏报，请圣裁应对之策。";
                     ev.BodyEn = "A bright comet streaks across the night sky, stirring whispers across the realm.";
-                    AddChoice(ev, "登坛祭天颁罪己安民诏（金币-30，天命+14）", "Hold grand rites (-30 Gold, +14 Mandate)", "敬天法祖", "Rites",
-                        (kg, ac) => { AdjustRealmMandate(kg, 14); }, 30);
-                    AddChoice(ev, "斥为无稽宣扬圣德（威望+55，压力-8）", "Dismiss superstition (+55 Prestige, -8 Stress)", "理性自信", "Rational",
-                        (kg, ac) => { _prestige += 55; _stress = Mathf.Clamp(_stress - 8, 0, 100); });
+                    AddChoice(ev, "登坛祭天安民", "Hold public rites");
+                    AddChoice(ev, "驳斥灾异之说", "Dismiss the omen");
                     break;
                 case 11:
                     ev.TitleZh = "番邦使节·朝觐献马"; ev.TitleEn = "Foreign Envoys at Court";
                     ev.BodyZh = "远邦使团携骏马珍禽入觐，盛赞 " + rName + " 声教远播，愿永结修好。";
                     ev.BodyEn = "Envoys from a distant land bring fine steeds and praise your realm's splendor.";
-                    AddChoice(ev, "隆礼厚赐扬国威（金币-30，威望+85，天命+6）", "Lavish banquet (-30 Gold, +85 Prestige)", "万邦来朝", "Splendor",
-                        (kg, ac) => { _prestige += 85; AdjustRealmMandate(kg, 6); }, 30);
-                    AddChoice(ev, "收受贡礼简化仪节（金币+50，威望+20）", "Accept gifts modestly (+50 Gold, +20 Prestige)", "务实外交", "Modest",
-                        (kg, ac) => { if (ac != null) ac.addMoney(50); _prestige += 20; });
+                    AddChoice(ev, "设宴回礼", "Receive the envoys in state");
+                    AddChoice(ev, "收礼从简", "Accept the gifts simply");
                     break;
                 case 12:
-                    ev.TitleZh = "猛将投效·请缨出征"; ev.TitleEn = "A Renowned Captain Offers Service";
-                    ev.BodyZh = "一位久经沙场的名将携麾下亲兵前来投奔，愿为 " + rName + " 冲锋陷阵！";
-                    ev.BodyEn = "A seasoned mercenary captain and his retainers swear fealty to your banner.";
-                    AddChoice(ev, "高薪厚禄纳入麾下（金币-45，首都+8老兵）", "Hire the warband (-45 Gold, +8 Veterans)", "如虎添翼", "Recruit",
-                        (kg, ac) => { SpawnBonusGuards(kg, ac, 8); }, 45);
-                    AddChoice(ev, "礼送出境以防尾大不掉（威望+30，天命+5）", "Politely decline (+30 Prestige, +5 Mandate)", "防微杜渐", "Safe",
-                        (kg, ac) => { _prestige += 30; AdjustRealmMandate(kg, 5); });
+                    ev.TitleZh = "猛将投效·校场点兵"; ev.TitleEn = "A Renowned Captain Offers Service";
+                    ev.BodyZh = "一位久经沙场的名将前来投效，愿为 " + rName + " 在都城招募并教练新兵。";
+                    ev.BodyEn = "A seasoned captain offers to recruit and train residents of the capital.";
+                    AddChoice(ev, "请名将教练都城新兵", "Commission a drillmaster");
+                    AddChoice(ev, "礼送离境", "Politely decline");
                     break;
                 case 13:
                     ev.TitleZh = "名医入宫·养生良方"; ev.TitleEn = "Court Physician's Tonic";
                     ev.BodyZh = "御医采得深山灵药，进献安神延年汤剂，可驱疲惫、固元气。";
                     ev.BodyEn = "Your court physician brews a rare restorative tonic for your health and spirit.";
-                    AddChoice(ev, "欣然服药静养数日（金币-25，压力-28，回满生命）", "Drink the tonic (-25 Gold, -28 Stress, Full HP)", "延年益寿", "Heal",
-                        (kg, ac) => { if (ac != null) { ac.setHealth(ac.getMaxHealth()); } _stress = Mathf.Clamp(_stress - 28, 0, 100); }, 25);
-                    AddChoice(ev, "赐予军中伤员（威望+55，天命+6）", "Share with wounded soldiers (+55 Prestige, +6 Mandate)", "爱兵如子", "Noble",
-                        (kg, ac) => { _prestige += 55; AdjustRealmMandate(kg, 6); });
+                    AddChoice(ev, "服药静养", "Take the tonic");
+                    AddChoice(ev, "赐药军中", "Share the medicine");
                     break;
                 case 14:
                     ev.TitleZh = "修撰国史·铭刻功业"; ev.TitleEn = "Commissioning the Royal Chronicle";
                     ev.BodyZh = "翰林学士奏请修撰本朝实录，将 " + kingName + " 的丰功伟绩传颂千秋。";
                     ev.BodyEn = "Court chroniclers propose compiling an illuminated chronicle of your dynasty.";
-                    AddChoice(ev, "拨款精印传世典籍（金币-45，威望+110）", "Fund illuminated chronicle (-45 Gold, +110 Prestige)", "青史留名", "Legacy",
-                        (kg, ac) => { _prestige += 110; }, 45);
-                    AddChoice(ev, "据实直书不尚虚华（天命+10，压力-10）", "Order a plain, honest record (+10 Mandate, -10 Stress)", "实事求是", "Honest",
-                        (kg, ac) => { AdjustRealmMandate(kg, 10); _stress = Mathf.Clamp(_stress - 10, 0, 100); });
+                    AddChoice(ev, "拨款精印实录", "Fund a fine edition");
+                    AddChoice(ev, "据实直书", "Order a plain account");
                     break;
-                default:
+                case 15:
                     ev.TitleZh = "海港兴商·宝船启航"; ev.TitleEn = "Maritime Trade Venture";
-                    ev.BodyZh = "沿海大港商贾云集，提议由朝廷出资合建远洋商队，往来四海牟取厚利。";
-                    ev.BodyEn = "Coastal merchants invite the crown to co-sponsor a grand maritime voyage.";
-                    AddChoice(ev, "入股出海博取厚利（金币+110，压力+8）", "Sponsor the fleet (+110 Gold, +8 Stress)", "财源滚滚", "Venture",
-                        (kg, ac) => { if (ac != null) ac.addMoney(110); _stress = Mathf.Clamp(_stress + 8, 0, 100); });
-                    AddChoice(ev, "征收常关稳健经营（金币+55，威望+30）", "Levy steady port duties (+55 Gold, +30 Prestige)", "稳健进益", "Steady",
-                        (kg, ac) => { if (ac != null) ac.addMoney(55); _prestige += 30; });
+                    ev.BodyZh = "沿海大港商贾云集，提议由朝廷准许商船结队远航，与王室分享收益。";
+                    ev.BodyEn = "Coastal merchants invite the crown to share in the proceeds of a grand voyage.";
+                    AddChoice(ev, "准商船远航分利", "Share the voyage proceeds");
+                    AddChoice(ev, "按例征收关税", "Collect port duties");
                     break;
             }
+            UpdateRecruitmentQuote(ev);
             return ev;
         }
 
-        private static void AddChoice(LordNarrativeEvent ev, string lZh, string lEn, string hZh, string hEn, Action<Kingdom, Actor> apply, int goldCost = 0)
+        private static void UpdateRecruitmentQuote(LordNarrativeEvent ev)
         {
+            if (!CK3LordEventRules.NeedsCapital(ev.EventId)) return;
+            City city = ev.RecruitingCapital;
+            bool exists = city != null && city.data != null && city.isAlive() && !city.isRekt() && city.id == ev.CapitalId;
+            foreach (LordEventChoice option in ev.Choices)
+            {
+                int count = option.Terms.Recruits;
+                if (count <= 0) continue;
+                string target = exists ? city.name : null;
+                option.HintZh = Describe(option.Terms, true) + (exists ?
+                    " · 限原都城 " + target + "，至多募兵 " + count + " 人" : " · 原都城已失，无法募兵");
+                option.HintEn = Describe(option.Terms, false) + (exists ?
+                    " · Enlist up to " + count + " at " + target + " only" : " · Original capital unavailable");
+            }
+        }
+
+        private static void AddChoice(LordNarrativeEvent ev, string zh, string en)
+        {
+            int index = ev.Choices.Count;
+            LordEventEffect terms = CK3LordEventRules.Offer(ev.EventId, index);
             ev.Choices.Add(new LordEventChoice
             {
-                LabelZh = lZh,
-                LabelEn = lEn,
-                HintZh = hZh,
-                HintEn = hEn,
-                GoldCost = goldCost,
-                Apply = apply
+                LabelZh = zh,
+                LabelEn = en,
+                HintZh = Describe(terms, true),
+                HintEn = Describe(terms, false),
+                GoldCost = terms.Cost,
+                Terms = terms,
+                // Preserve the old delegate surface without exposing a second
+                // way to bypass eligibility checks or collect the same award.
+                Apply = (k, ruler) =>
+                {
+                    if (CurrentLord(k, ruler)) TryResolveEventChoice(ev, index, out _);
+                }
             });
+        }
+
+        private static string Describe(LordEventEffect terms, bool zh, LordEventDelta? actual = null, bool trait = false)
+        {
+            var parts = new List<string>(5);
+            bool preview = !actual.HasValue;
+            int gold = actual?.Gold ?? terms.Gold;
+            if (gold < 0) parts.Add(zh ? "支出 " + (-gold) + " 金" : "Cost " + (-gold) + " gold");
+            else if (gold > 0) parts.Add(zh ? (preview ? "至多入库 " : "入库 ") + gold + " 金" :
+                (preview ? "Up to +" : "+") + gold + " gold");
+
+            string cap = preview ? (zh ? "至多 " : "up to ") : string.Empty;
+            AddChange(parts, zh ? "威望" : "Prestige", actual?.Prestige ?? terms.Prestige, cap);
+            AddChange(parts, zh ? "天命" : "Mandate", actual?.Mandate ?? terms.Mandate, cap);
+            AddChange(parts, zh ? "压力" : "Stress", actual?.Stress ?? terms.Stress, cap);
+            if (terms.Heal && preview) parts.Add(zh ? "恢复全部生命" : "Restore health");
+            if (actual?.Health > 0) AddChange(parts, zh ? "生命" : "Health", actual.Value.Health, string.Empty);
+            if (terms.Trait != null && (preview || trait))
+            {
+                string name = terms.Trait == "brave" ? (zh ? "勇敢" : "Brave") :
+                    terms.Trait == "strong" ? (zh ? "强壮" : "Strong") : (zh ? "睿智" : "Wise");
+                parts.Add(zh ? (preview ? "可获" : "获得") + name : (preview ? "May gain " : "Gained ") + name);
+            }
+            return string.Join(" · ", parts);
+        }
+
+        private static void AddChange(List<string> parts, string name, int value, string cap)
+        {
+            if (value != 0) parts.Add(name + " " + cap + (value > 0 ? "+" : "−") + Math.Abs(value));
         }
 
         // =====================================================================
         // Helpers & .wbox Persistence
         // =====================================================================
 
-        private static void SpawnBonusGuards(Kingdom k, Actor ruler, int count)
+        private static bool OwnArmy(Kingdom k, City city, Army army)
         {
-            if (k == null || k.capital == null || k.capital.isRekt()) return;
-            WorldTile t = k.capital.getTile();
-            if (t == null) return;
-            Army army = EnsureCityArmy(k.capital, ruler, t);
-            string raceId = (ruler != null && ruler.asset != null) ? ruler.asset.id : "human";
-            Subspecies sub = ruler != null ? ruler.subspecies : null;
-            for (int i = 0; i < count; i++)
-            {
-                Actor u = World.world.units.spawnNewUnit(raceId, t, false, false, 6f, sub, false, true);
-                if (u == null) continue;
-                u.setKingdom(k);
-                u.joinCity(k.capital);
-                u.setProfession(UnitProfession.Warrior, true);
-                if (army != null) u.setArmy(army);
-            }
+            return army != null && army.isAlive() && !army.isRekt() && army.getCity() == city &&
+                army.getKingdom() == k && World.world.armies != null && World.world.armies.get(army.id) == army;
         }
 
-        private static Army EnsureCityArmy(City city, Actor fallbackLeader, WorldTile spawnTile)
+        private static bool HasAssignedSoldier(City city, Army army)
         {
-            if (city.army != null && city.army.isAlive()) return city.army;
-            Actor lead = FindWarriorInCity(city);
-            if (lead == null)
+            // Actor.setArmy marks army.units dirty until the manager's next
+            // update. A second click while paused must not raise another levy.
+            if (city.units == null) return false;
+            foreach (Actor actor in city.units)
+                if (actor != null && actor.army == army && actor.city == city && actor.kingdom == city.kingdom &&
+                    actor.isAlive() && !actor.isRekt() && actor.isWarrior() && World.world.units.get(actor.id) == actor)
+                    return true;
+            return false;
+        }
+
+        private static bool CanMuster(Kingdom k, City city, long id, out string reason)
+        {
+            if (city == null || city.data == null || city.id != id || k.capital != city || city.kingdom != k ||
+                !city.isAlive() || city.isRekt() || World.world.cities == null || World.world.cities.get(id) != city)
+                reason = CK3InstitutionSystem.L("原都城已更换或不再属本国，未扣费。",
+                    "The original capital is no longer yours or the seat has moved. No gold spent.");
+            else if (CK3WarSystem.IsCityOccupied(city))
+                reason = CK3InstitutionSystem.L("都城已被占领，未扣费。", "The capital is occupied. No gold spent.");
+            else if (city.units == null || city.status == null || World.world.armies == null ||
+                (city.army != null && city.army.isAlive() && !OwnArmy(k, city, city.army)))
+                reason = CK3InstitutionSystem.L("都城驻军交接未定，未扣费。", "Capital garrison unavailable. No gold spent.");
+            else if (city.isArmyFull() || city.countWarriors() >= city.getMaxWarriors())
+                reason = CK3InstitutionSystem.L("都城军队已满编，未扣费。", "The capital army is already full. No gold spent.");
+            else
             {
-                string raceId = (fallbackLeader != null && fallbackLeader.asset != null) ? fallbackLeader.asset.id : "human";
-                Subspecies sub = fallbackLeader != null ? fallbackLeader.subspecies : null;
-                lead = World.world.units.spawnNewUnit(raceId, spawnTile, false, false, 6f, sub, false, true);
-                if (lead != null)
+                reason = string.Empty;
+                return true;
+            }
+            return false;
+        }
+
+        private static bool TryMuster(Kingdom k, Actor ruler, City city, long id, int limit, int price,
+            out int enlisted, out string msg)
+        {
+            enlisted = 0;
+            if (!CanMuster(k, city, id, out msg)) return false;
+            var purse = ruler.data;
+            int before = purse.money;
+            if (!TryChangePurse(k, ruler, -price, out msg)) return false;
+
+            // Snapshot only prospective civilians, on a manual command. If a
+            // native army callback fails mid-enlistment, never leave free units.
+            var civilians = new List<Actor>();
+            bool complete = false;
+            try
+            {
+                if (!CanMuster(k, city, id, out msg)) return false;
+                foreach (Actor actor in city.units)
+                    if (actor != null && actor.data != null && actor.city == city && actor.kingdom == k &&
+                        actor.isAlive() && !actor.isRekt() && !actor.hasArmy() && actor.isProfession(UnitProfession.Unit))
+                        civilians.Add(actor);
+                enlisted = CK3CourtDramaSystem.RecruitLocal(k, city, limit);
+                if (enlisted <= 0)
                 {
-                    lead.setKingdom(city.kingdom);
-                    lead.joinCity(city);
-                    lead.setProfession(UnitProfession.Warrior, true);
+                    msg = CK3InstitutionSystem.L("都城没有可编入军队的合资格居民，未扣费。",
+                        "No eligible residents could join the capital army. No gold spent.");
+                    return false;
+                }
+                msg = CK3InstitutionSystem.L("征募期间军籍已变，未扣费。", "The roster changed during enlistment. No gold spent.");
+                if (!CurrentLord(k, ruler) || k.capital != city || city.kingdom != k || city.id != id ||
+                    World.world.cities.get(id) != city || CK3WarSystem.IsCityOccupied(city) ||
+                    !OwnArmy(k, city, city.army)) return false;
+                int present = 0;
+                foreach (Actor actor in civilians)
+                    if (actor.army == city.army && actor.city == city && actor.kingdom == k && actor.isAlive() &&
+                        !actor.isRekt() && actor.isWarrior() && World.world.units.get(actor.id) == actor) present++;
+                if (present != enlisted) return false;
+                complete = true;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[CK3TabletopMod] Lord enlistment failed: " + ex.Message);
+                msg = CK3InstitutionSystem.L("未能完成编军，私库余额不变。", "Muster failed. No gold spent.");
+                return false;
+            }
+            finally
+            {
+                if (!complete)
+                {
+                    if (price > 0) purse.money = before;
+                    foreach (Actor actor in civilians)
+                        if (actor.isAlive() && !actor.isRekt() && actor.city == city && actor.isWarrior())
+                            actor.stopBeingWarrior();
+                    enlisted = 0;
                 }
             }
-            if (lead == null) return null;
-            Army a = World.world.armies.newArmy(lead, city);
-            if (a != null) AssignCityWarriorsToArmy(city, a);
-            return a;
+            msg = CK3InstitutionSystem.L(city.name + " 实募 " + enlisted + " 人入军" + (price > 0 ? "，支出 " + price + " 金。" : "。"),
+                "Enlisted " + enlisted + " in " + city.name + (price > 0 ? " for " + price + " gold." : "."));
+            return true;
         }
 
         private static Actor FindWarriorInCity(City city)
@@ -1892,7 +2162,8 @@ namespace CK3TabletopMod
             for (int i = 0; i < city.units.Count; i++)
             {
                 Actor u = city.units[i];
-                if (u != null && u.isAlive() && !u.isRekt() && u.isWarrior()) return u;
+                if (u != null && u.isAlive() && !u.isRekt() && u.city == city && u.kingdom == city.kingdom &&
+                    u.isWarrior() && !u.hasArmy() && World.world.units.get(u.id) == u) return u;
             }
             return null;
         }
@@ -1903,7 +2174,8 @@ namespace CK3TabletopMod
             for (int i = 0; i < city.units.Count; i++)
             {
                 Actor u = city.units[i];
-                if (u != null && u.isAlive() && !u.isRekt() && u.isWarrior() && u.army == null)
+                if (u != null && u.isAlive() && !u.isRekt() && u.city == city && u.kingdom == city.kingdom &&
+                    u.isWarrior() && !u.hasArmy() && World.world.units.get(u.id) == u)
                 {
                     u.setArmy(army);
                 }
@@ -1918,9 +2190,10 @@ namespace CK3TabletopMod
             for (int i = 0; i < k.units.Count; i++)
             {
                 Actor u = k.units[i];
-                if (u == null || u == ruler || !u.isAlive() || u.isRekt() || !u.isAdult()) continue;
+                if (u == null || u == ruler || u.data == null || !u.isAlive() || u.isRekt() || !u.isAdult() ||
+                    u.kingdom != k || World.world.units.get(u.id) != u) continue;
                 if (u.lover != null && u.lover.isAlive()) continue;
-                if (u.data != null && ruler.data != null && u.data.sex == ruler.data.sex) continue;
+                if (u.data.sex == ruler.data.sex) continue;
                 float score = u.stats["diplomacy"] + u.stats["stewardship"] + u.stats["intelligence"];
                 if (score > bestScore)
                 {
@@ -1933,13 +2206,7 @@ namespace CK3TabletopMod
 
         private static void AdjustRealmMandate(Kingdom k, int delta)
         {
-            if (k == null || k.data == null) return;
-            int m;
-            k.data.get("ck3_mandate", out m, 65);
-            m = Mathf.Clamp(m + delta, 0, 100);
-            k.data.set("ck3_mandate", m);
-            KingdomInstitution info = CK3InstitutionSystem.GetInfo(k);
-            if (info != null) info.Mandate = m;
+            if (k != null && k.data != null) CK3UrgentDecision.AdjustMandate(k, delta);
         }
 
         private static void SyncStatsToActor(Actor ruler)
@@ -2008,7 +2275,7 @@ namespace CK3TabletopMod
 
         private static void SaveToMapStats()
         {
-            if (World.world == null || World.world.map_stats == null) return;
+            if (World.world == null || World.world.map_stats == null || !ReferenceEquals(_world, World.world.map_stats)) return;
             if (World.world.map_stats.custom_data == null)
             {
                 World.world.map_stats.custom_data = new SaveCustomData();
@@ -2025,6 +2292,12 @@ namespace CK3TabletopMod
             cd.set("ck3_lord_event_next", _nextEventYear);
             cd.set("ck3_lord_event_last", _lastEventId);
             cd.set("ck3_lord_reign_start", _reignStartYear);
+            cd.set("ck3_lord_tick_year", _lastTickYear);
+            cd.set("ck3_lord_ruler_name", _lastRulerName ?? string.Empty);
+            cd.set("ck3_lord_ruler_kills", _lastRulerKills);
+            cd.set("ck3_lord_succession_v1", CK3LordEventRules.WriteSuccession(_playerKingdomId, _playerActorId, ActiveSuccessionCard));
+            cd.set("ck3_lord_event_owner_v1", ActiveEvent == null ? string.Empty :
+                CK3LordEventRules.WriteEvent(_playerKingdomId, _playerActorId, ActiveEvent.EventId, ActiveEvent.IssuedYear, ActiveEvent.CapitalId));
         }
 
         private static void TryLoadFromMapStats()
@@ -2059,10 +2332,45 @@ namespace CK3TabletopMod
             cd.get("ck3_lord_event", out pending, -1);
             cd.get("ck3_lord_event_next", out _nextEventYear, -1);
             cd.get("ck3_lord_event_last", out _lastEventId, -1);
-            cd.get("ck3_lord_reign_start", out _reignStartYear, Date.getCurrentYear());
-            Kingdom court = GetPlayerKingdom();
-            if (pending >= 0 && pending < 16 && court != null)
-                ActiveEvent = BuildNarrativeEvent(pending, court, GetPlayerRuler());
+            int year = Date.getCurrentYear();
+            cd.get("ck3_lord_reign_start", out _reignStartYear, year);
+            cd.get("ck3_lord_tick_year", out _lastTickYear, year);
+            cd.get("ck3_lord_ruler_name", out _lastRulerName, string.Empty);
+            cd.get("ck3_lord_ruler_kills", out _lastRulerKills, 0);
+            if (_lastTickYear < 0 || _lastTickYear > year) _lastTickYear = year;
+            if (_reignStartYear < 0 || _reignStartYear > year) _reignStartYear = year;
+            if (_lastRulerKills < 0) _lastRulerKills = 0;
+            // IDs are portable only at load. Once bound, commands must keep the
+            // exact registered objects, even across two maps with matching IDs.
+            if (kid > 0 && World.world.kingdoms != null)
+            {
+                Kingdom saved = World.world.kingdoms.get(kid);
+                if (CK3CourtAuthority.Live(saved)) _realm = saved;
+            }
+            Actor ruler = CK3CourtAuthority.Ruler(_realm);
+            if (ruler == null || ruler.id != aid) return;
+            _ruler = ruler;
+            _lastRulerName = _ruler.getName();
+            _lastRulerKills = _ruler.data.kills;
+
+            cd.get("ck3_lord_succession_v1", out string card, string.Empty);
+            ActiveSuccessionCard = CK3LordEventRules.ReadSuccession(card, kid, aid);
+            if (ActiveSuccessionCard != null || pending < 0 || pending >= CK3LordEventRules.Count) return;
+
+            // Original saves stored just an event ID alongside the ruler ID.
+            // Migrate only for the same registered ruler, never for a successor.
+            cd.get("ck3_lord_event_owner_v1", out string owner, string.Empty);
+            if (string.IsNullOrEmpty(owner))
+            {
+                ActiveEvent = BuildNarrativeEvent(pending, _realm, _ruler);
+                return;
+            }
+            if (!CK3LordEventRules.ReadEvent(owner, kid, aid, pending, year, out int issued, out long city)) return;
+            ActiveEvent = BuildNarrativeEvent(pending, _realm, _ruler);
+            ActiveEvent.IssuedYear = issued;
+            ActiveEvent.CapitalId = city;
+            ActiveEvent.RecruitingCapital = city > 0 && World.world.cities != null ? World.world.cities.get(city) : null;
+            UpdateRecruitmentQuote(ActiveEvent);
         }
 
         private static void ShowToast(string msg)

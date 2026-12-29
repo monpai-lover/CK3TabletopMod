@@ -24,6 +24,7 @@
     <Compile Include="../Code/CK3CourtAuthority.cs" />
     <Compile Include="../Code/CK3CourtFunds.cs" />
     <Compile Include="../Code/CK3CourtDispatches.cs" />
+    <Compile Include="../Code/CK3LordEventRules.cs" />
     <Compile Include="../Code/CK3CourtDocketRules.cs" />
     <Compile Include="../Code/CK3TerrainSurvey.cs" />
     <Compile Include="../Code/CK3TerrainIndex.cs" />

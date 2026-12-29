@@ -22,10 +22,16 @@ namespace CK3TabletopMod
 
         internal static bool MayRule(Kingdom realm)
         {
+            return !CK3LordPlaySystem.IsActive ? Live(realm) : CanSign(realm, Ruler(realm));
+        }
+
+        // Callers rendering a court already have the registered monarch. A
+        // second lookup for the same person must not substitute a new ruler.
+        internal static bool CanSign(Kingdom realm, Actor registered)
+        {
             if (!CK3LordPlaySystem.IsActive) return Live(realm);
-            if (realm == null || CK3LordPlaySystem.GetPlayerKingdom() != realm) return false;
-            Actor king = Ruler(realm);
-            return king != null && king.id == CK3LordPlaySystem.PlayerActorId;
+            return registered != null && CK3LordPlaySystem.GetPlayerKingdom() == realm &&
+                registered.id == CK3LordPlaySystem.PlayerActorId && registered == CK3LordPlaySystem.GetPlayerRuler();
         }
     }
 }

@@ -300,7 +300,7 @@ namespace CK3TabletopMod
                 Payer = king == null ? 0 : king.id;
                 Year = year;
                 Book = book;
-                Allowed = king != null && ReceivesMail(k) && (!lord || player == Payer);
+                Allowed = king != null && CK3CourtAuthority.CanSign(k, king);
             }
 
             internal bool Viewing()
@@ -317,9 +317,9 @@ namespace CK3TabletopMod
                     (lord && player != CK3LordPlaySystem.PlayerActorId)) return false;
                 k = World.world.kingdoms.get(Realm);
                 Book current;
-                if (!CK3CourtAuthority.Live(k) || !ReceivesMail(k) || !world.Courts.TryGetValue(Realm, out current) || current != Book) return false;
+                if (!world.Courts.TryGetValue(Realm, out current) || current != Book) return false;
                 king = CK3CourtAuthority.Ruler(k);
-                return king != null && king == ruler && king.id == Payer;
+                return king != null && king == ruler && king.id == Payer && CK3CourtAuthority.CanSign(k, king);
             }
         }
 

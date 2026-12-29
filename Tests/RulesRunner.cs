@@ -45,6 +45,7 @@ namespace CK3TabletopMod
             Run("Treasury transactions", CourtFundsTests.Run);
             Run("Urgent cases and cooldowns", DispatchTests.Run);
             Run("Court calendar and treasury", CourtCalendarTests.Run);
+            Run("Personal events and succession", LordEventTests.Run);
             Run("Terrain and historical maps", TerrainTests.Run);
             Run("Civilization saves", MetaArchiveTests.Run);
             Run("Annual stage recovery", AnnualCycleTests.Run);

@@ -92,6 +92,9 @@ namespace CK3TabletopMod
             CK3LordPlaySystem.IsActive = true;
             CK3LordPlaySystem.Player = king;
             Check.True(CK3CourtAuthority.MayRule(a) && !CK3CourtAuthority.MayRule(b), "Only your ruler can sign");
+            CK3LordPlaySystem.Player = new Actor { id = king.id, kingdom = a };
+            Check.True(!CK3CourtAuthority.MayRule(a), "A reused numeric ID cannot sign for another ruler");
+            CK3LordPlaySystem.Player = king;
             Check.True(!Funds.Transfer(king, king, 3, true), "No self payments");
             Check.True(!Funds.Transfer(king, duke, 101, true), "No overdraft");
             Check.True(!Funds.Transfer(king, duke, int.MinValue, true), "No negative payments");

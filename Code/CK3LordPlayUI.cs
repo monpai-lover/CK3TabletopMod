@@ -38,6 +38,7 @@ namespace CK3TabletopMod
         private Rect _rulerCardRect;
         private Rect _outlinerRect;
         private Rect _modalRect;
+        private Vector2 _caseScroll;
         private Rect _popoverRect;
         private bool _outlinerExpanded = true;
         private bool _decisionsExpanded = true;
@@ -80,6 +81,7 @@ namespace CK3TabletopMod
         {
             if (CK3NativeEngine.IsActive || SmoothLoader.isLoading() || World.world == null || MapBox.width <= 0) return;
 
+            if (!TabletopConfig.Enabled || CK3MapReplaySystem.IsReplaying) return;
             if (!IsTypingInUi() && Input.GetKeyDown(KeyCode.F5))
             {
                 TabletopControlUI.SuppressVanillaHotkeysUntil = Time.unscaledTime + 0.25f;
@@ -89,17 +91,15 @@ namespace CK3TabletopMod
             if (!CK3LordPlaySystem.IsActive || CK3GodPowers.Editing || ScrollWindow.isWindowActive() ||
                 CK3WanguoModalShell.IsOpen || CK3MapReplaySystem.IsReplaying) return;
 
-            if (Input.GetKeyDown(KeyCode.Escape))
+            if (StandaloneDecision())
             {
-                if (CK3LordPlaySystem.ActiveSuccessionCard != null)
-                {
-                    CK3LordPlaySystem.DismissSuccessionCard();
-                }
-                else if (CK3LordPlaySystem.SelectedArmyId > 0)
-                {
-                    CK3LordPlaySystem.SelectArmy(-1);
-                }
+                if (Input.GetKeyDown(KeyCode.Escape) && CK3LordPlaySystem.ActiveSuccessionCard != null)
+                    CK3LordPlaySystem.TryDismissSuccessionCard(CK3LordPlaySystem.ActiveSuccessionCard, out _);
+                _rmbTracking = false;
+                return;
             }
+            if (Input.GetKeyDown(KeyCode.Escape) && CK3LordPlaySystem.SelectedArmyId > 0)
+                CK3LordPlaySystem.SelectArmy(-1);
 
             HandleArmyAndDiplomacyClicks();
         }
@@ -197,6 +197,15 @@ namespace CK3TabletopMod
                 CK3MapReplaySystem.IsReplaying || CK3GodPowers.Editing) return;
 
             EnsureStyles();
+            // Institution cases resolve only in the native docket. With that
+            // system switched off, keep private decisions usable on their own.
+            if (StandaloneDecision())
+            {
+                if (CK3LordPlaySystem.ActiveSuccessionCard != null)
+                    DrawSuccessionModal(CK3LordPlaySystem.ActiveSuccessionCard);
+                else DrawEventModal(CK3LordPlaySystem.ActiveEvent);
+                return;
+            }
 
             if (CK3LordPlaySystem.IsActive)
             {
@@ -216,35 +225,7 @@ namespace CK3TabletopMod
             // visible and can be revisited after closing a case without ruling.
             Kingdom currentRealm = CK3LordPlaySystem.GetPlayerKingdom();
             if (currentRealm == null || ScrollWindow.isWindowActive()) return;
-            if (TabletopConfig.EnableInstitutions)
-            {
-                if (CK3InstitutionSystem.Ready) DrawCourtNotice(currentRealm);
-            }
-            // Keep standalone Lord Mode usable if institutions are disabled.
-            else if (CK3CourtDramaSystem.PendingPlayerHostageChoice?.HolderKingdomId == currentRealm.id)
-            {
-                DrawHostageEmperorModal(CK3CourtDramaSystem.PendingPlayerHostageChoice);
-            }
-            else if (CK3CourtDramaSystem.PendingPlayerCourtCrisis?.KingdomId == currentRealm.id)
-            {
-                DrawCourtCrisisModal(CK3CourtDramaSystem.PendingPlayerCourtCrisis);
-            }
-            else if (CK3TributarySystem.ActivePlayerFactionUltimatum?.LiegeId == currentRealm.id)
-            {
-                DrawFactionUltimatumModal(CK3TributarySystem.ActivePlayerFactionUltimatum);
-            }
-            else if (CK3WarSystem.PendingPlayerUltimatum?.TargetId == currentRealm.id)
-            {
-                DrawUltimatumModal(CK3WarSystem.PendingPlayerUltimatum);
-            }
-            else if (CK3LordPlaySystem.ActiveSuccessionCard != null)
-            {
-                DrawSuccessionModal(CK3LordPlaySystem.ActiveSuccessionCard);
-            }
-            else if (CK3LordPlaySystem.ActiveEvent != null)
-            {
-                DrawEventModal(CK3LordPlaySystem.ActiveEvent);
-            }
+            if (TabletopConfig.EnableInstitutions && CK3InstitutionSystem.Ready) DrawCourtNotice(currentRealm);
 
             if (_popoverMode > 0)
             {
@@ -273,14 +254,6 @@ namespace CK3TabletopMod
         {
             // Never bleed army badges on top of WorldBox modal windows, Nation Wiki Modal, or Historical Map Replay!
             if (ScrollWindow.isWindowActive() || CK3WanguoModalShell.IsOpen || CK3MapReplaySystem.IsReplaying) return;
-            if (CK3LordPlaySystem.IsActive &&
-                (CK3LordPlaySystem.ActiveSuccessionCard != null ||
-                 CK3LordPlaySystem.ActiveEvent != null ||
-                 CK3CourtDramaSystem.PendingPlayerHostageChoice != null ||
-                 CK3CourtDramaSystem.PendingPlayerCourtCrisis != null ||
-                 CK3TributarySystem.ActivePlayerFactionUltimatum != null ||
-                 CK3WarSystem.PendingPlayerUltimatum != null)) return;
-
             CK3Warfare3DRenderer war = CK3Warfare3DRenderer.Instance;
             Camera cam = World.world.camera;
             if (war == null || cam == null || war.VisibleArmies.Count == 0) return;
@@ -574,7 +547,7 @@ namespace CK3TabletopMod
         private void DrawOutliner()
         {
             Kingdom pk = CK3LordPlaySystem.GetPlayerKingdom();
-            if (pk == null) return;
+            if (pk == null || CK3LordPlaySystem.GetPlayerRuler() == null) return;
 
             float w = 252f;
             bool isVassalOut = CK3TributarySystem.GetHegemon(pk) != null;
@@ -620,12 +593,14 @@ namespace CK3TabletopMod
                     if (!string.IsNullOrEmpty(item.Consequence))
                         GUILayout.Label(item.Consequence, _mutedStyle);
                     GUILayout.EndVertical();
-                    if (item.Action != null && GUILayout.Button("处理", item.Urgency == 0 ? _btnDangerStyle : _btnActiveStyle, GUILayout.Width(36f), GUILayout.Height(22f)))
+                    bool open = item.Action != null && GUILayout.Button("处理", item.Urgency == 0 ? _btnDangerStyle : _btnActiveStyle,
+                        GUILayout.Width(36f), GUILayout.Height(22f));
+                    GUILayout.EndHorizontal();
+                    if (open)
                     {
                         item.Action();
                         break;
                     }
-                    GUILayout.EndHorizontal();
                 }
                 CK3WanguoTheme.DrawFadingRule(2f);
             }
@@ -759,7 +734,9 @@ namespace CK3TabletopMod
                     string m; CK3TributarySystem.TryRequestCouncilSeat(pk, out m);
                     if (TabletopControlUI.Instance != null) TabletopControlUI.Instance.ShowToast(m);
                 }
-                if (GUILayout.Button(CK3InstitutionSystem.L("减税-60威", "Cut Tax"), _btnStyle, GUILayout.Height(20f)))
+                bool needsPrestige = pk.power < myLiegeOut.power * 0.45f && ob > CK3TributarySystem.ObligationLenient;
+                if (GUILayout.Button(needsPrestige ? CK3InstitutionSystem.L("减税需60威", "Cut Tax (60P)") :
+                    CK3InstitutionSystem.L("商议减税", "Cut Tax"), _btnStyle, GUILayout.Height(20f)))
                 {
                     string m; CK3TributarySystem.TryNegotiateObligation(pk, true, out m);
                     if (TabletopControlUI.Instance != null) TabletopControlUI.Instance.ShowToast(m);
@@ -767,7 +744,9 @@ namespace CK3TabletopMod
                 GUILayout.EndHorizontal();
 
                 GUILayout.BeginHorizontal();
-                if (GUILayout.Button(CK3InstitutionSystem.L("请封旁城", "Petition"), _btnStyle, GUILayout.Height(20f)))
+                bool overCap = myLiegeOut.countCities() > myLiegeOut.getMaxCities();
+                if (GUILayout.Button(overCap ? CK3InstitutionSystem.L("请封旁城", "Petition") :
+                    CK3InstitutionSystem.L("请封需70威", "Petition (70P)"), _btnStyle, GUILayout.Height(20f)))
                 {
                     string m; CK3TributarySystem.TryPetitionLiegeForCity(pk, out m);
                     if (TabletopControlUI.Instance != null) TabletopControlUI.Instance.ShowToast(m);
@@ -924,197 +903,75 @@ namespace CK3TabletopMod
             GUILayout.EndArea();
         }
 
+        private static bool StandaloneDecision()
+        {
+            return CK3LordPlaySystem.IsActive && !TabletopConfig.EnableInstitutions &&
+                CK3LordPlaySystem.GetPlayerRuler() != null &&
+                (CK3LordPlaySystem.ActiveSuccessionCard != null || CK3LordPlaySystem.ActiveEvent != null);
+        }
+
         private void DrawEventModal(LordNarrativeEvent ev)
         {
-            float w = 440f;
-            float h = 230f + ev.Choices.Count * 32f;
+            float w = Mathf.Min(460f, Screen.width - 24f);
+            float h = Mathf.Min(316f, Screen.height - 24f);
             _modalRect = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.42f, w, h);
 
+            Actor ruler = CK3LordPlaySystem.GetPlayerRuler();
             GUILayout.BeginArea(_modalRect, _panelStyle);
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("✦ " + CK3InstitutionSystem.L(ev.TitleZh, ev.TitleEn), _titleStyle);
-            GUILayout.FlexibleSpace();
-            if (GUILayout.Button("×", _btnStyle, GUILayout.Width(24f), GUILayout.Height(20f)))
-            {
-                CK3LordPlaySystem.ResolveEventChoice(-1);
-                GUILayout.EndHorizontal();
-                GUILayout.EndArea();
-                return;
-            }
-            GUILayout.EndHorizontal();
-
-            GUILayout.Space(8f);
+            GUILayout.Label(CK3InstitutionSystem.L(ev.TitleZh, ev.TitleEn), _titleStyle);
+            GUILayout.Space(6f);
+            _caseScroll = GUILayout.BeginScrollView(_caseScroll, false, false);
             GUILayout.BeginVertical(_sectionStyle);
             GUILayout.Label(CK3InstitutionSystem.L(ev.BodyZh, ev.BodyEn), _bodyStyle);
+            if (ruler != null)
+                GUILayout.Label(CK3InstitutionSystem.L("君主私库 " + ruler.money + " 金", "Royal purse " + ruler.money + " gold"), _mutedStyle);
             GUILayout.EndVertical();
 
-            GUILayout.Space(10f);
+            int choice = -2;
             for (int i = 0; i < ev.Choices.Count; i++)
             {
                 LordEventChoice ch = ev.Choices[i];
-                if (GUILayout.Button(CK3InstitutionSystem.L(ch.LabelZh, ch.LabelEn), i == 0 ? _btnActiveStyle : _btnStyle, GUILayout.Height(28f)))
-                {
-                    CK3LordPlaySystem.ResolveEventChoice(i);
-                    break;
-                }
-                GUILayout.Space(3f);
+                GUILayout.Space(6f);
+                GUILayout.Label(CK3InstitutionSystem.L(ch.HintZh, ch.HintEn), _bodyStyle);
+                bool enabled = GUI.enabled;
+                GUI.enabled = enabled && ruler != null && ruler.money >= ch.GoldCost;
+                if (GUILayout.Button(CK3InstitutionSystem.L(ch.LabelZh, ch.LabelEn), i == 0 ? _btnActiveStyle : _btnStyle,
+                    GUILayout.Height(27f))) choice = i;
+                GUI.enabled = enabled;
             }
+            GUILayout.EndScrollView();
+            if (GUILayout.Button(CK3InstitutionSystem.L("不议此事", "Decline without spending"), _btnStyle, GUILayout.Height(24f)))
+                choice = -1;
             GUILayout.EndArea();
+            if (choice < -1) return;
+            if (CK3LordPlaySystem.TryResolveEventChoice(ev, choice, out string message)) _caseScroll = Vector2.zero;
+            if (TabletopControlUI.Instance != null) TabletopControlUI.Instance.ShowToast(message);
         }
 
         private void DrawSuccessionModal(LordSuccessionCard card)
         {
-            float w = 420f;
-            float h = 225f;
+            float w = Mathf.Min(420f, Screen.width - 24f);
+            float h = Mathf.Min(236f, Screen.height - 24f);
             _modalRect = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.40f, w, h);
 
             GUILayout.BeginArea(_modalRect, _panelStyle);
-            GUILayout.Label(CK3InstitutionSystem.L("👑 先君驾崩 · 新君登基", "👑 Succession · Long Live the Ruler"), _titleStyle);
+            GUILayout.Label(CK3InstitutionSystem.L("世系更替 · 新君继位", "A new reign"), _titleStyle);
             GUILayout.Space(8f);
-            GUILayout.BeginVertical(_sectionStyle);
+            _caseScroll = GUILayout.BeginScrollView(_caseScroll, false, false);
+            string title = card.RealmTitle + (string.IsNullOrEmpty(card.GovLabel) ? string.Empty : " · " + card.GovLabel);
             GUILayout.Label(CK3InstitutionSystem.L(
-                string.Format("{0} 已驾崩，在位 {1} 年，生前斩敌 {2} 人。\n\n如今你化身合法继承人 {3}，继续执掌 {4}（{5}）！",
-                    card.OldRulerName, card.ReignYears, card.OldKills, card.NewRulerName, card.RealmTitle, card.GovLabel),
-                string.Format("{0} has passed after reigning {1} years ({2} kills).\n\nYou now continue the dynasty as {3}, ruler of {4} ({5})!",
-                    card.OldRulerName, card.ReignYears, card.OldKills, card.NewRulerName, card.RealmTitle, card.GovLabel)),
-                _bodyStyle);
-            GUILayout.EndVertical();
-            GUILayout.Space(10f);
-            if (GUILayout.Button(CK3InstitutionSystem.L("登基亲政 · 续写霸业", "Ascend the Throne"), _btnActiveStyle, GUILayout.Height(30f)))
-            {
-                CK3LordPlaySystem.DismissSuccessionCard();
-            }
+                string.Format("{0} 在位 {1} 年，斩敌 {2} 人。\n\n今由 {3} 继位，执掌 {4}。",
+                    card.OldRulerName, card.ReignYears, card.OldKills, card.NewRulerName, title),
+                string.Format("{0} reigned for {1} years with {2} kills.\n\n{3} now rules {4}.",
+                    card.OldRulerName, card.ReignYears, card.OldKills, card.NewRulerName, title)), _bodyStyle);
+            GUILayout.EndScrollView();
+            bool proclaim = GUILayout.Button(CK3InstitutionSystem.L("昭告天下", "Proclaim succession"), _btnActiveStyle, GUILayout.Height(30f));
             GUILayout.EndArea();
-        }
-
-        private void DrawUltimatumModal(WarUltimatum ult)
-        {
-            float w = 440f;
-            float h = 230f;
-            _modalRect = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.40f, w, h);
-
-            GUILayout.BeginArea(_modalRect, CK3WanguoTheme.ScrollModalStyle);
-            GUILayout.Label(string.Format("📜 【先礼后兵 · 战书】来自 {0}", ult.SenderName), _titleStyle);
-            CK3WanguoTheme.DrawFadingRule(2f);
-            GUILayout.Space(6f);
-            GUILayout.Label(string.Format(
-                "{0} 遣使下达正式战书，提出条件：\n\n  「{1}」\n\n若我方拒绝，两国将立刻爆发战争！请君主即刻决断：",
-                ult.SenderName, ult.DemandSummaryZh), _bodyStyle);
-            GUILayout.FlexibleSpace();
-            GUILayout.BeginHorizontal();
-            if (GUILayout.Button("🙇 屈辱让步（避免开战）", _btnStyle, GUILayout.Height(28f)))
+            if (proclaim)
             {
-                string m;
-                CK3WarSystem.AcceptPlayerUltimatum(out m);
-                if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(m)) TabletopControlUI.Instance.ShowToast(m);
+                if (CK3LordPlaySystem.TryDismissSuccessionCard(card, out string message)) _caseScroll = Vector2.zero;
+                if (TabletopControlUI.Instance != null) TabletopControlUI.Instance.ShowToast(message);
             }
-            if (GUILayout.Button("⚔ 严词拒绝（立刻迎战！）", _btnDangerStyle, GUILayout.Height(28f)))
-            {
-                string m;
-                CK3WarSystem.RejectPlayerUltimatum(out m);
-                if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(m)) TabletopControlUI.Instance.ShowToast(m);
-            }
-            GUILayout.EndHorizontal();
-            GUILayout.EndArea();
-        }
-
-        private void DrawCourtCrisisModal(CourtCrisisEvent ev)
-        {
-            float w = 460f;
-            float h = 278f;
-            _modalRect = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.38f, w, h);
-
-            GUILayout.BeginArea(_modalRect, CK3WanguoTheme.ScrollModalStyle);
-            GUILayout.Label(string.Format("⚠ 【朝局危机 · 权臣谋变】{0}（{1}）", ev.PlotterName, ev.CityName), _titleStyle);
-            CK3WanguoTheme.DrawFadingRule(2f);
-            GUILayout.Space(6f);
-            GUILayout.Label(ev.SummaryZh, _bodyStyle);
-            GUILayout.FlexibleSpace();
-
-            if (GUILayout.Button("💰 封赏拉拢（耗 40 金，权臣暂息反心）", _btnStyle, GUILayout.Height(26f)))
-            {
-                string m; CK3CourtDramaSystem.ResolvePlayerCourtCrisis(0, out m);
-                if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(m)) TabletopControlUI.Instance.ShowToast(m);
-            }
-            if (GUILayout.Button("⚖ 削夺兵权（60% 交印天命 +10 / 40% 激变内战）", _btnActiveStyle, GUILayout.Height(26f)))
-            {
-                string m; CK3CourtDramaSystem.ResolvePlayerCourtCrisis(1, out m);
-                if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(m)) TabletopControlUI.Instance.ShowToast(m);
-            }
-            if (GUILayout.Button("🗡 先下手处决（斩杀权臣，天命 +6 / 全境动荡 +10）", _btnDangerStyle, GUILayout.Height(26f)))
-            {
-                string m; CK3CourtDramaSystem.ResolvePlayerCourtCrisis(2, out m);
-                if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(m)) TabletopControlUI.Instance.ShowToast(m);
-            }
-            GUILayout.EndArea();
-        }
-
-        private void DrawHostageEmperorModal(EmperorHostageChoice ch)
-        {
-            float w = 460f;
-            float h = 248f;
-            _modalRect = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.40f, w, h);
-
-            GUILayout.BeginArea(_modalRect, CK3WanguoTheme.ScrollModalStyle);
-            GUILayout.Label(string.Format("👑 【挟天子以令诸侯】{0} · {1}", ch.PuppetKingdomName, ch.PuppetEmperorName), _titleStyle);
-            CK3WanguoTheme.DrawFadingRule(2f);
-            GUILayout.Space(6f);
-            GUILayout.Label(ch.SummaryZh, _bodyStyle);
-            GUILayout.FlexibleSpace();
-
-            GUILayout.BeginHorizontal();
-            if (GUILayout.Button("👑 奉迎天子·挟天子以令诸侯\n（即刻停战 · 天命至多 +18 · 每年威望 +3）", _btnActiveStyle, GUILayout.Height(38f)))
-            {
-                string m; CK3CourtDramaSystem.AcceptHostageEmperor(out m);
-                if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(m)) TabletopControlUI.Instance.ShowToast(m);
-            }
-            if (GUILayout.Button("⚔ 照常攻伐\n（按原战分继续结算）", _btnDangerStyle, GUILayout.Height(38f)))
-            {
-                string m; CK3CourtDramaSystem.DeclineHostageEmperor(out m);
-                if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(m)) TabletopControlUI.Instance.ShowToast(m);
-            }
-            GUILayout.EndHorizontal();
-            GUILayout.EndArea();
-        }
-
-        private void DrawFactionUltimatumModal(PendingFactionUltimatum ult)
-        {
-            float w = 460f;
-            float h = 290f;
-            _modalRect = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.38f, w, h);
-
-            GUILayout.BeginArea(_modalRect, CK3WanguoTheme.ScrollModalStyle);
-            GUILayout.Label(string.Format("⚑ 【封建派系最后通牒】{0}（军力比 {1}%）", ult.FactionName, Mathf.RoundToInt(ult.PowerRatio * 100f)), _titleStyle);
-            CK3WanguoTheme.DrawFadingRule(2f);
-            GUILayout.Space(6f);
-            GUILayout.Label(string.Format(
-                "以 {0} 为首的 {1} 家封臣串联成势，联合递交最后通牒：\n\n  「{2}」\n\n请君主即刻裁决：",
-                ult.LeaderName, ult.MemberIds.Count, ult.DemandSummaryZh), _bodyStyle);
-            GUILayout.FlexibleSpace();
-
-            if (GUILayout.Button("🙇 让步妥协（按派系条件和平退让）", _btnStyle, GUILayout.Height(26f)))
-            {
-                string m; CK3TributarySystem.ResolvePlayerFactionUltimatum(0, out m);
-                if (TabletopControlUI.Instance != null) TabletopControlUI.Instance.ShowToast(m);
-            }
-            if (GUILayout.Button("💰 赐银 50 金拉拢首领（+25 好感，平息 5 年）", _btnActiveStyle, GUILayout.Height(26f)))
-            {
-                string m; CK3TributarySystem.ResolvePlayerFactionUltimatum(1, out m);
-                if (TabletopControlUI.Instance != null) TabletopControlUI.Instance.ShowToast(m);
-            }
-            GUILayout.BeginHorizontal();
-            if (GUILayout.Button("⛓ 逮捕震慑（50%瓦解+8天命 / 50%内战）", _btnStyle, GUILayout.Height(26f)))
-            {
-                string m; CK3TributarySystem.ResolvePlayerFactionUltimatum(2, out m);
-                if (TabletopControlUI.Instance != null) TabletopControlUI.Instance.ShowToast(m);
-            }
-            if (GUILayout.Button("⚔ 严词拒绝·开打内战！", _btnDangerStyle, GUILayout.Height(26f)))
-            {
-                string m; CK3TributarySystem.ResolvePlayerFactionUltimatum(3, out m);
-                if (TabletopControlUI.Instance != null) TabletopControlUI.Instance.ShowToast(m);
-            }
-            GUILayout.EndHorizontal();
-            GUILayout.EndArea();
         }
 
         private void DrawStatBreakdownPopover(Kingdom k)
@@ -1158,12 +1015,13 @@ namespace CK3TabletopMod
         {
             int cd = CK3LordPlaySystem.GetDecisionCooldownLeft(id);
             string txt = cd > 0 ? string.Format("{0} ({1}y)", label, cd) : label;
-            GUI.enabled = cd <= 0;
+            bool enabled = GUI.enabled;
+            GUI.enabled = enabled && cd <= 0 && CK3LordPlaySystem.GetPlayerRuler() != null;
             if (GUILayout.Button(txt, _btnStyle, GUILayout.Height(24f)))
             {
                 CK3LordPlaySystem.ExecuteDecision(id);
             }
-            GUI.enabled = true;
+            GUI.enabled = enabled;
         }
 
         private void DrawIconVal(Texture2D icon, string prefix, string val)

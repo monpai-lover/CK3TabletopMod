@@ -455,8 +455,22 @@ namespace CK3TabletopMod
                     if (info == null || info.Tier < 0) return;
 
                     if (!CK3NativeEngine.IsActive)
-                        AddRow(__instance, CK3InstitutionSystem.L("在马骑兵", "Mounted riders"),
-                            CK3Cavalry.CountMounted(k).ToString(), "iconKings");
+                    {
+                        var stable = __instance.showStatRow(CK3InstitutionSystem.L("骑乘人数", "Mounted riders"),
+                            CK3Cavalry.CountMounted(k) + CK3InstitutionSystem.L("  ·  骑营  →", "  ·  Stable  →"),
+                            null, MetaType.None, -1L, false, "iconKings", null, null, false);
+                        if (stable != null)
+                        {
+                            if (stable.icon != null && CK3GodPowers.HorseIcon != null)
+                                stable.icon.sprite = CK3GodPowers.HorseIcon;
+                            long id = k.id;
+                            stable.on_click_value = () =>
+                            {
+                                if (GetMetaObject<Kingdom>(__instance) == k && CK3CourtAuthority.Live(k) && k.id == id)
+                                    CK3CourtWindow.OpenStable(k);
+                            };
+                        }
+                    }
                     int shownTier = (info.PrimaryTitleTier >= CK3InstitutionSystem.TierCounty) ? info.PrimaryTitleTier : info.Tier;
                     string tierTag = CK3InstitutionSystem.TierLabel(shownTier);
                     if (info.Tier > shownTier) tierTag += " · 实控" + CK3InstitutionSystem.TierLabel(info.Tier);
@@ -570,9 +584,9 @@ namespace CK3TabletopMod
 
         private static string MountAction(Actor actor)
         {
-            if (CK3Cavalry.IsMounted(actor)) return CK3InstitutionSystem.L("下马  ▸", "Dismount  ▸");
-            if (CK3Cavalry.GetHorse(actor) != null) return CK3InstitutionSystem.L("上马  ▸", "Mount  ▸");
-            return CK3InstitutionSystem.L("领马并骑乘  ▸", "Claim and mount  ▸");
+            if (CK3Cavalry.IsMounted(actor)) return CK3InstitutionSystem.L("下马  →", "Dismount  →");
+            if (CK3Cavalry.GetHorse(actor) != null) return CK3InstitutionSystem.L("上马  →", "Mount  →");
+            return CK3InstitutionSystem.L("领马并骑乘  →", "Claim and mount  →");
         }
 
         private static void ShowMountRows(UnitWindow window, Actor actor)
@@ -586,8 +600,20 @@ namespace CK3TabletopMod
             if (!CK3Cavalry.Eligible(actor)) return;
             KeyValueField status = window.showStatRow(CK3InstitutionSystem.L("坐骑", "Steed"),
                 CK3Cavalry.Describe(actor), null, MetaType.None, -1L, false, "iconKings", null, null, false);
-            if (status != null && status.icon != null && CK3GodPowers.HorseIcon != null)
-                status.icon.sprite = CK3GodPowers.HorseIcon;
+            if (status != null)
+            {
+                if (status.icon != null && CK3GodPowers.HorseIcon != null)
+                    status.icon.sprite = CK3GodPowers.HorseIcon;
+                Kingdom home = actor.kingdom;
+                long person = actor.id;
+                if (CK3CourtAuthority.Live(home))
+                    status.on_click_value = () =>
+                    {
+                        if (SelectedUnit.unit == actor && CK3Cavalry.Eligible(actor) &&
+                            actor.kingdom == home && actor.id == person)
+                            CK3CourtWindow.OpenStable(home, person);
+                    };
+            }
             if (CK3LordPlaySystem.IsActive && (actor.kingdom == null ||
                 actor.kingdom != CK3LordPlaySystem.GetPlayerKingdom())) return;
             KeyValueField action = window.showStatRow(CK3InstitutionSystem.L("骑乘指令", "Riding"),
@@ -627,7 +653,7 @@ namespace CK3TabletopMod
                     if (a.isAlive() && a.isAdult() && a.language != null && a.language.isAlive())
                     {
                         KeyValueField study = __instance.showStatRow(CK3InstitutionSystem.L("译馆 · 择师", "Language school"),
-                            CK3LanguageSchool.LearnerSummary(a) + " ▸", null, MetaType.None, -1L, false, "iconLanguage", null, null, false);
+                            CK3LanguageSchool.LearnerSummary(a) + " →", null, MetaType.None, -1L, false, "iconLanguage", null, null, false);
                         if (study != null)
                         {
                             study.on_click_value = () =>
