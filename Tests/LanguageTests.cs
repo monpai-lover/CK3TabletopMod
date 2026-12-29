@@ -13,6 +13,7 @@ namespace CK3TabletopMod
             Examinations();
             AnnualLessons();
             ReciprocalSupport();
+            StudyPlans();
             RoleChanges();
             TeacherReplacement();
             LanguageAdoption();
@@ -113,6 +114,46 @@ namespace CK3TabletopMod
                 "Replacing a teacher and reloading cannot reroll the annual exam or retry an incorrect answer");
             Check.True(ledger.Practice(lesson, 12, true) && lesson.Score == 100 && !lesson.Active,
                 "Next year's correct answer only credits the three points needed to graduate");
+        }
+
+        private static void StudyPlans()
+        {
+            int[] scores = { 0, 1, 24, 25, 26, 58, 59, 60, 61, 88, 98, 99, 100 };
+            int[] rates = { 8, 13, 21, 29 };
+            foreach (int first in scores)
+            foreach (int second in scores)
+            foreach (int a in rates)
+            {
+                int b = 37 - a;
+                var ledger = new Ledger();
+                ledger.Begin(1, 10, 2, 20, 0, true, false, out _);
+                var left = ledger.Current(1);
+                var right = ledger.Current(2);
+                left.Score = first;
+                right.Score = second;
+                if (first == 100) left.Tutor = 0;
+                if (second == 100) right.Tutor = 0;
+                Ledger.ProjectExchange(first, second, a, b, out var planA, out var planB);
+                int interpretA = 0, interpretB = 0, finishA = 0, finishB = 0;
+                for (int year = 1; year <= 13; ++year)
+                {
+                    int oldLeft = left.Score, oldRight = right.Score;
+                    ledger.Advance(year, id => id * 10, id => true,
+                        row => (row.Student == 1 ? a : b) + ledger.TutorSupport(row.Tutor, row.Native), null);
+                    if (year == 1)
+                        Check.True(planA.Next == left.Score && planB.Next == right.Score,
+                            "Reciprocal plan projects both next-year scores before either partner advances");
+                    if (oldLeft < 60 && left.Score >= 60) interpretA = year;
+                    if (oldRight < 60 && right.Score >= 60) interpretB = year;
+                    if (oldLeft < 100 && left.Score == 100) finishA = year;
+                    if (oldRight < 100 && right.Score == 100) finishB = year;
+                    if (left.Score == 100 && right.Score == 100) break;
+                }
+                Check.True(left.Score == 100 && right.Score == 100 &&
+                    planA.InterpreterIn == interpretA && planB.InterpreterIn == interpretB &&
+                    planA.FluentIn == finishA && planB.FluentIn == finishB,
+                    "The displayed milestones match annual settlement even when one partner graduates early");
+            }
         }
 
         private static void ReciprocalSupport()

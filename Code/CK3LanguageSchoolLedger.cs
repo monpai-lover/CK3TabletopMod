@@ -52,12 +52,47 @@ namespace CK3TabletopMod
                 + Math.Min(CK3LanguageExamples.TopicCount, Math.Max(0, editions));
         }
 
-        // A tutor who knows the pupil's language can explain a difficult
-        // construction in it. Completed and paused skills still count.
+        // Completed and paused skills still count towards teaching.
+        internal static int SupportAt(int score)
+        {
+            return score >= InterpreterLevel ? 3 : score >= 25 ? 2 : 0;
+        }
+
         internal int TutorSupport(long tutor, long pupilLanguage)
         {
-            Lesson known = Find(tutor, pupilLanguage);
-            return known == null ? 0 : known.Score >= InterpreterLevel ? 3 : known.Score >= 25 ? 2 : 0;
+            return SupportAt(Find(tutor, pupilLanguage)?.Score ?? 0);
+        }
+
+        internal struct StudyPlan
+        {
+            internal int Next, InterpreterIn, FluentIn;
+
+            internal int Credit(int score, int gain, int year)
+            {
+                int total = Math.Min(100, score + gain);
+                if (year == 1) Next = total;
+                if (score < InterpreterLevel && total >= InterpreterLevel) InterpreterIn = year;
+                if (score < 100 && total == 100) FluentIn = year;
+                return total;
+            }
+        }
+
+        // Project both seats from the same start-of-year scores as Advance.
+        // Rates exclude each other's support. One partner can continue to
+        // teach after graduating. No simulated lessons enter the register.
+        internal static void ProjectExchange(int first, int second, int baseFirst, int baseSecond,
+            out StudyPlan a, out StudyPlan b)
+        {
+            a = new StudyPlan { Next = first };
+            b = new StudyPlan { Next = second };
+            if (baseFirst <= 0 || baseSecond <= 0) return;
+            for (int year = 1; year <= 100 && (first < 100 || second < 100); ++year)
+            {
+                int gainA = baseFirst + SupportAt(second);
+                int gainB = baseSecond + SupportAt(first);
+                first = a.Credit(first, gainA, year);
+                second = b.Credit(second, gainB, year);
+            }
         }
 
         internal static string Rank(int score)

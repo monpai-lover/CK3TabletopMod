@@ -93,14 +93,19 @@ namespace CK3TabletopMod
 
         private static int Rate(Actor student, Actor tutor)
         {
+            int rate = BaseRate(student, tutor);
+            return rate > 0 ? rate + school.TutorSupport(tutor.id, student.language.id) : 0;
+        }
+
+        private static int BaseRate(Actor student, Actor tutor)
+        {
             if (!Speaker(student) || !Speaker(tutor)) return 0;
             WanguoLanguageRecord a = CK3WanguoMetaSystem.GetOrCreateLanguage(student.language);
             WanguoLanguageRecord b = CK3WanguoMetaSystem.GetOrCreateLanguage(tutor.language);
             if (a == null || b == null) return 0;
             City home = Residence(student);
             return Ledger.Rate(student.intelligence, tutor.diplomacy, a.NamingStyle, b.NamingStyle,
-                home != null && home == Residence(tutor), CK3ScriptWorkshop.PublishedCount(tutor.language.id))
-                + school.TutorSupport(tutor.id, student.language.id);
+                home != null && home == Residence(tutor), CK3ScriptWorkshop.PublishedCount(tutor.language.id));
         }
 
         private static void RecordMilestone(Lesson course, int previous, int year)

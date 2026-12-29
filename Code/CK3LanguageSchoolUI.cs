@@ -106,6 +106,9 @@ namespace CK3TabletopMod
                         Ui.Toast("学员、课业或领主已有变动，请核对后再操作。");
                     else
                         action();
+                    // Viewing the other seat opens its native language in this
+                    // pooled window. Never redraw the old language over it.
+                    if (SelectedMetas.selected_language != source) return;
                     refresh();
                     // The outer window preserves scroll position on refresh.
                     // A link from the exam needs to reveal the readings above it.
@@ -399,6 +402,52 @@ namespace CK3TabletopMod
                 "   " + next.Score + "%", Ui.Language, view.Bind(() => Follow(next)));
         }
 
+        private static void ShowSeat(Transform column, Actor pupil, Language target, int score,
+            Ledger.StudyPlan plan, Color ink)
+        {
+            Ui.Body(column, Ui.Short(pupil.getName(), 7) + "  学  " + Ui.Short(target.name, 7), ink).fontStyle = FontStyle.Bold;
+            Ui.Body(column, score >= 100 ? "已精通" : "来年  " + score + "% → " + plan.Next + "%", ink);
+            Native.CreateProgressBar(column, score / 100f, ink);
+            if (score < 100)
+                Ui.Body(column, (plan.InterpreterIn == 0 ? "已可口译" : plan.InterpreterIn + " 年可口译") +
+                    "  ·  " + plan.FluentIn + " 年精通");
+        }
+
+        private static void ExchangePlan(Transform parent, Actor student, Actor tutor, int score,
+            int partnerScore, int rate, bool ongoing)
+        {
+            int otherRate = BaseRate(tutor, student);
+            if (rate <= 0 || otherRate <= 0) return;
+            Ledger.ProjectExchange(score, partnerScore, rate, otherRate, out var first, out var second);
+            RectTransform plan = Ui.Panel(parent, Ui.Culture, ongoing ? "互教课表" : "若结伴互教",
+                "按两人目前的资质与刊本推演，计入相互讲解，不计未来口试和助学。");
+            CK3MetaWideWindowPatches.CreateTwoColRow(plan, 6f, out var left, out var right);
+            ShowSeat(left, student, tutor.language, score, first, Ui.Language);
+            ShowSeat(right, tutor, student.language, partnerScore, second, Ui.Culture);
+        }
+
+        private static void ViewPeer(Actor student, Actor tutor, Language target)
+        {
+            if (FindSpeaker(studentId) != student || FindSpeaker(tutorId) != tutor ||
+                student.id != studentId || tutor.id != tutorId || student.language.id != sourceId ||
+                tutor.language != target || target.id != targetId)
+            {
+                Ui.Toast("两人的母语或身份已有变化，请重新核对。");
+                return;
+            }
+            // Preserve the phrase and this exact pair even if a course has just
+            // ended and the graduate now has another preferred course.
+            int previousTopic = topic;
+            ResetView();
+            topic = previousTopic;
+            studyFirst = true;
+            studentId = tutor.id;
+            sourceId = target.id;
+            tutorId = student.id;
+            targetId = student.language.id;
+            CK3MetaWideWindowPatches.OpenLanguage(target, false);
+        }
+
         private static void PairPanel(Transform parent, Actor student, Actor tutor, Lesson row, Language target,
             WanguoLanguageRecord other, Session view)
         {
@@ -448,12 +497,23 @@ namespace CK3TabletopMod
                 return;
             }
             Lesson reverse = tutor != null ? school.Find(tutor.id, student.language.id) : null;
-            if (reverse != null && reverse.Active && reverse.Tutor == student.id)
-            {
+            bool opposite = reverse != null && reverse.Active && reverse.Tutor == student.id;
+            bool canTeachBoth = edit && tutor != null && CanDirect(tutor);
+            bool available = canTeachBoth && school.Current(tutor.id) == null && (reverse == null || reverse.Score < 100);
+            bool ongoing = !replace && opposite && (studying || score == 100);
+            int free = Ledger.Capacity - school.Lessons.Count;
+            bool mutual = available && free >= (row == null ? 1 : 0) + (reverse == null ? 1 : 0);
+            bool preview = !studying && score < 100 && edit && (mutual || opposite && (row != null || free > 0));
+            int rate = BaseRate(student, tutor);
+            if (ongoing || preview)
+                ExchangePlan(box, student, tutor, score, reverse?.Score ?? 0, rate, ongoing);
+            if (opposite && !ongoing)
                 Ui.Body(box, Ui.Short(tutor.getName()) + " 正向 " + Ui.Short(student.getName()) + " 学" +
                     Ui.Short(student.language.name) + "，熟练度 " + reverse.Score + "%。", Ui.Culture);
-                Native.CreateProgressBar(box, reverse.Score / 100f, Ui.Culture);
-            }
+            if (opposite || !replace && studying && (available || reverse?.Score == 100))
+                Ui.Choice(box, "换到 " + Ui.Short(tutor.getName(), 9) + " 一侧  ·  " +
+                    (opposite || reverse?.Score == 100 ? "查看课业" : "安排互教"), Ui.Culture,
+                    view.Bind(() => ViewPeer(student, tutor, target)));
             if (studying && edit)
                 Ui.Choice(box, "暂停本人的课程  ·  保留进度", Theme.ColWarn, view.Bind(() => school.Pause(row), true));
             if (score == 100)
@@ -471,13 +531,14 @@ namespace CK3TabletopMod
                 return;
             }
             if (replace) Ui.Body(box, "原先生已离任。可另聘上方先生，保留进度与本年的口试、资助记录。", Theme.ColWarn);
-            int pace = Rate(student, tutor);
-            if (pace > 0)
+            if (rate > 0)
             {
                 int editions = CK3ScriptWorkshop.PublishedCount(target.id);
                 int explanation = school.TutorSupport(tutor.id, student.language.id);
-                string when = replace ? "换师后" : studying ? "" : row == null ? "拜师后" : "复课后";
-                string timing = pace >= 100 - score ? "下次授课 +" + (100 - score) + " 点即可结业。通常每年 +" + pace + " 点，"
+                int pace = rate + explanation;
+                string when = replace ? "换师后" : studying ? "" : preview && !opposite ? "单向拜师后" : row == null ? "拜师后" : "复课后";
+                string timing = ongoing || preview && opposite ? "下次授课 +" + Math.Min(100 - score, pace) + " 点，" :
+                    pace >= 100 - score ? "下次授课 +" + (100 - score) + " 点即可结业。通常每年 +" + pace + " 点，"
                     : "每年 +" + pace + " 点，约 " + ((100 - score + pace - 1) / pace) + " 年结业。";
                 Ui.Body(box, when + timing + "已含刊本 +" + editions + "、母语讲解 +" + explanation + "。", Ui.Language);
                 Ui.Body(box, "智识、外交、相近语序和同城授课都有帮助。先生学会学员的母语后，熟练度达 25% 可多教 2 点，达 60% 多教 3 点。", Theme.ColMuted);
@@ -495,15 +556,15 @@ namespace CK3TabletopMod
             }
             else if (!studying)
             {
-                bool domestic = CanDirect(tutor);
-                bool mutual = domestic && school.Current(tutor.id) == null && (reverse == null || reverse.Score < 100);
                 RectTransform options = Native.CreateHRow(box, 4f);
-                Ui.Choice(options, row == null ? "拜师习语" : "继续修习", Ui.Language,
-                    view.Bind(() => Begin(student, tutor, target, false), true), true);
-                if (domestic)
-                    Ui.Choice(options, mutual ? "结伴互教  ·  双向" : "先生已有课业或已精通", Ui.Culture,
+                bool seat = row != null || free > 0;
+                Ui.Choice(options, !seat ? "译馆名册已满" : opposite ? "拜师习语  ·  结成互教" :
+                    row == null ? "拜师习语" : "继续修习", Ui.Language,
+                    view.Bind(() => Begin(student, tutor, target, false), true), true, seat);
+                if (canTeachBoth && !opposite)
+                    Ui.Choice(options, mutual ? "结伴互教  ·  双向" : available ? "互教名额不足" : "先生已有课业或已精通", Ui.Culture,
                         view.Bind(() => Begin(student, tutor, target, true), true), false, mutual);
-                else
+                else if (!canTeachBoth)
                     Ui.Choice(options, "互教需本国先生  ·  查找", Ui.Culture, view.Bind(() =>
                     {
                         Actor local = LocalSpeaker(target);
