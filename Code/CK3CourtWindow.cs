@@ -76,7 +76,7 @@ namespace CK3TabletopMod
             realmId = cityId = riderId = vassalId = 0;
             feudal = false;
             armyPage = 0;
-            practice = false;
+            practice = null;
             audience = null;
             confirmation = null;
             page = Page.Petitions;
@@ -113,7 +113,7 @@ namespace CK3TabletopMod
             realmId = realm.id;
             cityId = vassalId = 0;
             feudal = false;
-            practice = false;
+            practice = null;
             riderId = focus;
             armyPage = 0;
             confirmation = null;
@@ -217,7 +217,7 @@ namespace CK3TabletopMod
                 {
                     if (token != revision || !IsCurrent(k) || page == target) return;
                     page = target;
-                    practice = false;
+                    practice = null;
                     confirmation = null;
                     result = string.Empty;
                     Render(k, true);

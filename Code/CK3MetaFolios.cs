@@ -180,7 +180,7 @@ namespace CK3TabletopMod
                 if (win != null && lang != null && lang.id == subjectId && lang.isAlive())
                     RenderLanguageWideWindow(win, sw, lang, true);
             }
-            else if (page == Page.Exchange)
+            else if (page == Page.Exchange || page == Page.Integration)
             {
                 Culture culture = SelectedMetas.selected_culture;
                 CultureWindow win = sw.GetComponent<CultureWindow>();

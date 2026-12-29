@@ -183,6 +183,27 @@ namespace CK3TabletopMod
         internal bool Playing { get; private set; } = true;
         private double accrued;
 
+        // The annual court refresh replaces the Unity objects. Keep the chosen
+        // uniform, orientation and playhead only until the player leaves the yard.
+        private int home;
+        internal int Dye { get; private set; }
+        internal bool Local { get { return Dye == home; } }
+        internal bool Left { get; private set; }
+
+        internal void UpdateHome(int color)
+        {
+            bool local = Local;
+            home = color >= 0 && color <= Rules.LiveryCount ? color : 0;
+            if (local) Dye = home;
+        }
+
+        internal void Turn() { Left = !Left; }
+        internal void Uniform(int direction)
+        {
+            const int count = Rules.LiveryCount + 1;
+            Dye = direction == 0 ? home : (Dye + count + Math.Sign(direction)) % count;
+        }
+
         internal void Select(Group tab)
         {
             Tab = tab;

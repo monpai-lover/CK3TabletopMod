@@ -24,18 +24,16 @@ namespace CK3TabletopMod
             "看马步与引弓、松弦怎样配合。箭矢仅作示意，实战采用武器本身的射速与射程，骑射不会击飞步兵。"
         };
 
-        private readonly Exercise sheet = new Exercise();
+        private Exercise sheet;
         private Func<bool> current;
-        private int dye, original;
         private float sampled;
-        private bool left;
         private Image background, horse, gear, infantry, dust, mountShadow, footShadow, arrow;
         private Text status, hint, play, rate, previous, next, resetColor;
         private readonly Text[] groups = new Text[Groups.Length];
         private Exercise.Drill captionSource;
         private string[] captions;
 
-        internal static void Place(Transform parent, int original, Func<bool> current)
+        internal static void Place(Transform parent, Exercise sheet, Func<bool> current)
         {
             Transform box = Folio.Panel(parent, Folio.Court, "校场  ·  只供观摩，不调动部队");
             Transform tabs = Native.CreateHRow(box, 2f);
@@ -47,7 +45,7 @@ namespace CK3TabletopMod
             size.flexibleWidth = 1f;
             var yard = stage.GetComponent<CK3RidingYard>();
             yard.current = current;
-            yard.original = yard.dye = original;
+            yard.sheet = sheet;
             yard.background = stage.GetComponent<Image>();
             yard.background.raycastTarget = false;
             yard.background.sprite = CK3Cavalry.PracticeArt(0);
@@ -115,10 +113,10 @@ namespace CK3TabletopMod
             Key(playbar, "下一帧", () => sheet.Step(1));
             rate = Key(playbar, "原速", sheet.Slow);
             Transform colors = Native.CreateHRow(box, 2f);
-            Key(colors, "前一色", () => dye = (dye + Colors.Length - 1) % Colors.Length);
-            resetColor = Key(colors, "", () => dye = original);
-            Key(colors, "后一色", () => dye = (dye + 1) % Colors.Length);
-            Key(colors, "转向", () => left = !left);
+            Key(colors, "前一色", () => sheet.Uniform(-1));
+            resetColor = Key(colors, "", () => sheet.Uniform(0));
+            Key(colors, "后一色", () => sheet.Uniform(1));
+            Key(colors, "转向", sheet.Turn);
             hint = Folio.Body(box, "", Folio.Language);
         }
 
@@ -136,9 +134,9 @@ namespace CK3TabletopMod
             next.text = demo ? "下一段" : "下个动作";
             play.text = sheet.Playing ? "暂停" : "继续";
             rate.text = sheet.Divisor == 1 ? "原速" : sheet.Divisor == 2 ? "半速" : "四分之一速";
-            resetColor.text = (dye == original ? "本国" : "复原") + " · " + Colors[dye];
+            resetColor.text = (sheet.Local ? "本国" : "复原") + " · " + Colors[sheet.Dye];
             hint.text = Hints[(int)sheet.Tab];
-            transform.localScale = new Vector3(left ? -1 : 1, 1, 1);
+            transform.localScale = new Vector3(sheet.Left ? -1 : 1, 1, 1);
             if (captionSource != sheet.Current)
             {
                 captionSource = sheet.Current;
@@ -173,7 +171,7 @@ namespace CK3TabletopMod
             var p = sheet.Now;
             bool demo = sheet.Tab == Group.Charge;
             Sprite body, overlay;
-            bool found = CK3Cavalry.TryPracticeFrame(p.Body, p.Column, dye,
+            bool found = CK3Cavalry.TryPracticeFrame(p.Body, p.Column, sheet.Dye,
                 sheet.Tab == Group.Bow, p.Draw, p.Loose, out body, out overlay);
             status.text = found ? captions[sheet.Frame] : "图集缺失，请检查 Data";
             const float ground = 84, tile = 14;
@@ -210,9 +208,8 @@ namespace CK3TabletopMod
             float now = Time.unscaledTime;
             float elapsed = now - sampled;
             sampled = now;
-            if (!sheet.Advance(elapsed)) return;
             if (!current()) { current = null; return; }
-            Paint();
+            if (sheet.Advance(elapsed)) Paint();
         }
     }
 }

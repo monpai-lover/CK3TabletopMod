@@ -12,7 +12,7 @@ namespace CK3TabletopMod
     {
         private static long riderId;
         private static int armyPage;
-        private static bool practice;
+        private static CK3RidingExercise practice;
         private const int PageSize = 4;
 
         internal static void OpenStable(Kingdom realm, long focus = 0)
@@ -42,15 +42,18 @@ namespace CK3TabletopMod
             Transform tabs = Native.CreateHRow(content, 2f);
             Folio.Choice(tabs, "军马名册", Folio.Culture, () =>
             {
-                if (current() && practice) { practice = false; Render(realm, true); }
-            }, !practice);
+                if (current() && practice != null) { practice = null; Render(realm, true); }
+            }, practice == null);
             Folio.Choice(tabs, "校场演武", Folio.Script, () =>
             {
-                if (current() && !practice) { practice = true; Render(realm, true); }
-            }, practice);
-            if (practice)
+                if (!current() || practice != null) return;
+                practice = new CK3RidingExercise();
+                Render(realm, true);
+            }, practice != null);
+            if (practice != null)
             {
-                CK3RidingYard.Place(content, CK3Cavalry.PracticeLivery(realm), current);
+                practice.UpdateHome(CK3Cavalry.PracticeLivery(realm));
+                CK3RidingYard.Place(content, practice, current);
                 return;
             }
 

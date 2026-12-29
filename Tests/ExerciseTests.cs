@@ -132,6 +132,21 @@ namespace CK3TabletopMod
             yard.Restart();
             Check.True(yard.Frame == 0 && yard.Playing && yard.Divisor == 1, "reset");
             Check.True(yard.Advance(300) && yard.Frame == 6, "bounded catch-up");
+            yard.UpdateHome(2);
+            Check.True(yard.Local && yard.Dye == 2, "opening colors");
+            yard.Uniform(-1);
+            yard.Turn();
+            yard.UpdateHome(3);
+            Check.True(!yard.Local && yard.Left && yard.Dye == 1 && yard.Frame == 6, "preserve preview across years");
+            for (int i = 0; i < Rules.LiveryCount + 1; i++)
+            {
+                Check.Equal((i + 1) % (Rules.LiveryCount + 1), yard.Dye, "each livery once");
+                yard.Uniform(1);
+            }
+            yard.Uniform(0);
+            Check.True(yard.Local && yard.Dye == 3, "restore current realm color");
+            yard.UpdateHome(-1);
+            Check.True(yard.Local && yard.Dye == 0, "no color fallback");
             var other = new Exercise();
             other.Select(Group.Bow);
             Check.True(yard.Tab == Group.Charge && yard.Frame == 6, "no cross-window state");
