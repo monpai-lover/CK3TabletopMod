@@ -7,7 +7,7 @@ namespace CK3TabletopMod
     {
         // Only retain an ID and a tab. Native windows are pooled and can come
         // back with another subject, including a new world with recycled IDs.
-        private enum Page { Overview, Writing, Speech, Exchange, Worship }
+        private enum Page { Overview, Writing, Speech, Exchange, Integration, Worship }
         private static Page page;
         private static long subjectId = -1;
 
@@ -20,6 +20,7 @@ namespace CK3TabletopMod
         internal static void ClearFolios()
         {
             folioRevision++;
+            integrationSubject = integrationTown = -1;
             SelectPage(-1, Page.Overview);
         }
 
@@ -42,7 +43,8 @@ namespace CK3TabletopMod
         {
             folioRevision++;
             if (!TabletopConfig.EnableInstitutions || !CK3InstitutionSystem.Ready) return Page.Overview;
-            if (id != subjectId || (page != section && !(section == Page.Speech && page == Page.Writing)))
+            if (id != subjectId || (page != section && !(section == Page.Speech && page == Page.Writing) &&
+                !(section == Page.Exchange && page == Page.Integration)))
                 SelectPage(id, Page.Overview);
             RectTransform row = CK3DeJureNativeWindow.CreateHRow(root, 3f);
             string label = section == Page.Exchange ? "风土与传统" : section == Page.Worship ? "教义与教规" : "语言文字概览";
@@ -53,7 +55,10 @@ namespace CK3TabletopMod
                 Tab(row, sw, id, Page.Speech, "语言 · 译馆", CK3FolioUI.Language, render);
             }
             else if (section == Page.Exchange)
+            {
                 Tab(row, sw, id, Page.Exchange, "文化传播 · 传习路线", CK3FolioUI.Culture, render);
+                Tab(row, sw, id, Page.Integration, "城邑融汇", CK3FolioUI.Script, render);
+            }
             else
                 Tab(row, sw, id, Page.Worship, "宗教 · 教务", CK3FolioUI.Faith, render);
             return page;

@@ -727,7 +727,10 @@ namespace CK3TabletopMod
                 Page tab = Tabs(root, sw, culture.id, Page.Exchange, refresh);
                 if (tab != Page.Overview)
                 {
-                    CK3CultureExchange.Build(root, culture, rec, refresh);
+                    if (tab == Page.Integration)
+                        RenderCityIntegration(root, sw, culture, refresh);
+                    else
+                        CK3CultureExchange.Build(root, culture, rec, refresh);
                     FinalizeMetaLayout(sw, root, preserveScroll, savedScroll);
                     return;
                 }
@@ -948,8 +951,8 @@ namespace CK3TabletopMod
                     CK3DynastySystem.GetCityEthnicityStats(ci, out domCid, out domEth, out domSt, out domSh, out brk);
                     int cityAssim = CK3WanguoMetaSystem.GetCityAssimilationPct(ci);
                     string rightInfo = cityAssim > 0
-                        ? string.Format("{0}人 · 同化{1}% ▸", ci.getPopulationPeople(), cityAssim)
-                        : string.Format("{0}人 · 纯度{1:0}% ▸", ci.getPopulationPeople(), domSh * 100f);
+                        ? string.Format("{0}人 · 融汇{1}% ▸", ci.getPopulationPeople(), cityAssim)
+                        : string.Format("{0}人 · 主族群{1:0}% ▸", ci.getPopulationPeople(), domSh * 100f);
                     CK3DeJureNativeWindow.CreateClickableRow(cBox, i, "iconCity",
                         ci.name, rightInfo,
                         CK3DeJureNativeWindow.ColCream, cityAssim > 0 ? CK3DeJureNativeWindow.ColAmber : CK3DeJureNativeWindow.ColMuted,
@@ -1775,7 +1778,7 @@ namespace CK3TabletopMod
                     icon = "iconCity";
                     follow = () => { if (World.world.cities?.get(id) == town) JumpToCity(town); };
                     break;
-                case "译馆":
+                case "译馆": case "异地互教":
                     Actor person = CK3DynastySystem.TryFindLiveActor(id);
                     if (person == null || person.data == null || World.world.units?.get(id) != person) return false;
                     target = person.getName();

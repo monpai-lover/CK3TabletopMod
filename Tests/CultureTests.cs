@@ -1,13 +1,46 @@
 #if CK3_RULE_TESTS
 using System.Collections.Generic;
 using static CK3TabletopMod.CK3CultureExchange;
+using Integration = CK3TabletopMod.CK3IntegrationRules;
 
 namespace CK3TabletopMod
 {
     internal static class CultureTests
     {
+        private static void CivicIntegration()
+        {
+            var basic = Integration.Annual(Integration.Integrate, false, false, false, 59, false, false);
+            var force = Integration.Annual(Integration.Resettle, false, true, true, 60, true, true);
+            Check.Equal(6, basic.Total, "Gentle integration");
+            Check.Equal(33, force.Total, "Policy, syllabary, academy, literacy, related culture and capital");
+            Check.Equal(0, Integration.Annual(Integration.Autonomy, false, true, true, 100, true, true).Total,
+                "Autonomy pauses even capitals");
+            Check.Equal(0, Integration.Annual(Integration.Resettle, true, true, true, 100, true, true).Total,
+                "Sieges pause integration");
+            Check.Equal(17, basic.YearsLeft(0), "Ceiling years for integration");
+            Check.Equal(1, force.YearsLeft(67), "Final year estimate");
+            const long local = 4294967711, target = 9349202729;
+            Check.Equal(54, Integration.Progress(54, 0, 0, local, target), "Old percentages survive the first survey");
+            Check.Equal(85, Integration.Progress(85, local, target, local, target), "Same cultures under a new ruler");
+            Check.Equal(0, Integration.Progress(99, local, target, local, target + 1), "A new destination starts from zero");
+            Check.Equal(0, Integration.Progress(99, local, target, local + 1, target), "A new source starts from zero");
+            Check.Equal(0, Integration.Progress(99, 0, target, local, target), "Incomplete stamp is not a v1 city");
+            Check.Equal(0, Integration.Progress(99, 0, 0, target, target), "No conversion to own culture");
+            Check.Equal(0, Integration.Needed(0, 0), "No imaginary residents");
+            Check.Equal(2, Integration.Needed(3, 0), "Leave a minority in a hamlet");
+            Check.Equal(4, Integration.Needed(10, 3), "Count existing members first");
+            Check.Equal(0, Integration.Needed(10, 8), "Majority over target needs no action");
+            foreach (int n in new[] { 1, 2, 5, 13, 407, int.MaxValue })
+            {
+                int need = Integration.Needed(n, 0);
+                Check.True(need > n / 2 && need <= n, "Majority cannot exceed population");
+                Check.Equal(0, Integration.Needed(n, need), "Repeat application is stable");
+            }
+        }
+
         internal static void Run()
         {
+            CivicIntegration();
             var native = new[] { "丝路行商", "水利农耕" };
             var source = new Town { Id = long.MaxValue, Realm = 2, Culture = 12, Traditions = native, Merchant = true };
             var target = new Town { Id = 43, Realm = 1, Culture = 11, Traditions = new[] { "丝路行商" },

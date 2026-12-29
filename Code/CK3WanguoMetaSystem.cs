@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using System.Text;
 using HarmonyLib;
 using UnityEngine;
@@ -119,15 +118,11 @@ namespace CK3TabletopMod
     {
         private const string KeyMetaMapStats = "ck3_wanguo_meta_v1";
         private const string KeyKingdomEthnicPolicy = "ck3_eth_policy";
-        private const string KeyCityAssimilationPct = "ck3_eth_assim";
         private const int MaxSavedEventsPerEntry = 16;
 
-        public const int EthnicPolicyIntegrate = 0;   // 怀柔融汇（稳步同化）
-        public const int EthnicPolicyAutonomy = 1;    // 羁縻自治（宽容减乱）
-        public const int EthnicPolicyForceAssim = 2;  // 迁民同化（极速同化）
-
-        private static readonly MethodInfo CitySetCultureMethod = AccessTools.Method(typeof(City), "setCulture", new Type[] { typeof(Culture) });
-        private static readonly MethodInfo CitySetLanguageMethod = AccessTools.Method(typeof(City), "setLanguage", new Type[] { typeof(Language) });
+        public const int EthnicPolicyIntegrate = CK3IntegrationRules.Integrate;   // 怀柔融汇（稳步同化）
+        public const int EthnicPolicyAutonomy = CK3IntegrationRules.Autonomy;    // 羁縻自治（宽容减乱）
+        public const int EthnicPolicyForceAssim = CK3IntegrationRules.Resettle;  // 迁民同化（极速同化）
 
         public static readonly string[] CultureEthosNamesZh =
         {
@@ -1317,8 +1312,8 @@ namespace CK3TabletopMod
             switch (policy)
             {
                 case EthnicPolicyAutonomy:   return "暂停同化 · 降低异族动荡和异圈隔阂 · 贡税 −8%";
-                case EthnicPolicyForceAssim: return "同化每年基础 +15 · 异族城动荡 +5";
-                default:                     return "同化每年基础 +6 · 满 100 后改变城市文化与语言";
+                case EthnicPolicyForceAssim: return "每年基础 +15 · 满 100 时推行本国文化和语言 · 异族城动荡 +5";
+                default:                     return "每年基础 +6 · 满 100 时融入本国文化，保留母语，可跨城互教";
             }
         }
 
@@ -1338,29 +1333,25 @@ namespace CK3TabletopMod
 
         public static int GetCityAssimilationPct(City c)
         {
-            if (c == null || c.data == null) return 0;
-            int v;
-            c.data.get(KeyCityAssimilationPct, out v, 0);
-            return Mathf.Clamp(v, 0, 100);
+            return CK3CulturalIntegration.GetProgress(c);
         }
 
         private static void TickCityEthnicAssimilation(int curYear)
         {
             if (World.world == null || World.world.kingdoms == null || World.world.kingdoms.list == null) return;
             List<Kingdom> ks = World.world.kingdoms.list;
-            Kingdom playerK = CK3LordPlaySystem.IsActive ? CK3LordPlaySystem.GetPlayerKingdom() : null;
 
             for (int ki = 0; ki < ks.Count; ki++)
             {
                 Kingdom k = ks[ki];
-                if (k == null || !k.isAlive() || !k.isCiv() || k.wild || k.cities == null) continue;
+                if (!LiveRealm(k) || k.cities == null) continue;
                 Culture kCult = k.getCulture();
-                if (kCult == null || !kCult.isAlive()) continue;
+                if (kCult == null || kCult.data == null || !kCult.isAlive() || kCult.isRekt() ||
+                    World.world.cultures == null || World.world.cultures.get(kCult.id) != kCult) continue;
 
                 WanguoCultureRecord kCRec = GetCultureForExchange(kCult);
                 Language kLang = k.getLanguage();
                 WanguoLanguageRecord kLRec = (kLang != null && kLang.isAlive()) ? GetOrCreateLanguage(kLang) : null;
-                int policy = GetEthnicPolicy(k);
 
                 // Culture Ethos (礼乐文治) or Ideograph Script gentle Mandate stability (+1/yr when <82)
                 KingdomInstitution kInfo = CK3InstitutionSystem.GetInfo(k);
@@ -1374,84 +1365,7 @@ namespace CK3TabletopMod
                     }
                 }
 
-                if (policy == EthnicPolicyAutonomy) continue; // Tolerant autonomy does not force-convert cities
-
-                int kStyle = CK3DynastySystem.GetOrAssignCultureNamingStyle(kCult, k);
-                int baseStep = (policy == EthnicPolicyForceAssim) ? 15 : 6;
-                if (kLRec != null && (kLRec.ScriptTypeKey == "syllabary" || kLRec.ScriptTypeKey == "abugida")) baseStep += 3;
-                if (kCRec != null && HasCultureTradition(kCRec, "书院兴学")) baseStep += 3;
-                if (kCRec != null && kCRec.LiteracyPct >= 60) baseStep += 2;
-
-                for (int ci = 0; ci < k.cities.Count; ci++)
-                {
-                    City c = k.cities[ci];
-                    if (c == null || !c.isAlive() || c.data == null) continue;
-                    Culture cCult = c.getCulture();
-                    if (cCult == null || cCult == kCult)
-                    {
-                        if (GetCityAssimilationPct(c) != 0) c.data.set(KeyCityAssimilationPct, 0);
-                        continue;
-                    }
-                    if (CK3WarSystem.IsCityOccupied(c)) continue;
-
-                    int cStyle = CK3DynastySystem.GetOrAssignCultureNamingStyle(cCult, k);
-                    int step = baseStep + (cStyle == kStyle ? 4 : 0) + (c.isCapitalCity() ? 6 : 0);
-                    int cur = GetCityAssimilationPct(c);
-                    int next = Math.Min(100, cur + step);
-                    if (next >= 100)
-                    {
-                        string oldEth = CK3DynastySystem.GetOrAssignEthnicityName(cCult, k);
-                        string newEth = CK3DynastySystem.GetOrAssignEthnicityName(kCult, k);
-                        ConvertCityToCultureAndLanguage(c, kCult, kLang);
-                        c.data.set(KeyCityAssimilationPct, 0);
-
-                        string note = string.Format("「{0}」完成民族文化融汇（{1} → {2}），归入主体文教！", c.name, oldEth, newEth);
-                        CK3KingdomArchive.RecordMilestone(k.id, "融汇", note);
-                        if (kCRec != null) AddMetaEvent(kCRec.Events, curYear, "同化", note, k.id);
-                        if (k == playerK && TabletopControlUI.Instance != null)
-                            TabletopControlUI.Instance.ShowToast("◆ " + note);
-                    }
-                    else
-                    {
-                        c.data.set(KeyCityAssimilationPct, next);
-                    }
-                }
-            }
-        }
-
-        private static void ConvertCityToCultureAndLanguage(City c, Culture targetCult, Language targetLang)
-        {
-            if (c == null || !c.isAlive() || targetCult == null || !targetCult.isAlive()) return;
-            try
-            {
-                if (CitySetCultureMethod != null) CitySetCultureMethod.Invoke(c, new object[] { targetCult });
-                if (targetLang != null && targetLang.isAlive() && CitySetLanguageMethod != null && c.getLanguage() != targetLang)
-                    CitySetLanguageMethod.Invoke(c, new object[] { targetLang });
-
-                if (c.units != null && c.units.Count > 0)
-                {
-                    int converted = 0;
-                    int cap = Math.Max(8, (c.units.Count * 7) / 10);
-                    for (int i = 0; i < c.units.Count && converted < cap; i++)
-                    {
-                        Actor u = c.units[i];
-                        if (u == null || !u.isAlive() || !u.isSapient()) continue;
-                        if (u.culture != targetCult)
-                        {
-                            u.setCulture(targetCult);
-                            converted++;
-                        }
-                        if (targetLang != null && targetLang.isAlive() && u.language != targetLang)
-                        {
-                            u.setLanguage(targetLang);
-                        }
-                    }
-                }
-                CK3InstitutionSystem.NotifyExternalStateChanged();
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning("[CK3TabletopMod] ConvertCityToCultureAndLanguage warning: " + ex.Message);
+                CK3CulturalIntegration.Advance(k, kCRec, curYear);
             }
         }
 
@@ -1777,7 +1691,7 @@ namespace CK3TabletopMod
             return delta;
         }
 
-        private static bool HasCultureTradition(WanguoCultureRecord rec, string tradName)
+        internal static bool HasCultureTradition(WanguoCultureRecord rec, string tradName)
         {
             if (rec == null || rec.Traditions == null || string.IsNullOrEmpty(tradName)) return false;
             for (int i = 0; i < rec.Traditions.Length; i++)
