@@ -435,7 +435,7 @@ namespace CK3TabletopMod
                 for (int pass = 0; pass < 2; pass++)
                 {
                     var links = CK3DeJureContinuity.Match(old, next);
-                    var preview = new CK3DeJureForecast(old, next, links.NewIndex);
+                    var preview = new CK3DeJureForecast(old, next, links.NewIndex, links.ManualSuccessor);
                     int awards = 0;
                     for (int i = 0; i < expected.Length; i++)
                     {
@@ -446,8 +446,13 @@ namespace CK3TabletopMod
                         Check.True(overlaps[i, j] > 0 && old.Titles[0][i].SameManualName(next.Titles[0][j]),
                             "a successful claim moves the whole set to a real overlap");
                     }
-                    Check.True(preview.BeforeLocks == expected.Length && preview.AfterLocks == awards,
+                    Check.True(preview.BeforeLocks == expected.Length && preview.AfterLocks == awards &&
+                        preview.KeptNames.Count == awards && preview.LostNames.Count == expected.Length - awards,
                         "forecast and individual destinations agree");
+                    foreach (var entry in preview.KeptNames)
+                        Check.True(entry.Target == expected[entry.Index] &&
+                            entry.Overlap == overlaps[entry.Index, entry.Target],
+                            "the review lists the final assignment and its exact shared area");
                 }
                 before.Reverse();
                 after.Reverse();
@@ -510,6 +515,39 @@ namespace CK3TabletopMod
             Check.True(intact, "a long non-recursive path transfers every island name once");
         }
 
+        private static void CrowdedMerger()
+        {
+            var before = new List<ushort>();
+            var after = new List<ushort>();
+            void Share(int old, int next, int area)
+            {
+                for (int i = 0; i < area; i++)
+                {
+                    before.Add((ushort)old);
+                    after.Add((ushort)next);
+                }
+            }
+            // The 120 one-destination claims cannot pay for shifting all 64
+            // winners. They must leave the separate two-name contest unaffected.
+            for (int i = 1; i <= 64; i++)
+            {
+                Share(i, i, 4);
+                Share(i, i + 1, 3);
+                Share(0, i, 1);
+            }
+            for (int i = 65; i <= 184; i++) Share(i, 1, 3);
+            Share(185, 66, 2);
+            Share(185, 67, 1);
+            Share(186, 66, 2);
+            var previous = Survey(before.ToArray());
+            var proposed = Survey(after.ToArray());
+            for (int i = 0; i < 186; i++) SetReading(previous.Titles[0][i], 1, "Town " + i);
+            var matches = CK3DeJureContinuity.Match(previous, proposed);
+            Check.True(matches.ManualSuccessor(0, 0) == 0 && matches.ManualSuccessor(0, 64) == -1 &&
+                matches.ManualSuccessor(0, 184) == 66 && matches.ManualSuccessor(0, 185) == 65,
+                "a crowded merger leaves useful alternatives on an unrelated island");
+        }
+
         private static void ReadingEditHistory()
         {
             var map = Map(4, 1, 1,1,2,2);
@@ -555,6 +593,7 @@ namespace CK3TabletopMod
             SurveySplitsAndMergers();
             ReadingContinuity();
             ContestedNames();
+            CrowdedMerger();
             ReadingEditHistory();
             var virgin = Reload(Map(2, 1, 0, 0));
             Check.Equal(0, virgin.Titles[2].Count, "untouched ocean stays distinct from retired land");

@@ -224,13 +224,18 @@ namespace CK3TabletopMod
                 "clearing a shared override reveals each site's own root");
             SetReading(county, 1, "West Reach");
             var split = CountiesAt(1,1,2,1,1,1,1,1);
-            CK3DeJureContinuity.Match(map, split);
+            var links = CK3DeJureContinuity.Match(map, split);
             sites.Apply(split);
             var west = split.Titles[0][0];
             var seat = split.Titles[0][1];
             Check.True(west.Name == "洛阳" && Reading(west, 1, false) == "West Reach" &&
                 seat.Name == "长安" && !seat.HasReadings && Reading(seat, 1, false) == "长安",
                 "the legal reading follows overlap once, while the old root stays at its own site");
+            var view = new CK3DeJureForecast(map, split, links.NewIndex, links.ManualSuccessor);
+            Check.True(view.KeptNames.Count == 1 && view.LostNames.Count == 0 &&
+                view.KeptNames[0].Name == "长安" && view.KeptNames[0].NewName == "洛阳" &&
+                view.KeptNames[0].Matches("West Reach") && view.KeptNames[0].Overlap == 7,
+                "survey distinguishes retention of a reading from retention of a historical root");
             west.Name = "东都";
             west.ToponymStyle = Locked;
             sites.Apply(split);
