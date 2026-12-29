@@ -150,6 +150,8 @@ namespace CK3TabletopMod
             rider.data.set(FootKey, true);
             ManualOrder(m);
             if (m.Horse.is_moving) m.Horse.stopMovement();
+            // Forced dismounts and older saves may still share a single point.
+            StandAside(m);
             // A paused world will not sample another step until it resumes.
             m.Position = m.Horse.current_position;
             m.Motion = new Rules.Stride { Right = m.Motion.Right };

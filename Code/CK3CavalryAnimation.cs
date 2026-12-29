@@ -366,6 +366,25 @@ namespace CK3TabletopMod
                     Vector3 p = data.positions[i];
                     p.x -= a.move_jump_offset.x;
                     p.y -= a.move_jump_offset.y;
+                    if (!horse && !m.Riding)
+                    {
+                        // The real horse has stepped aside. Move the remaining
+                        // composite frames and shadow to its new hoof position
+                        // before DrawEquipment anchors the weapon to this pose.
+                        float t = Rules.DismountProgress(now - m.ChangedAt);
+                        float dx = (m.Horse.current_position.x - a.current_position.x) * t;
+                        float dy = (m.Horse.current_position.y - a.current_position.y) * t;
+                        float dz = m.Horse.is_visible ? (m.Horse.cur_transform_position.z - p.z) * t : 0;
+                        p.x += dx;
+                        p.y += dy;
+                        p.z += dz;
+                        if (data.shadows[i])
+                        {
+                            data.shadow_position[i].x += dx;
+                            data.shadow_position[i].y += dy;
+                            data.shadow_position[i].z += dz;
+                        }
+                    }
                     data.positions[i] = p;
                     // WorldBox's stock sprites face left. This sheet faces right.
                     data.rotations[i] = new Vector3(0, m.Motion.Right ? 0 : 180, 0);

@@ -9,6 +9,26 @@ namespace CK3TabletopMod
         internal const int AutoLimit = 96, WorldLimit = 144;
         internal const float Reach = 3.5f, MaxImpactReach = 3f, LowerAt = 1f, RunUp = 3f, Recovery = 5f;
         internal const float MountTime = .64f, StrikeTime = .40f, ImpactTime = .48f, HurtTime = .36f, FallTime = .72f;
+        internal const float DismountReach = 1.5f;
+
+        // The rider leaves the saddle after the first pose and lands on the
+        // seventh. Ease the combined sprite onto the horse's resting spot.
+        internal static float DismountProgress(double age)
+        {
+            double t = (age * Columns / MountTime - 1) / (Columns - 2);
+            if (!(t > 0)) return 0;
+            return t >= 1 ? 1 : (float)(t * t * (3 - 2 * t));
+        }
+
+        // The last dismount pose puts the rider behind the horse. Prefer a
+        // forward step, then either flank. Exclude cells too close to separate
+        // the pair or too far away when the rider is between tile centres.
+        internal static float DismountScore(float dx, float dy, bool right)
+        {
+            float distance2 = dx * dx + dy * dy;
+            if (!(distance2 >= .65f * .65f && distance2 <= DismountReach * DismountReach)) return -1;
+            return 3 + (right ? dx : -dx) - Math.Abs(1 - distance2);
+        }
 
         // PNG rows, top to bottom.
         internal enum Clip

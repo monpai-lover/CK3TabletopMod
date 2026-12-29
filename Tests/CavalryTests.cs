@@ -134,11 +134,34 @@ namespace CK3TabletopMod
             }
         }
 
+        private static void CheckDismount()
+        {
+            Check.True(Rules.DismountScore(1, 0, true) > Rules.DismountScore(0, 1, true), "Right-facing horse takes a forward step");
+            Check.True(Rules.DismountScore(-1, 0, false) > Rules.DismountScore(1, 0, false), "Mirror the landing when facing left");
+            Check.True(Rules.DismountScore(0, -1, false) > Rules.DismountScore(1, 0, false), "Prefer the open flank over moving backwards");
+            Check.True(Rules.DismountScore(-1.5f, 0, true) >= 0, "A backwards landing at the reach limit is possible");
+            Check.True(Rules.DismountScore(.4f, 0, true) < 0, "Do not land directly on the rider");
+            Check.True(Rules.DismountScore(1.5f, .1f, true) < 0, "An actor in mid-step cannot teleport two tiles");
+            Check.True(Rules.DismountScore(float.NaN, 0, true) < 0, "Reject a missing location");
+            Check.Equal(0f, Rules.DismountProgress(-1), "No sidestep before the order");
+            Check.Equal(0f, Rules.DismountProgress(Rules.MountTime / 8), "Keep first dismount pose anchored");
+            Check.Equal(.5f, Rules.DismountProgress(Rules.MountTime / 2), "Midpoint of dismount");
+            Check.Equal(1f, Rules.DismountProgress(Rules.MountTime), "Native horse appears at the landing point");
+            float previous = 0;
+            for (int i = 0; i <= 32; i++)
+            {
+                float step = Rules.DismountProgress(Rules.MountTime * (double)i / 32);
+                Check.True(step >= previous && step <= 1 && step - previous < .07f, "Continuous dismount step " + i);
+                previous = step;
+            }
+        }
+
         internal static void Run()
         {
             CheckLiveries();
             CheckArchers();
             CheckPrintedOrders();
+            CheckDismount();
             Check.Equal(0, Rules.Allowance(3, true, true), "A tiny formation does not create mounts");
             Check.Equal(1, Rules.Allowance(4, false, false), "First ordinary squad");
             Check.Equal(2, Rules.Allowance(20, false, false), "One ordinary mount per ten");

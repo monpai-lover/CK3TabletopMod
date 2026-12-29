@@ -16,6 +16,7 @@ namespace CK3TabletopMod
         private const string HorseKey = "ck3_cavalry_horse", OwnerKey = "ck3_cavalry_owner";
         private const string MountedKey = "ck3_cavalry_riding", ReadyKey = "ck3_cavalry_ready";
         private const string RemountedKey = "ck3_cavalry_remounted";
+        private const string InsetKey = "ck3_cavalry_inset";
         private const string AutoKey = "ck3_cavalry_issued", FootKey = "ck3_cavalry_stay_on_foot";
         private static readonly Dictionary<long, Mount> Horses = new Dictionary<long, Mount>();
         private static readonly Dictionary<long, Mount> Owners = new Dictionary<long, Mount>();
@@ -44,7 +45,7 @@ namespace CK3TabletopMod
             internal double FollowAt, AgeAt;
             internal double SampleAt;
             internal float FollowScale = 1;
-            internal WorldTile FollowTarget;
+            internal WorldTile FollowTarget, InsetTile;
             internal double DamageAt = -100, HighlightAt = -100;
 
             // ActorManager pools actor objects. A reused reference with a new
@@ -75,6 +76,7 @@ namespace CK3TabletopMod
             {
                 return (Riding || now - ChangedAt < Rules.MountTime) && Alive && HasOwner &&
                     Owner.is_visible && !Owner.isInsideSomething() &&
+                    (Riding || (Owner.current_position - Horse.current_position).sqrMagnitude <= Rules.DismountReach * Rules.DismountReach) &&
                     (rangedSheet != null || ArmamentOf(Owner) == Rules.Armament.Lance);
             }
         }
@@ -218,6 +220,7 @@ namespace CK3TabletopMod
                 if (!Living(horse) || !IsHorse(horse) || Horses.ContainsKey(horse.id) ||
                     World.world.units.get(horse.id) != horse) continue;
                 Mount m = Track(horse);
+                RestoreInset(m);
                 long ownerId, horseId;
                 horse.data.get(OwnerKey, out ownerId, 0L);
                 Actor owner = ownerId > 0 ? World.world.units.get(ownerId) : null;
@@ -234,6 +237,7 @@ namespace CK3TabletopMod
                         m.Riding = !stayOnFoot && m.Riding && AtlasReady && CanMeet(m, owner);
                         if (m.Riding)
                         {
+                            ClearInset(m);
                             m.Motion.Right = owner.flip;
                             if (m.Run.ReadyAt > Now)
                             {
@@ -387,9 +391,84 @@ namespace CK3TabletopMod
             if (tiles != null)
             {
                 foreach (WorldTile tile in tiles)
-                    if (Land(tile) && !tile.isOnFire() && origin.isSameIsland(tile)) return tile;
+                    if (SafeBeside(origin, tile)) return tile;
             }
             return origin;
+        }
+
+        private static bool SafeBeside(WorldTile origin, WorldTile tile)
+        {
+            return Land(tile) && !tile.isOnFire() && !tile.hasBuilding() && origin.isSameIsland(tile);
+        }
+
+        // Actor.saveCoordinates records only the tile. On a one-tile island
+        // remember the side as the sign of (tile ID + 1), including tile zero.
+        private static void RestoreInset(Mount m)
+        {
+            long saved;
+            m.HorseData.get(InsetKey, out saved, 0L);
+            if (saved == 0) return;
+            WorldTile tile = m.Horse.current_tile;
+            if (Grounded(m.Horse) && !m.Horse.is_moving && !tile.hasBuilding() && !tile.isOnFire() &&
+                (saved == tile.tile_id + 1L || saved == -(tile.tile_id + 1L)))
+            {
+                Vector3 centre = tile.posV3;
+                Vector2 rest = new Vector2(centre.x + (saved > 0 ? .4f : -.4f), centre.y);
+                if (m.Position.x == centre.x && m.Position.y == centre.y)
+                    m.Position = m.Horse.current_position = rest;
+                if ((rest - m.Position).sqrMagnitude == 0)
+                {
+                    m.InsetTile = tile;
+                    return;
+                }
+            }
+            m.HorseData.removeLong(InsetKey);
+        }
+
+        private static void ClearInset(Mount m)
+        {
+            if (m.InsetTile == null) return;
+            m.InsetTile = null;
+            if (m.SameHorse) m.HorseData.removeLong(InsetKey);
+        }
+
+        // Commit the landing now. The next simulation tick may be delayed by
+        // pause, a save or an immediate release, so moveTo alone isn't enough.
+        private static void StandAside(Mount m)
+        {
+            Actor owner = m.Owner, horse = m.Horse;
+            if (horse.is_moving || horse.current_tile != owner.current_tile || !Grounded(owner) || !Grounded(horse) ||
+                (horse.current_position - owner.current_position).sqrMagnitude > .01f) return;
+
+            WorldTile here = owner.current_tile;
+            WorldTile best = null;
+            float score = -1;
+            Vector2 feet = owner.current_position;
+            // neighbours excludes diagonals, so this cannot cut across walls.
+            if (here.neighbours != null)
+            {
+                foreach (WorldTile tile in here.neighbours)
+                {
+                    if (!SafeBeside(here, tile)) continue;
+                    float candidate = Rules.DismountScore(tile.posV3.x - feet.x, tile.posV3.y - feet.y, m.Motion.Right);
+                    if (candidate <= score) continue;
+                    best = tile;
+                    score = candidate;
+                }
+            }
+            ClearInset(m);
+            if (best != null) horse.setCurrentTilePosition(best);
+            else if (!here.isOnFire() && !here.hasBuilding())
+            {
+                // Isolated tile. posV3 is its centre, so stay within its bounds.
+                Vector3 centre = here.posV3;
+                if (Math.Abs(centre.x - feet.x) > .5f || Math.Abs(centre.y - feet.y) > .5f) return;
+                bool right = centre.x == feet.x ? m.Motion.Right : centre.x > feet.x;
+                horse.current_position = new Vector2(centre.x + (right ? .4f : -.4f), centre.y);
+                m.InsetTile = here;
+                horse.data.set(InsetKey, right ? here.tile_id + 1L : -(here.tile_id + 1L));
+            }
+            m.Position = horse.current_position;
         }
 
         private static Mount Spawn(WorldTile tile, bool issued, out string message)
@@ -452,6 +531,7 @@ namespace CK3TabletopMod
                     return false;
                 }
                 m.Horse.stopMovement();
+                ClearInset(m);
                 m.Horse.setCurrentTilePosition(Beside(rider));
                 m.Position = m.Horse.current_position;
                 m.Motion = new Rules.Stride { Right = m.Horse.flip };
@@ -467,6 +547,7 @@ namespace CK3TabletopMod
             }
             if (m == null) m = Spawn(Beside(rider), false, out message);
             if (m == null) return false;
+            ClearInset(m);
             Bind(m, rider);
             ManualOrder(m);
             message = L("战马已配给此人。", "The horse is assigned to this rider.");
@@ -516,6 +597,7 @@ namespace CK3TabletopMod
                 return false;
             }
             SetMounted(m, false);
+            StandAside(m);
             ManualOrder(m);
             // Persist the order on the rider too. Losing the led horse must
             // not make a later army muster undo a player's explicit dismount.
@@ -546,6 +628,7 @@ namespace CK3TabletopMod
             m.Run.Interrupt();
             if (ride)
             {
+                ClearInset(m);
                 // A new saddle session inherits the horse's cooldown but must
                 // never replay the previous charge on a quick save and reload.
                 if (m.Run.ReadyAt > Now) m.Horse.data.set(RemountedKey, true);

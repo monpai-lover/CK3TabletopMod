@@ -27,6 +27,7 @@ namespace CK3TabletopMod
                     {
                         if (m.DeathAt < 0)
                         {
+                            ClearInset(m);
                             Unbind(m);
                             m.DeathAt = now;
                         }
@@ -89,6 +90,10 @@ namespace CK3TabletopMod
 
             Actor moving = m.Riding ? m.Owner : horse;
             Vector2 delta = moving.current_position - m.Position;
+            // Reuse the stride sample. Resting horses never need a position
+            // rewrite or save-data access after their initial placement.
+            if (m.InsetTile != null && (delta.x != 0 || delta.y != 0 ||
+                horse.current_tile != m.InsetTile || horse.is_moving)) ClearInset(m);
             bool attacking = now - m.ImpactAt < Rules.ImpactTime || now - m.StrikeAt < Rules.StrikeTime;
             if (m.Riding) UpdateBow(m, now);
             if (recoil || moving.under_forces) delta = default(Vector2);
