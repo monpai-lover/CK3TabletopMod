@@ -25,6 +25,11 @@ namespace CK3TabletopMod
 
         public static void Toggle(Kingdom preferredKingdom, City preferredCity = null)
         {
+            if (CK3DeJureReview.IsOpen)
+            {
+                CK3DeJureReview.Clear();
+                return;
+            }
             if (IsOpen)
             {
                 Close();
@@ -33,8 +38,8 @@ namespace CK3TabletopMod
             Kingdom k = ResolveKingdom(preferredKingdom);
             if (k == null)
             {
-                if (TabletopControlUI.Instance != null)
-                    TabletopControlUI.Instance.ShowToast(CK3InstitutionSystem.L("当前地图暂无文明王国可查看体制。", "No living kingdom to inspect."));
+                // Borders and names exist before the first settlement.
+                CK3DeJureReview.Open(null);
                 return;
             }
             Open(k, preferredCity ?? k.capital);

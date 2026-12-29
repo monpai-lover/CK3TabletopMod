@@ -26,6 +26,16 @@ namespace CK3TabletopMod
 
         private static string L(string zh, string en) => SystemMap.L(zh, en);
 
+        internal static bool IsOpen => window != null && ScrollWindow.isCurrentWindow(WindowId);
+
+        private static void EditCurrent(int level, int index = -1)
+        {
+            // Always leave the proposal without committing. The index in the
+            // ledger belongs to the original map, never to the candidate.
+            Clear();
+            CK3GodPowers.Open(level, index);
+        }
+
         private static void DisposeChart()
         {
             if (chart != null) Object.Destroy(chart);
@@ -235,6 +245,8 @@ namespace CK3TabletopMod
             UI.Body(line, L("重叠 ", "Shared ") + entry.Overlap, UI.Script);
             UI.Body(line, L("新地 ", "Proposed ") + entry.Proposed.Count, UI.Culture);
             Plot(box, new F.Miniature(survey, entry), 0);
+            UI.Choice(box, L("保留原图  ·  回原地修界", "Keep map and edit original borders"), UI.Language,
+                Bind(token, () => EditCurrent(entry.Tier, entry.Index)));
             UI.Body(box, L("红为仅原有，金为重叠，青为仅新增。北向上，按地块放大。",
                 "Red is old only, gold shared, green new only. Local view, north up."), Native.ColMuted, 7);
             if (entry.Locked) UI.Body(box, L("手定本名   ", "Locked base   ") + entry.Name, UI.Script);
@@ -320,6 +332,7 @@ namespace CK3TabletopMod
             else UI.Body(notes, L("各级地界均无变化，不需要重算。", "All borders match. No redraw is needed."), UI.Culture);
             var actions = Native.CreateHRow(notes, 4f);
             UI.Choice(actions, L("保留原图", "Keep current map"), UI.Culture, Bind(token, Return));
+            UI.Choice(actions, L("手动修界", "Edit borders"), UI.Language, Bind(token, () => EditCurrent(tier)));
             UI.Choice(actions, local ? L("确认重算伯侯", "Redraw lower tiers") :
                 L("确认重算六级", "Redraw all six tiers"), Lost, Bind(token, Approve), enabled: survey.Changed);
         }
