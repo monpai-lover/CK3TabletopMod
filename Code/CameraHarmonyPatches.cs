@@ -588,29 +588,40 @@ namespace CK3TabletopMod
         [HarmonyPatch(typeof(Actor), nameof(Actor.updatePos))]
         public static class Patch_Actor_UpdatePos
         {
+            internal static float FlightLift(float height)
+            {
+                return height > 0.0f ? Math.Min(height * 0.03f, 1.2f) : 0.0f;
+            }
+
+            internal static float BodyOffset()
+            {
+                float flatInv = 1.0f - CK3Terrain3DRenderer.FastFlatMapLerp;
+                return 0.30f + (flatInv > 0.0f ? (flatInv < 1.0f ? 0.30f * flatInv : 0.30f) : 0.0f);
+            }
+
             public static void Postfix(Actor __instance, ref Vector3 __result)
             {
                 if (!TabletopConfig.Enabled) return;
                 float rawZ = __instance.cur_transform_position.z;
-                float flightLift = rawZ > 0.0f ? (rawZ * 0.03f < 1.2f ? rawZ * 0.03f : 1.2f) : 0.0f;
+                float flightLift = FlightLift(rawZ);
 
                 if (CK3Terrain3DRenderer.FastElevationActive)
                 {
                     float[] lut = CK3Terrain3DRenderer.FastUnitLandUp;
                     int lutW = CK3Terrain3DRenderer.FastLutW;
                     int lutH = CK3Terrain3DRenderer.FastLutH;
-                    int x = (int)__instance.cur_transform_position.x;
+                    // The rendered pose includes jumps, shakes and altitude. Sample the
+                    // actual ground contact so these offsets never select a nearby cliff.
+                    int x = (int)__instance.current_position.x;
                     if (x < 0) x = 0; else if (x >= lutW) x = lutW - 1;
-                    int y = (int)__instance.cur_transform_position.y;
+                    int y = (int)__instance.current_position.y;
                     if (y < 0) y = 0; else if (y >= lutH) y = lutH - 1;
 
                     float up = lut[y * lutW + x];
                     float groundZ = up > 0.0f
                         ? (TabletopStageManager.MapPlaneZ - up * CK3Terrain3DRenderer.FastHeightMul)
                         : TabletopStageManager.MapPlaneZ;
-                    float flatInv = 1.0f - CK3Terrain3DRenderer.FastFlatMapLerp;
-                    float slopeMargin = flatInv > 0.0f ? (flatInv < 1.0f ? 0.30f * flatInv : 0.30f) : 0.0f;
-                    float z = groundZ - 0.30f - slopeMargin - flightLift;
+                    float z = groundZ - BodyOffset() - flightLift;
                     __instance.cur_transform_position.z = z;
                     __result.z = z;
                 }
@@ -685,6 +696,10 @@ namespace CK3TabletopMod
                 {
                     QuantumSpriteAsset asset = assets[i];
                     if (asset == null || asset.group_system == null) continue;
+                    // 0.51.2 draws these batches from ActorRenderData using a separate
+                    // position cache. _last_pos_v3 can remain (-1,-1,-1) for their
+                    // entire lifetime. Let the native cache handle elevation and reset.
+                    if (asset.id == "draw_units" || asset.id == "unit_items" || asset.id == "shadows_unit") continue;
                     int activeCount = asset.group_system.count_active_debug;
                     if (activeCount <= 0) continue;
 
@@ -1137,33 +1152,35 @@ namespace CK3TabletopMod
                     hideLandUnits = camCtrl != null && camCtrl.IsPerspectiveActive && !camCtrl.IsYieldingToExternalCamera && paperLerp < 0.86f;
                 }
 
-                if (!hideShips && !hideLandUnits) return;
+                bool alignToTerrain = TabletopConfig.Enabled && CK3Terrain3DRenderer.FastElevationActive &&
+                                      !PaperMapRenderer.ShouldHide2DEntitiesForPaperMap;
+                if (!hideShips && !hideLandUnits && !alignToTerrain) return;
 
                 int count = __instance.visible_units.count;
                 Actor[] arr = __instance.visible_units.array;
                 ActorRenderData rd = __instance.render_data;
                 if (arr == null || rd == null || count <= 0) return;
 
+                float shadowOffset = Patch_Actor_UpdatePos.BodyOffset() - 0.14f;
                 for (int i = 0; i < count; i++)
                 {
                     Actor a = arr[i];
                     if (a == null || a.asset == null) continue;
-                    bool isBoat = a.asset.is_boat;
-                    if (isBoat)
-                    {
-                        if (hideShips)
-                        {
-                            rd.has_normal_render[i] = false;
-                            rd.shadows[i] = false;
-                            rd.has_item[i] = false;
-                        }
-                    }
-                    else if (hideLandUnits && (a.isKingdomCiv() || !a.asset.flying))
+                    if (a.asset.is_boat ? hideShips : hideLandUnits && (a.isKingdomCiv() || !a.asset.flying))
                     {
                         rd.has_normal_render[i] = false;
                         rd.shadows[i] = false;
                         rd.has_item[i] = false;
+                        continue;
                     }
+
+                    if (!alignToTerrain) continue;
+                    // updatePos already sampled the ground once in the worker. Native
+                    // items use a hand-relative Z and shadows start at zero. Align them
+                    // before batching, preserving the original offsets in the XY plane.
+                    float bodyZ = rd.positions[i].z;
+                    if (rd.has_item[i]) rd.item_pos[i].z = bodyZ - 0.01f;
+                    if (rd.shadows[i]) rd.shadow_position[i].z = bodyZ + shadowOffset + Patch_Actor_UpdatePos.FlightLift(a.position_height);
                 }
             }
         }
