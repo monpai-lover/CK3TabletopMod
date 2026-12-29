@@ -88,8 +88,92 @@ namespace CK3TabletopMod
             return map;
         }
 
+        private static void Channels()
+        {
+            // A ford must not change into open sea when the map is shifted
+            // one tile relative to the zone grid. Check the partition, too.
+            for (int axis = 0; axis < 2; axis++)
+                for (int gap = 1; gap <= 8; gap++)
+                    for (int offset = 0; offset < 8; offset++)
+                    {
+                        int start = 24 + offset;
+                        var terrain = Field(axis == 0 ? 10 : 1, axis == 0 ? 1 : 10, (x, y) =>
+                        {
+                            int p = axis == 0 ? x : y;
+                            return p >= start && p < start + gap ? -1 : 0;
+                        });
+                        var districts = Basins(terrain, 1);
+                        Check.Equal(gap <= 3, districts[0] == districts[9],
+                            "channel " + axis + " width " + gap + " offset " + offset);
+                    }
+
+            // Jagged shores and disconnected edge slivers. Compare the masks
+            // with a separate tile-by-tile shortest path across both zones.
+            var random = new Random(827367);
+            for (int k = 0; k < 512; k++)
+            {
+                var a = new CK3TerrainSurvey.Sample();
+                var b = new CK3TerrainSurvey.Sample();
+                bool across = (k & 1) == 0;
+                for (int y = 0; y < 8; y++)
+                    for (int x = 0; x < 8; x++)
+                    {
+                        int i = across ? x : y;
+                        a.Observe(x, y, i < 4 || random.Next(8) < k % 7, 0, 0, false);
+                        b.Observe(x, y, i >= 4 || random.Next(8) <= (k / 7) % 7, 0, 0, false);
+                    }
+                a.Complete();
+                b.Complete();
+                Check.Equal(TilePath(a, b, across), CK3TerrainSurvey.Measure(a, b, across) != CK3TerrainSurvey.Sea,
+                    "jagged banks " + k);
+            }
+        }
+
+        private static bool TilePath(CK3TerrainSurvey.Sample a, CK3TerrainSurvey.Sample b, bool across)
+        {
+            ulong Bit(int i)
+            {
+                int x = i % 16 % 8, y = i / 16;
+                return 1UL << (across ? x + y * 8 : y + x * 8);
+            }
+            if (a.Ground < 38 || b.Ground < 38)
+            {
+                bool contact = false;
+                for (int i = 7; i < 128; i += 16)
+                    if ((a.Dry & Bit(i)) != 0 && (b.Dry & Bit(i + 1)) != 0) contact = true;
+                if (!contact) return false;
+            }
+            var queue = new Queue<int>();
+            int[] cost = Enumerable.Repeat(4, 128).ToArray();
+            for (int i = 0; i < 128; i++)
+                if (i % 16 < 8 && (a.MainBank & Bit(i)) != 0)
+                {
+                    queue.Enqueue(i);
+                    cost[i] = 0;
+                }
+            while (queue.Count > 0)
+            {
+                int cell = queue.Dequeue();
+                if (cell % 16 >= 8 && (b.MainBank & Bit(cell)) != 0) return true;
+                void Visit(int next)
+                {
+                    ulong dry = next % 16 < 8 ? a.Dry : b.Dry;
+                    int price = cost[cell] + ((dry & Bit(next)) == 0 ? 1 : 0);
+                    if (price >= cost[next]) return;
+                    cost[next] = price;
+                    queue.Enqueue(next);
+                }
+                if (cell % 16 > 0) Visit(cell - 1);
+                if (cell % 16 < 15) Visit(cell + 1);
+                if (cell >= 16) Visit(cell - 16);
+                if (cell < 112) Visit(cell + 16);
+            }
+            return false;
+        }
+
         internal static void Run()
         {
+            Channels();
             var ocean = Field(2, 2, (x,y) => -1);
             var empty = Generate(ocean, 1);
             Check.True(empty.Titles.All(t => t.Count == 0), "virgin ocean is a valid editable map");

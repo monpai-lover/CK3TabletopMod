@@ -70,8 +70,7 @@ namespace CK3TabletopMod
                     do
                     {
                         current = next;
-                        next |= mask & ((current >> 8) | (current << 8) |
-                            ((current & ~West) >> 1) | ((current & ~East) << 1));
+                        next |= mask & Adjacent(current);
                     } while (next != current);
                     int count = CountBits(current);
                     if (count > size) { best = current; size = count; }
@@ -147,6 +146,38 @@ namespace CK3TabletopMod
             return 4;
         }
 
+        private static ulong Adjacent(ulong tiles)
+        {
+            return (tiles >> 8) | (tiles << 8) | ((tiles & ~West) >> 1) | ((tiles & ~East) << 1);
+        }
+
+        // Between the two largest land patches, traverse connected dry tiles
+        // for free, then allow one additional tile of water per pass. This
+        // catches a channel running entirely inside a zone: a tiny strip on
+        // its far side can touch the neighbor without joining the main banks.
+        // Two 8x8 masks suffice, with no per-edge queues or allocations.
+        private static bool CanFord(Sample a, Sample b, int shift, ulong side)
+        {
+            ulong left = a.MainBank, right = 0;
+            for (int water = 0; water <= 3; water++)
+            {
+                bool step = water > 0;
+                for (;;)
+                {
+                    ulong contactA = Adjacent(left) | ((right & side) << shift);
+                    ulong contactB = Adjacent(right) | ((left >> shift) & side);
+                    ulong nextA = left | (step ? contactA : contactA & a.Dry);
+                    ulong nextB = right | (step ? contactB : contactB & b.Dry);
+                    if ((nextB & b.MainBank) != 0) return true;
+                    if (left == nextA && right == nextB) break;
+                    left = nextA;
+                    right = nextB;
+                    step = false;
+                }
+            }
+            return false;
+        }
+
         internal static byte Measure(Sample a, Sample b, bool across)
         {
             if (a.Ground == 0 || b.Ground == 0) return Sea;
@@ -159,6 +190,7 @@ namespace CK3TabletopMod
             if (dry == 0 && (a.Ground < 38 || b.Ground < 38 ||
                 Inset(a.Dry, across, true) + Inset(b.Dry, across, false) >= 4)) return Sea;
             ulong bank = (a.MainBank >> shift) & b.MainBank & side;
+            if (bank == 0 && !CanFord(a, b, shift, side)) return Sea;
             ulong ridges = (a.Ridge >> shift) | b.Ridge;
             int contact = CountBits(bank);
             int passes = CountBits(bank & ~ridges);

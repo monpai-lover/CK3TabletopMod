@@ -1133,6 +1133,14 @@ namespace CK3TabletopMod
             if (o == null) return string.Empty;
             string nZh = o["nameZh"] != null ? o["nameZh"].Value<string>() : string.Empty;
             string nEn = o["nameEn"] != null ? o["nameEn"].Value<string>() : string.Empty;
+            // The two historical imports share one translated label for
+            // Visayas (Philippines) and Vijaya (Champa). Keep user overrides.
+            if (nZh == "毗舍耶")
+            {
+                string key = o["key"] != null ? o["key"].Value<string>() : null;
+                if (key == "d_PHI_visayas") nZh = "米沙鄢";
+                else if (key == "d_vijaya") nZh = "毗阇耶";
+            }
             if (zh) return !string.IsNullOrEmpty(nZh) ? nZh : nEn;
             return !string.IsNullOrEmpty(nEn) ? nEn : nZh;
         }
