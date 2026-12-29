@@ -249,12 +249,41 @@ namespace CK3TabletopMod
                     }
                 }
             }
+            UpgradeOldRecords();
+        }
+
+        // Old saves omitted some identities. Once a name and an incumbent
+        // match, retain that ID even if a later successor has the same name.
+        private static void UpgradeOldRecords()
+        {
+            if (World.world.kingdoms == null || World.world.cities == null || World.world.units == null) return;
+            foreach (var hold in PuppetHolds.Values)
+            {
+                if (hold.EmperorId > 0) continue;
+                Actor emperor = Authority.Ruler(World.world.kingdoms.get(hold.PuppetKingdomId));
+                if (emperor != null && San(emperor.getName()) == hold.PuppetName) hold.EmperorId = emperor.id;
+            }
+            var crisis = PendingPlayerCourtCrisis;
+            if (crisis != null && crisis.CityId == 0 && CurrentPlot(crisis, World.world.kingdoms.get(crisis.KingdomId),
+                out City town, out _)) crisis.CityId = town.id;
+            var choice = PendingPlayerHostageChoice;
+            if (choice == null || choice.CityId > 0) return;
+            Kingdom realm = World.world.kingdoms.get(choice.PuppetKingdomId);
+            if (Authority.Ruler(realm)?.id == choice.EmperorId && LiveCity(realm, realm.capital))
+                choice.CityId = realm.capital.id;
         }
 
         public static void FlushToMapStats()
         {
             if (World.world == null || World.world.map_stats == null) return;
             EnsureLoaded();
+            // A change of allegiance between annual ticks must survive a save.
+            // Never advance a posting's yearly benefit just by saving.
+            if (!_deciding && CK3UrgentDecision.Ready && World.world.cities != null && World.world.wars != null)
+            {
+                MaintainPostings(Date.getCurrentYear(), false);
+                PruneCaptives();
+            }
             if (World.world.map_stats.custom_data == null) World.world.map_stats.custom_data = new SaveCustomData();
             SaveCustomData cd = World.world.map_stats.custom_data;
             cd.set(KeyCalendar, CK3CourtCalendar.Write(PendingPlayerHostageChoice, LastExamYearByKingdom,
@@ -1232,7 +1261,7 @@ namespace CK3TabletopMod
             return before - CK3UprisingEventSystem.GetCityUnrest(city);
         }
 
-        private static void TickPostings(int year)
+        private static void MaintainPostings(int year, bool annual)
         {
             if (Postings.Count == 0) return;
             _rmHoldsScratch.Clear();
@@ -1246,7 +1275,7 @@ namespace CK3TabletopMod
                     _rmHoldsScratch.Add(pair.Key);
                     continue;
                 }
-                if (!post.Advance(year) || CK3WarSystem.IsCityOccupied(city)) continue;
+                if (!annual || !post.Advance(year) || CK3WarSystem.IsCityOccupied(city)) continue;
                 switch (post.Scholar.Specialty)
                 {
                     case "治世": EaseUnrest(city, 3); break;
@@ -1340,6 +1369,16 @@ namespace CK3TabletopMod
 
         private static readonly List<long> _rmHoldsScratch = new List<long>(8);
 
+        private static void PruneCaptives()
+        {
+            for (int i = Captives.Count - 1; i >= 0; i--)
+            {
+                CaptiveRecord c = Captives[i];
+                Kingdom captor = c != null ? World.world.kingdoms.get(c.CaptorKingdomId) : null;
+                if (!Authority.Live(captor) || !CurrentCaptive(c)) Captives.RemoveAt(i);
+            }
+        }
+
         public static void YearlyTick()
         {
             if (_deciding || !CK3UrgentDecision.Ready || World.world.kingdoms.list == null ||
@@ -1351,18 +1390,8 @@ namespace CK3TabletopMod
             if (playerK != null && !Authority.MayRule(playerK)) playerK = null;
 
             CK3WarSystem.EnsureLoaded();
-            TickPostings(curYear);
-
-            // 1. Prune captives belonging to dead captor kingdoms
-            for (int i = Captives.Count - 1; i >= 0; i--)
-            {
-                CaptiveRecord c = Captives[i];
-                Kingdom capK = c != null ? World.world.kingdoms.get(c.CaptorKingdomId) : null;
-                if (!Authority.Live(capK) || !CurrentCaptive(c))
-                {
-                    Captives.RemoveAt(i);
-                }
-            }
+            MaintainPostings(curYear, true);
+            PruneCaptives();
 
             // 2. Maintain Puppet Emperor Holds (+3 yearly prestige for player holder; prune dead holders/puppets)
             if (PuppetHolds.Count > 0)
@@ -1509,7 +1538,7 @@ namespace CK3TabletopMod
             for (int i = 0; i < city.units.Count && raised < seats && !city.isArmyFull(); i++)
             {
                 Actor actor = city.units[i];
-                if (!LocalAdult(actor, city) || actor == city.leader || actor == k.king || actor.hasArmy() ||
+                if (!LocalAdult(actor, city) || !Present(actor, city) || actor == city.leader || actor == k.king || actor.hasArmy() ||
                     !actor.isProfession(UnitProfession.Unit) || IsActorAlreadyCaptive(actor.id) || !CanEnlist(city, actor)) continue;
                 if (Enlist(city, actor)) raised++;
             }
