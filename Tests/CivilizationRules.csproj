@@ -14,6 +14,8 @@
     <Compile Include="../Code/CK3CultureExchangeRules.cs" />
     <Compile Include="../Code/CK3IntegrationRules.cs" />
     <Compile Include="../Code/CK3DeJureRegister.cs" />
+    <Compile Include="../Code/CK3DeJureContinuity.cs" />
+    <Compile Include="../Code/CK3DeJureForecast.cs" />
     <Compile Include="../Code/CK3ToponymRules.cs" />
     <Compile Include="../Code/CK3FaithRules.cs" />
     <Compile Include="../Code/CK3CavalryRules.cs" />

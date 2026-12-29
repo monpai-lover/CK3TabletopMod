@@ -93,6 +93,9 @@ namespace CK3TabletopMod
             var ocean = Field(2, 2, (x,y) => -1);
             var empty = Generate(ocean, 1);
             Check.True(empty.Titles.All(t => t.Count == 0), "virgin ocean is a valid editable map");
+            CheckLowerSurvey(ocean, empty);
+            Check.True(CK3DeJureGenerator.WithinDuchies(empty, Field(1, 3, (x, y) => 1), 0) == null,
+                "mismatched terrain cannot be previewed");
             Check.True(CK3DeJureGenerator.ImportHistorical(ocean, 1, new ushort[4],
                 new List<DeJureTitle> { new DeJureTitle() }, empty.Titles[3], empty.Titles[4]) == null,
                 "missing historical land is rejected");
@@ -246,6 +249,62 @@ namespace CK3TabletopMod
             }
         }
 
+        private static void CheckLowerSurvey(CK3TerrainSurvey terrain, CK3DeJureRegister original)
+        {
+            var prior = original.Copy();
+            int[] children = original.Titles[2].Select(t => t.TotalChildCount).ToArray();
+            var survey = CK3DeJureGenerator.WithinDuchies(original, terrain, 913);
+            Check.True(survey != null, "can repartition lower tiers alone");
+            var matched = CK3DeJureContinuity.Match(original, survey);
+            var report = new CK3DeJureForecast(original, survey, matched.NewIndex);
+            Check.True(CK3DeJureForecast.SameDesign(original, prior) &&
+                original.Titles[2].Select(t => t.TotalChildCount).SequenceEqual(children),
+                "a preview cannot mutate existing titles or child counts");
+            Check.True(report.AddedLand == 0 && report.RemovedLand == 0 &&
+                survey.Duchy.SequenceEqual(original.Duchy), "the ducal layer and unassigned cells are fixed");
+            for (int tier = 0; tier < report.Layers.Length; tier++)
+            {
+                var layer = report.Layers[tier];
+                if (tier >= 2)
+                {
+                    Check.True(layer.ChangedArea == 0 && layer.AddedEdges == 0 && layer.RemovedEdges == 0 &&
+                        layer.Previous == layer.Proposed && layer.Retained == layer.Previous,
+                        "unchanged upper tiers are reported accurately");
+                    Check.True(Enumerable.Range(0, survey.County.Length).All(z => original.At(tier,z) == survey.At(tier,z)),
+                        "upper borders were not renumbered");
+                }
+                int oldEdges = 0, newEdges = 0;
+                for (int z = 0; z < survey.County.Length; ++z)
+                {
+                    // Count west and south. The preview stores east and north.
+                    if (z % survey.Width != 0)
+                    {
+                        if (InternalBorder(original, tier, z, z - 1)) ++oldEdges;
+                        if (InternalBorder(survey, tier, z, z - 1)) ++newEdges;
+                    }
+                    if (z < survey.Width) continue;
+                    if (InternalBorder(original, tier, z, z - survey.Width)) ++oldEdges;
+                    if (InternalBorder(survey, tier, z, z - survey.Width)) ++newEdges;
+                }
+                Check.Equal(oldEdges, layer.UnchangedEdges + layer.RemovedEdges, "all original segments counted once");
+                Check.Equal(newEdges, layer.UnchangedEdges + layer.AddedEdges, "all proposed segments counted once");
+                for (int mode = 1; mode <= 3; mode++)
+                {
+                    var image = new CK3DeJureForecast.Miniature(report, tier, mode);
+                    Check.True(image.Width > 0 && image.Width <= 640 && image.Height > 0 && image.Height <= 320 &&
+                        image.RGB.Length == 3 * image.Width * image.Height, "preview uses a bounded, complete RGB texture");
+                }
+            }
+            Check.True(Contiguous(terrain, survey.County) && Contiguous(terrain, survey.March),
+                "survey respects connected land inside historical duchies");
+        }
+
+        private static bool InternalBorder(CK3DeJureRegister map, int tier, int a, int b)
+        {
+            int left = map.At(tier, a), right = map.At(tier, b);
+            return left >= 0 && right >= 0 && left != right;
+        }
+
         private static void Fixture(string size)
         {
             byte[] raw = Read("ck3_world_" + size + ".bin.gz");
@@ -339,6 +398,8 @@ namespace CK3TabletopMod
                 var legacy = new CK3DeJureRegister(terrain.Width, terrain.Height, oldCounty, oldC, oldM, duchies,
                     kingdoms, empires, CK3DeJureGenerator.BuildHegemoniesFromEmpires(empires));
                 Check.True(legacy.Rebuild(original), "migrated v5 preserves duchies");
+                CheckLowerSurvey(terrain, legacy);
+                CheckLowerSurvey(terrain, registry);
                 Check.True(legacy.March.AsSpan().SequenceEqual(oldMarch), "v5 IDs match saved flags");
             }
             string proof = Environment.GetEnvironmentVariable("CK3_TERRAIN_PROOF");

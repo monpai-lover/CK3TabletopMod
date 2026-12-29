@@ -876,12 +876,8 @@ namespace CK3TabletopMod
                 GUILayout.Label(CK3InstitutionSystem.L("  已称臣封臣: ", "  Vassals: ") + vNames, _mutedStyle);
             }
             GUILayout.Space(3f);
-            if (GUILayout.Button(CK3InstitutionSystem.L("🔄 重算地图五级法理 (伯/公/王/帝/霸)", "🔄 Recalculate De Jure Map (5 Tiers)"), _btnStyle, GUILayout.Height(22f)))
-            {
-                CK3InstitutionSystem.RegenerateDeJureNow();
-                if (TabletopControlUI.Instance != null)
-                    TabletopControlUI.Instance.ShowToast(CK3InstitutionSystem.L("已按当前疆界与地理山海重算五级法理（伯/公/王/帝/霸）！", "Recalculated 5-tier De Jure hierarchy!"));
-            }
+            if (GUILayout.Button(CK3InstitutionSystem.L("预览全图六级法理重算", "Preview 6-tier de jure survey"), _btnStyle, GUILayout.Height(22f)) &&
+                CK3DeJureReview.Open(k)) _panelOpen = false;
             GUILayout.EndVertical();
 
             GUILayout.Space(5f);

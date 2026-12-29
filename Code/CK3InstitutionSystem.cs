@@ -294,6 +294,7 @@ namespace CK3TabletopMod
             _hasWorldInit = false;
             ClearBorderHistory();
             CK3DeJureNativeWindow.OnWorldCleared();
+            CK3DeJureReview.Clear();
             _zoneCounty = null;
             _zoneMarquessate = null;
             _zoneDuchy = null;
@@ -418,6 +419,17 @@ namespace CK3TabletopMod
 
         private static bool GenerateFresh(ZoneCalculator zc)
         {
+            CK3DeJureRegister initial;
+            if (!BuildRegister(zc, out initial)) return false;
+            PublishRegister(initial);
+            return true;
+        }
+
+        // Work on a detached register so a survey preview cannot affect the
+        // active map, title holders, place names, city names or undo history.
+        private static bool BuildRegister(ZoneCalculator zc, out CK3DeJureRegister next)
+        {
+            next = null;
             int width = zc.zones_total_x, height = zc.zones_total_y;
             if (width <= 0 || height <= 0) return false;
             // Existing realms act as seeds: capitals first (sorted by realm population desc), then largest non-capital regional hubs
@@ -460,12 +472,8 @@ namespace CK3TabletopMod
             ushort[] countyMap, marchMap;
             if (!CK3DeJureGenerator.BuildSubdivisions(terrain, zd, d, MapBox.current_world_seed_id,
                 out marqs, out marchMap, out counties, out countyMap)) return false;
-            var next = new CK3DeJureRegister(width, height, countyMap, counties, marqs, d, k2, e, h2);
-            if (!next.Rebuild(zd)) return false;
-            if (_ready && _zoneCounty != null && _zoneCounty.Length == countyMap.Length)
-                next.InheritManualNames(CurrentRegister());
-            PublishRegister(next);
-            return true;
+            next = new CK3DeJureRegister(width, height, countyMap, counties, marqs, d, k2, e, h2);
+            return next.Rebuild(zd);
         }
 
         private static CK3DeJureRegister CurrentRegister()
@@ -567,19 +575,9 @@ namespace CK3TabletopMod
 
         public static void RegenerateDeJureNow()
         {
-            if (World.world == null || World.world.zone_calculator == null) return;
-            ZoneCalculator zc = World.world.zone_calculator;
-            if (zc.map == null || zc.zones_total_x <= 0) return;
-            if (!GenerateFresh(zc)) return;
-            ClearBorderHistory();
-            _ready = true;
-            _slowTickDirty = true;
-            _lastNamingCityCount = -1;
-            _lastNamingYear = -1;
-            RefreshToponyms();
-            SlowTick();
-            FlushToMapStats();
-            StateVersion++;
+            // Kept for callers outside the mod. Both game panels use the review window.
+            LandSurvey survey = SurveyMap(out _);
+            if (survey != null && survey.Forecast.Changed) PublishSurvey(survey);
         }
 
         private static bool TryLoadFromMapStats()
@@ -3021,12 +3019,12 @@ namespace CK3TabletopMod
                     }
                     else
                     {
-                        // Auto-bind to highest held De Jure title OR capital De Jure County so Kingdom.name ALWAYS matches!
+                        // A fallback capital name must never bind a title held by another realm.
                         int autoTier, autoIdx;
                         if (TryResolveBestPrimaryForRealm(k, out autoTier, out autoIdx))
                         {
                             DeJureTitle apt = GetDeJureTitle(autoTier, autoIdx);
-                            if (apt != null && apt.Named && !apt.Destroyed)
+                            if (apt != null && apt.Named && !apt.Destroyed && apt.ZoneCount > 0 && apt.HolderId == k.id)
                             {
                                 info.PrimaryTitleTier = autoTier;
                                 info.PrimaryTitleIdx = autoIdx;

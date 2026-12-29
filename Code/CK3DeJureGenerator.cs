@@ -336,6 +336,20 @@ namespace CK3TabletopMod
             return true;
         }
 
+        // Draw the two lower tiers inside the existing duchies. Keep chartered
+        // islands, hand-cut gaps, historical borders and all upper title IDs.
+        internal static CK3DeJureRegister WithinDuchies(CK3DeJureRegister current, CK3TerrainSurvey terrain, int seed)
+        {
+            if (current == null || terrain == null || current.Duchy == null ||
+                current.Width != terrain.Width || current.Height != terrain.Height) return null;
+            var next = new CK3DeJureRegister(current.Width, current.Height);
+            for (int tier = 2; tier < CK3DeJureRegister.Tiers; tier++)
+                foreach (var title in current.Titles[tier]) next.Titles[tier].Add(title.Copy());
+            if (!BuildSubdivisions(terrain, current.Duchy, next.Titles[2], seed,
+                out next.Titles[1], out next.March, out next.Titles[0], out next.County)) return null;
+            return next.Rebuild(current.Duchy) ? next : null;
+        }
+
         // Prepare a detached hierarchy. No live title is changed if a historical
         // map has missing layers, broken parent IDs or different dimensions.
         internal static CK3DeJureRegister ImportHistorical(CK3TerrainSurvey terrain, int seed,

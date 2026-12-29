@@ -564,13 +564,10 @@ namespace CK3TabletopMod
             }
 
             CK3DeJureNativeWindow.CreateIconTextButton(vasBox, "iconKingdomList",
-                CK3InstitutionSystem.L("重算地图五级法理 (伯/公/王/帝/霸)", "Recalculate 5-Tier De Jure Map"),
+                CK3InstitutionSystem.L("预览全图六级法理重算", "Preview 6-tier de jure survey"),
                 0f, 17f, () =>
                 {
-                    CK3InstitutionSystem.RegenerateDeJureNow();
-                    if (TabletopControlUI.Instance != null)
-                        TabletopControlUI.Instance.ShowToast(CK3InstitutionSystem.L("已重算全图五级法理（伯/公/王/帝/霸）！", "Recalculated 5-tier De Jure map!"));
-                    RebuildContent(false);
+                    if (IsOpen && k.id == _kingdomId && CK3CourtAuthority.Live(k)) CK3DeJureReview.Open(k);
                 }, flexibleWidth: true);
 
             RectTransform extraRow = CK3DeJureNativeWindow.CreateHRow(vasBox, 3f);

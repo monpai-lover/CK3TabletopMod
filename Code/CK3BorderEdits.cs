@@ -225,7 +225,7 @@ namespace CK3TabletopMod
                 UsableLand, out error, passable);
         }
 
-        private static void RefreshEditedMap(BorderEdit restore = null)
+        private static void RefreshEditedMap(BorderEdit restore = null, Action afterClaims = null)
         {
             _slowTickDirty = true;
             _lastNamingCityCount = _lastNamingCultureCount = _lastNamingYear = -1;
@@ -234,6 +234,7 @@ namespace CK3TabletopMod
             RefreshToponyms();
             SlowTick();
             if (restore != null) RestorePrimaries(restore);
+            afterClaims?.Invoke();
             var stats = World.world.map_stats;
             if (stats.custom_data == null) stats.custom_data = new SaveCustomData();
             WriteDeJure(stats.custom_data);

@@ -201,11 +201,137 @@ namespace CK3TabletopMod
         }
 
 
+        // Deliberately independent hierarchies let a single county reorder all six tiers.
+        private static CK3DeJureRegister Survey(params ushort[] cells)
+        {
+            var register = new CK3DeJureRegister(cells.Length, 1, cells);
+            int count = 0;
+            foreach (ushort cell in cells) count = Math.Max(count, cell);
+            for (int tier = 0; tier < CK3DeJureRegister.Tiers; tier++)
+                for (int i = 0; i < count; i++)
+                    register.Titles[tier].Add(new DeJureTitle { Parent = tier == 5 ? -1 : i });
+            Check.True(register.Rebuild(), "valid detached survey");
+            return register;
+        }
+
+        private static void SurveyContinuity()
+        {
+            var old = Survey(1,1,1,2,2,2,4,4,0);
+            for (int t = 0; t < CK3DeJureRegister.Tiers; t++)
+            {
+                DeJureTitle title = old.Titles[t][0];
+                title.Name = "清泉" + t;
+                title.Named = true;
+                title.ToponymStyle = t - 1;
+                title.LocalStyle = 7;
+                title.LocalStem = "旧读法";
+                title.Display = "旧称";
+                title.HolderId = 602;
+                title.HoldYears = 42;
+                title.HolderSinceYear = 820;
+                title.HolderName = "赤海王国";
+                title.HolderRulerName = "伊凡";
+                title.ExplicitHolder = true;
+                title.IsEmergentReady = t == 1;
+                title.ControlPercent = 84;
+                title.TopControllerId = 89;
+                title.History.Add(new TitleHistoryEntry { Year = 820, RealmId = 602, RealmName = title.HolderName,
+                    RulerName = title.HolderRulerName, ReasonZh = "授予", ReasonEn = "Granted" });
+            }
+            old.Titles[2][1].Destroyed = true;
+            old.Titles[0][1].Name = "故都";
+            old.Titles[0][1].ToponymStyle = -2;
+            old.Titles[0][1].Named = true;
+            var next = Survey(2,2,2,1,1,1,0,0,4);
+            var links = CK3DeJureContinuity.Match(old, next);
+            var preview = new CK3DeJureForecast(old, next, links.NewIndex);
+            Check.True(preview.Changed && preview.AddedLand == 1 && preview.RemovedLand == 2, "changed survey coverage");
+            Check.True(links.NewIndex(-1, 0) == -1 && links.NewIndex(6, 0) == -1 &&
+                links.NewIndex(0, -1) == -1 && links.NewIndex(0, 4) == -1, "invalid saved primary has no successor");
+            for (int t = 0; t < CK3DeJureRegister.Tiers; t++)
+            {
+                Check.True(links.NewIndex(t, 0) == 1 && links.NewIndex(t, 1) == 0, "same land, swapped IDs");
+                Check.True(links.NewIndex(t, 2) == -1 && links.NewIndex(t, 3) == -1, "retired and reused IDs rejected");
+                Check.True(preview.Layers[t].Retained == 2 && preview.Layers[t].ChangedArea == 3,
+                    "the preview excludes a renumbering from changed area");
+                DeJureTitle title = next.Titles[t][1];
+                Check.True(title.Name == "清泉" + t && title.Named && title.ToponymStyle == t - 1,
+                    "unsettled and settled names keep their founding style");
+                Check.True(title.Parent == (t == 5 ? -1 : 1) && title.ZoneCount == 3 && title.Cx == 1,
+                    "proposal keeps its new geometry and parent");
+                Check.True(title.HolderId == 602 && title.HoldYears == 42 && title.HolderSinceYear == 820 &&
+                    title.HolderName == "赤海王国" && title.HolderRulerName == "伊凡" && title.ExplicitHolder &&
+                    title.IsEmergentReady == (t == 1), "holder, age and emergence retained");
+                Check.True(title.LocalStyle == -1 && title.LocalStem == "" && title.Display == "" &&
+                    title.ControlPercent == 0 && title.TopControllerId == 0, "fresh survey does its own localisation and control");
+                Check.True(title.History.Count == 1 && title.History[0].Year == 820 &&
+                    title.History[0].ReasonEn == "Granted" && title.History[0].ReasonZh == "授予", "chronicle follows the grant");
+            }
+            Check.True(next.Titles[2][0].Destroyed, "vacant titles do not spontaneously reappear");
+            Check.True(next.Titles[0][0].Name == "故都" && next.Titles[0][0].ToponymStyle == -2, "manual lock follows swap");
+            var again = Survey(1,1,1,2,2,2,0,0,4);
+            var reverse = CK3DeJureContinuity.Match(next, again);
+            Check.True(!new CK3DeJureForecast(next, again, reverse.NewIndex).Changed, "ID-only survey leaves borders unchanged");
+            Check.True(again.Titles[0][0].History.Count == 1 && again.Titles[0][0].HoldYears == 42, "repetition does not age a grant");
+            next.Titles[0][1].History[0].Year++;
+            next.Titles[0][1].History.Clear();
+            Check.True(old.Titles[0][0].History[0].Year == 820 && old.Titles[0][0].Display == "旧称" &&
+                old.County[0] == 1 && old.Titles[0][1].Name == "故都", "preview never changes the old register");
+            var elsewhere = Survey(1,1);
+            Check.True(CK3DeJureContinuity.Match(old, elsewhere).NewIndex(0, 0) < 0 &&
+                !elsewhere.Titles[0][0].Named, "different map dimensions never transfer identity");
+        }
+
+        private static void SurveySplitsAndMergers()
+        {
+            var old = Survey(1,1,1,1,2,2);
+            var left = old.Titles[0][0];
+            var right = old.Titles[0][1];
+            left.Name = "平原";
+            left.Named = true;
+            left.HolderId = 7;
+            left.HoldYears = 51;
+            right.Name = "海岬";
+            right.Named = true;
+            right.ToponymStyle = -2;
+            right.HolderId = 8;
+            var split = Survey(1,1,2,2,2,2);
+            var links = CK3DeJureContinuity.Match(old, split);
+            Check.True(links.NewIndex(0, 0) < 0 && links.NewIndex(0, 1) < 0, "exactly half on either side is insufficient");
+            Check.True(!split.Titles[0][0].Named && split.Titles[0][1].Name == "海岬" &&
+                split.Titles[0][1].HolderId == 0, "manual name alone can survive a tie");
+            var view = new CK3DeJureForecast(old, split, links.NewIndex);
+            Check.True(view.Layers[0].AddedEdges == 1 && view.Layers[0].RemovedEdges == 1 &&
+                view.Layers[0].Retained == 0, "one internal boundary moved");
+            var merged = Survey(1,1,1,1,1,1);
+            links = CK3DeJureContinuity.Match(old, merged);
+            Check.True(links.NewIndex(0, 0) == 0 && links.NewIndex(0, 1) < 0, "only one title can survive the merger");
+            Check.True(merged.Titles[0][0].Name == "海岬" && merged.Titles[0][0].ToponymStyle == -2 &&
+                merged.Titles[0][0].HolderId == 7 && merged.Titles[0][0].HoldYears == 51,
+                "a minority manual name takes priority without moving its former grant");
+            Check.True(CK3DeJureForecast.SameDesign(merged, merged.Copy()), "unchanged survey confirmation");
+            left.ToponymStyle = -2;
+            var revised = Survey(1,1,1,1,1,1);
+            CK3DeJureContinuity.Match(old, revised);
+            Check.True(revised.Titles[0][0].Name == "平原" && !CK3DeJureForecast.SameDesign(merged, revised),
+                "stronger lock wins and invalidates the previous preview");
+            var divided = Survey(1,1,2,2,3,3);
+            links = CK3DeJureContinuity.Match(old, divided);
+            Check.True(links.NewIndex(0, 0) == -1 && divided.Titles[0][0].Name == "平原" &&
+                !divided.Titles[0][1].Named && divided.Titles[0][2].Name == "海岬", "a split can never duplicate a lock");
+            var majority = Survey(2,2,2,1,1,1);
+            links = CK3DeJureContinuity.Match(old, majority);
+            Check.True(links.NewIndex(0, 0) == 1 && links.NewIndex(0, 1) == 0 &&
+                majority.Titles[0][1].ZoneCount == 3 && majority.Titles[0][1].HolderId == 7, "two unequal majorities transfer once each");
+        }
+
         internal static void Run()
         {
             Projection();
             EditHistory();
             UncharteredSettlements();
+            SurveyContinuity();
+            SurveySplitsAndMergers();
             var virgin = Reload(Map(2, 1, 0, 0));
             Check.Equal(0, virgin.Titles[2].Count, "untouched ocean stays distinct from retired land");
             Check.Equal(6, Plan(virgin, BorderTool.Found, -1, 1).Created, "new island in a virgin ocean");
