@@ -16,7 +16,7 @@ namespace CK3TabletopMod
         private static readonly string[] Titles = { "城防榜", "行商簿", "驿传书", "赈济簿", "骑战令" };
         private static readonly string[] Benefits =
         {
-            "城邑动荡 -1", "税收 +2%", "异语外交好感 +2",
+            "城邑动荡 -1", "贡税倍率 +0.02（合计上限 1.40）", "异语外交好感 +2",
             "户部赈济时每座未失守城补麦上限从 8 份增至 12 份",
             "满 8 人的军队各增 1 个自动配马名额，仍受世界总量限制"
         };

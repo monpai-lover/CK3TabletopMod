@@ -1084,7 +1084,7 @@ namespace CK3TabletopMod
             if (cap != 0) parts.Add(string.Format("直辖{0:+#;-#;0}", cap));
             float tax = GetCultureScriptTaxMultiplier(k);
             int taxPct = Mathf.RoundToInt((tax - 1.0f) * 100f);
-            if (taxPct != 0) parts.Add(string.Format("税{0:+#;-#;0}%", taxPct));
+            if (taxPct != 0) parts.Add(string.Format("贡税{0:+#;-#;0}%", taxPct));
             float war = GetCultureReligionWarriorMultiplier(k);
             int warPct = Mathf.RoundToInt((war - 1.0f) * 100f);
             if (warPct != 0) parts.Add(string.Format("兵{0:+#;-#;0}%", warPct));

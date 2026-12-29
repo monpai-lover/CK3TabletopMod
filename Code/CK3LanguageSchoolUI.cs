@@ -338,8 +338,8 @@ namespace CK3TabletopMod
             int spoken = BestBetween(source, target);
             string relation;
             int written = CK3WanguoMetaSystem.GetBaseLanguageComprehension(source, target, out relation);
-            Ui.Body(box, "书面互懂 " + written + "%  ·  " + (spoken > 0 ? "最佳口译 " + spoken + "%" : "尚无通事") +
-                "  ·  改用同文不改变口语熟练度。", Ui.Language);
+            Ui.Body(box, "书面互懂 " + written + "%  ·  " + (spoken > 0 ? "世界最佳口译 " + spoken + "%" : "尚无通事") +
+                "  ·  改用同文不改变口语熟练度。\n传习和外交只计双方境内的通事，听讼只计本国。", Ui.Language);
         }
 
         private static void PersonCard(Transform column, Actor person, bool learner, bool locked, Session view)
