@@ -130,29 +130,24 @@ namespace CK3TabletopMod
 
         private static void AssignBaseNames(CK3DeJureRegister map, bool recoverOldSeats)
         {
-            foreach (DeJureTitle county in map.Titles[TierCounty])
-            {
-                City seat;
-                if (!ToponymSeats.TryGetValue(county, out seat)) continue;
-                bool custom = seat.data != null && seat.data.custom_name;
-                if (recoverOldSeats || custom) AdoptSeat(county, seat.name, custom);
-            }
+            // City labels belong to individual settlements. A newly drawn county
+            // must never acquire a county-wide lock from its largest town.
+            if (recoverOldSeats)
+                foreach (DeJureTitle county in map.Titles[TierCounty])
+                {
+                    City seat;
+                    if (ToponymSeats.TryGetValue(county, out seat))
+                        AdoptSeat(county, seat.name, seat.data != null && seat.data.custom_name, recoverOldSeats);
+                }
             for (int tier = TierCounty; tier <= TierHegemony; tier++)
                 AssignNames(map.Titles[tier], tier, MapBox.current_world_seed_id, TerrainAt);
         }
 
-        // Show the eventual destination of every custom reading. Work on
-        // the detached proposal only. Never assign a culture, change a city,
-        // publish a register or write map data while inspecting a survey.
+        // A preview draws missing roots without inspecting the current seats.
+        // Settlement names and their cultures can change while it is open.
         private static void AssignSurveyNames(CK3DeJureRegister proposal)
         {
-            ToponymSeats.Clear();
-            try
-            {
-                GatherSeats(proposal, World.world?.cities?.list);
-                AssignBaseNames(proposal, false);
-            }
-            finally { ToponymSeats.Clear(); }
+            AssignBaseNames(proposal, false);
         }
 
         private static bool SyncToponyms(bool initialize, bool recoverOldSeats = false)

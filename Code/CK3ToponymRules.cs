@@ -330,9 +330,12 @@ namespace CK3TabletopMod
                 (original == rendered || Array.IndexOf(readings, rendered) >= 0);
         }
 
-        internal static void AdoptSeat(DeJureTitle title, string seatName, bool custom)
+        // Old saves can predate separate county names. A modern county that
+        // already has local readings must never adopt one as its missing root.
+        internal static void AdoptSeat(DeJureTitle title, string seatName, bool custom, bool recoverOldSeats)
         {
-            if (title.ZoneCount <= 0 || !string.IsNullOrWhiteSpace(title.Name)) return;
+            if (!recoverOldSeats || title.ZoneCount <= 0 || title.HasReadings ||
+                !string.IsNullOrWhiteSpace(title.Name)) return;
             string name = CK3DeJureRegister.Sanitize(seatName);
             if (string.IsNullOrEmpty(name)) return;
             title.Name = name;

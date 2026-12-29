@@ -20,6 +20,7 @@ namespace CK3TabletopMod
             CustomReadings();
             SaveReadings();
             HistoricalOverrides();
+            NativeSeatNames();
             Check.Equal(Unsettled, Anchor(Unsettled, 80), "Unknown culture cannot claim a name");
             Check.Equal(5, Anchor(91, 5), "Invalid old style falls back to a known tradition");
             Check.Equal("白泉", Local("白泉", Unsettled, Unsettled, false), "Bare land has a base name");
@@ -396,6 +397,40 @@ namespace CK3TabletopMod
             Check.Equal("白泉", site.Name, "Rebuilding does not change the geographic name");
         }
 
+        private static void NativeSeatNames()
+        {
+            var old = CountiesAt(1,1,1,1,1,1,1,1);
+            var source = old.Titles[0][0];
+            source.Name = "白泉";
+            source.Named = true;
+            source.ToponymStyle = 0;
+            SetReading(source, 4, "富山");
+            var split = CountiesAt(1,1,1,1,2,2,2,2);
+            var links = CK3DeJureContinuity.Match(old, split);
+            var edited = split.Titles[0][0];
+            var other = split.Titles[0][1];
+            AdoptSeat(edited, "独家城", true, recoverOldSeats: false);
+            AdoptSeat(other, "另一城", true, recoverOldSeats: false);
+            AdoptSeat(other, "旧县城", false, recoverOldSeats: false);
+            Check.True(!edited.Named && !other.Named && edited.ToponymStyle == Unsettled &&
+                other.ToponymStyle == Unsettled, "new counties never borrow a private or automatic town name");
+            AdoptSeat(edited, "富山", false, recoverOldSeats: true);
+            Check.True(!edited.Named && Custom(edited, 4) == "富山",
+                "a saved reading is not promoted to a missing county root");
+            AssignNames(split.Titles[0], 0, 1087, t => Land.Plain);
+            var preview = new CK3DeJureForecast(old, split, links.NewIndex, links.ManualSuccessor);
+            Check.True(preview.KeptNames.Count == 1 && preview.LostNames.Count == 0 &&
+                preview.AfterLocks == 1 && preview.KeptNames[0].Target == 0,
+                "private town names cannot create new locks or hide a transferred reading in a survey");
+            string root = edited.Name;
+            Check.True(SettlementName(edited, 0) == root && root != "独家城" && SettlementName(edited, 4) == "富山" &&
+                SettlementName(edited, 1) == Local(root, 0, 1, false),
+                "a second settlement and later founders use the legal root and their own readings");
+            AdoptSeat(edited, "手改城", true, recoverOldSeats: true);
+            Check.True(edited.Name == root && edited.ToponymStyle == 0 && Custom(edited, 4) == "富山",
+                "reloading cannot promote an individual town over a saved name or reading");
+        }
+
         private static void RoundTripLocations()
         {
             var map = new CK3DeJureRegister(3, 1, new ushort[] { 1, 2, 3 });
@@ -404,9 +439,9 @@ namespace CK3TabletopMod
             for (int tier = 1; tier < CK3DeJureRegister.Tiers; tier++)
                 map.Titles[tier].Add(new DeJureTitle { Parent = tier == 5 ? -1 : 0 });
             Check.True(map.Rebuild(), "Valid six-tier map");
-            AdoptSeat(counties[1], "Old York", false);
-            AdoptSeat(counties[2], "杭州", true);
-            AdoptSeat(counties[3], "Lost city", true);
+            AdoptSeat(counties[1], "Old York", false, recoverOldSeats: true);
+            AdoptSeat(counties[2], "杭州", true, recoverOldSeats: true);
+            AdoptSeat(counties[3], "Lost city", true, recoverOldSeats: true);
             for (int tier = 0; tier < CK3DeJureRegister.Tiers; tier++)
             {
                 AssignNames(map.Titles[tier], tier, 998, t => Land.Coast);
@@ -419,7 +454,8 @@ namespace CK3TabletopMod
             var county = counties[0];
             string original = county.Name;
             Check.True("湾港津滩浦岸汀岬澳洲".IndexOf(original[original.Length - 1]) >= 0, "Landmark fits the coast");
-            AdoptSeat(county, "Random city name", false);
+            AdoptSeat(county, "Random city name", false, recoverOldSeats: true);
+            AdoptSeat(county, "Personal name", true, recoverOldSeats: true);
             UpdateLocal(county, 5, false);
             Check.Equal(original, county.LocalStem, "First city takes the preassigned name");
             Check.True(!UpdateLocal(county, 5, false), "Unchanged style reuses cached name");
