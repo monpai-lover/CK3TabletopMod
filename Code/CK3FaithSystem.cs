@@ -57,8 +57,7 @@ namespace CK3TabletopMod
 
         private static bool Live(Kingdom realm)
         {
-            return realm != null && realm.isAlive() && !realm.isRekt() && realm.data != null &&
-                realm.id > 0 && !realm.wild && realm.isCiv() && ReferenceEquals(World.world.kingdoms.get(realm.id), realm);
+            return CK3CourtAuthority.Live(realm);
         }
 
         private static bool Live(City city)
@@ -212,7 +211,7 @@ namespace CK3TabletopMod
         private static bool CanDirect(City city, Religion faith)
         {
             return Live(city) && (!CK3LordPlaySystem.IsActive ||
-                (city.kingdom == CK3LordPlaySystem.GetPlayerKingdom() && city.kingdom.getReligion() == faith));
+                (CK3CourtAuthority.MayRule(city.kingdom) && city.kingdom.getReligion() == faith));
         }
 
         private static string RiteName(Rite rite)
@@ -533,7 +532,7 @@ namespace CK3TabletopMod
             preview = "地图回放期间暂缓供奉。";
             if (CK3MapReplaySystem.IsReplaying) return null;
             preview = "领主仅可为本国供奉。";
-            if (CK3LordPlaySystem.IsActive && CK3LordPlaySystem.GetPlayerKingdom() != realm) return null;
+            if (!CK3CourtAuthority.MayRule(realm)) return null;
             Religion religion = realm.getReligion();
             preview = "本国尚未确立国教。";
             if (!Live(religion)) return null;

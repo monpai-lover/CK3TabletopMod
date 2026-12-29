@@ -39,24 +39,6 @@ namespace CK3TabletopMod
             }
         }
 
-        internal static bool Live(Kingdom realm)
-        {
-            return realm != null && realm.data != null && realm.id > 0 && realm.isAlive() && !realm.isRekt() &&
-                !realm.wild && realm.isCiv() && World.world.kingdoms.get(realm.id) == realm;
-        }
-
-        internal static bool MayRule(Kingdom realm)
-        {
-            return !CK3LordPlaySystem.IsActive || CK3LordPlaySystem.GetPlayerKingdom() == realm;
-        }
-
-        internal static Actor Ruler(Kingdom realm)
-        {
-            Actor king = realm != null && realm.hasKing() ? realm.king : null;
-            return king != null && king.data != null && king.id > 0 && king.kingdom == realm &&
-                CK3DynastySystem.TryFindLiveActor(king.id) == king ? king : null;
-        }
-
         internal static int Mandate(Kingdom realm)
         {
             KingdomInstitution info = CK3InstitutionSystem.GetInfo(realm);
@@ -83,7 +65,7 @@ namespace CK3TabletopMod
                 message = CK3InstitutionSystem.L("前笔款项正在交割，请稍后再试。", "Another payment is being processed.");
                 return false;
             }
-            Actor payer = Ruler(from), recipient = Ruler(to);
+            Actor payer = CK3CourtAuthority.Ruler(from), recipient = CK3CourtAuthority.Ruler(to);
             if (payer == null || recipient == null || payer == recipient || amount <= 0)
             {
                 message = CK3InstitutionSystem.L("双方须各有在位君主，未扣金。", "Both realms need a reigning ruler. No gold spent.");
@@ -435,7 +417,7 @@ namespace CK3TabletopMod
             for (int i = 0; i < list.Count; i++)
             {
                 Kingdom k = list[i];
-                if (!CK3UrgentDecision.Live(k) || k.countCities() < 2 || (CK3LordPlaySystem.IsActive && k != playerK)) continue;
+                if (!CK3CourtAuthority.Live(k) || k.countCities() < 2 || (CK3LordPlaySystem.IsActive && k != playerK)) continue;
                 int score;
                 City c = FindMostRestiveCity(k, out score);
                 if (c == null || score < 38) continue;
@@ -453,7 +435,7 @@ namespace CK3TabletopMod
         public static bool TriggerCheckNow(Kingdom preferredK, out string msg)
         {
             if (_resolving || !CK3UrgentDecision.Ready || World.world.cities == null ||
-                !CK3UrgentDecision.Live(preferredK) || !CK3UrgentDecision.MayRule(preferredK))
+                !CK3CourtAuthority.Live(preferredK) || !CK3CourtAuthority.MayRule(preferredK))
             {
                 msg = CK3InstitutionSystem.L("请在可治理的国家查探起义。", "Choose a kingdom you govern.");
                 return false;
@@ -604,7 +586,7 @@ namespace CK3TabletopMod
         {
             realm = World.world.kingdoms.get(ev.KingdomId);
             city = World.world.cities.get(ev.CityId);
-            return ReferenceEquals(ev.SourceMap, World.world.map_stats) && CK3UrgentDecision.Live(realm) &&
+            return ReferenceEquals(ev.SourceMap, World.world.map_stats) && CK3CourtAuthority.Live(realm) &&
                 realm.countCities() > 1 && Province(realm, city);
         }
 
@@ -637,7 +619,7 @@ namespace CK3TabletopMod
                 resultMsg = CK3InstitutionSystem.L("城邑或归属已变，撤销原案，未扣费。", "Province changed. Dismissed without cost.");
                 return false;
             }
-            if (!CK3UrgentDecision.MayRule(k) || CK3WarSystem.IsCityOccupied(c))
+            if (!CK3CourtAuthority.MayRule(k) || CK3WarSystem.IsCityOccupied(c))
             {
                 resultMsg = CK3InstitutionSystem.L("仅可裁决本国未失守城邑的起义。", "Only unoccupied provinces you govern can be judged.");
                 return false;
@@ -665,7 +647,7 @@ namespace CK3TabletopMod
         {
             if (choice == 1)
             {
-                Actor ruler = CK3UrgentDecision.Ruler(k);
+                Actor ruler = CK3CourtAuthority.Ruler(k);
                 if (ruler != null && ruler.money >= 35)
                 {
                     ruler.spendMoney(35);
@@ -700,7 +682,7 @@ namespace CK3TabletopMod
                     return false;
                 }
                 Kingdom vassal = c.makeOwnKingdom(founder, pRebellion: false, pFellApart: false);
-                if (!CK3UrgentDecision.Live(vassal) || vassal == k || c.kingdom != vassal)
+                if (!CK3CourtAuthority.Live(vassal) || vassal == k || c.kingdom != vassal)
                 {
                     msg = "未能成立自治领，未改用其他裁决。";
                     return false;
@@ -757,7 +739,7 @@ namespace CK3TabletopMod
             Kingdom former = GetFormerOwnerKingdom(city);
             bool loyalist = former != null && former != liege && GetCityUnrest(city) >= 75;
             Kingdom rebel = city.makeOwnKingdom(founder, pRebellion: true, pFellApart: false);
-            if (!CK3UrgentDecision.Live(rebel) || rebel == liege || city.kingdom != rebel)
+            if (!CK3CourtAuthority.Live(rebel) || rebel == liege || city.kingdom != rebel)
             {
                 msg = "起义军未能建国，未能开战。";
                 return false;

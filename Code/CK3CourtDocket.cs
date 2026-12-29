@@ -51,17 +51,6 @@ namespace CK3TabletopMod
             return ledger != null;
         }
 
-        private static bool Live(Kingdom k)
-        {
-            return k != null && k.data != null && k.id > 0 && k.isAlive() && !k.isRekt() && !k.wild && k.isCiv()
-                && World.world.kingdoms.get(k.id) == k;
-        }
-
-        private static bool Govern(Kingdom k)
-        {
-            return !CK3LordPlaySystem.IsActive || CK3LordPlaySystem.GetPlayerKingdom() == k;
-        }
-
         private static bool Local(Kingdom k, City city)
         {
             if (city == null || city.data == null || city.id <= 0 || !city.isAlive() || city.isRekt() ||
@@ -78,13 +67,6 @@ namespace CK3TabletopMod
         {
             return person != null && person.data != null && person.id > 0 && person.isAlive() && !person.isRekt() &&
                 person.city == city && person.kingdom == city.kingdom && World.world.units.get(person.id) == person;
-        }
-
-        private static Actor Ruler(Kingdom realm)
-        {
-            Actor king = realm.hasKing() ? realm.king : null;
-            return king != null && king.data != null && king.id > 0 && king.isAlive() && !king.isRekt() &&
-                king.kingdom == realm && World.world.units.get(king.id) == king ? king : null;
         }
 
         private static int Mandate(Kingdom realm)
@@ -192,11 +174,18 @@ namespace CK3TabletopMod
             return town;
         }
 
+        // Petitions may arrive during an interregnum. A living, verified
+        // ruler is required only when signing or spending, not for filing.
+        private static bool ReceivesMail(Kingdom realm)
+        {
+            return !CK3LordPlaySystem.IsActive || CK3LordPlaySystem.GetPlayerKingdom() == realm;
+        }
+
         // Only an active lord's court or one deliberately opened in free play
         // receives new mail. Idle AI realms never accrue unattended penalties.
         private static void Receive(Kingdom realm, Book book, int year)
         {
-            if (!book.CanFile(year) || realm.cities == null || realm.cities.Count == 0 || !Govern(realm)) return;
+            if (!book.CanFile(year) || realm.cities == null || realm.cities.Count == 0 || !ReceivesMail(realm)) return;
             int count = realm.cities.Count;
             var best = new District();
             Cause cause = Cause.Hunger;
@@ -255,12 +244,12 @@ namespace CK3TabletopMod
             foreach (var pair in ledger.Courts)
             {
                 Kingdom realm = World.world.kingdoms.get(pair.Key);
-                if (!Live(realm)) retired.Add(pair.Key);
+                if (!CK3CourtAuthority.Live(realm)) retired.Add(pair.Key);
                 else if (pair.Value.Pending.Count > 0) changed |= Review(realm, pair.Value, year);
             }
             foreach (long id in retired) ledger.Courts.Remove(id);
             Kingdom player = CK3LordPlaySystem.GetPlayerKingdom();
-            if (Live(player)) Receive(player, ledger.Get(player.id), year);
+            if (CK3CourtAuthority.Live(player)) Receive(player, ledger.Get(player.id), year);
             if (changed) CK3InstitutionSystem.NotifyExternalStateChanged();
         }
 
@@ -268,7 +257,7 @@ namespace CK3TabletopMod
         // A single rebuild only surveys the current realm once.
         internal static void ReceivePetitions(Kingdom realm)
         {
-            if (!Ready() || !Live(realm) || !Govern(realm)) return;
+            if (!Ready() || !CK3CourtAuthority.Live(realm) || !ReceivesMail(realm)) return;
             int frame = UnityEngine.Time.frameCount, year = Date.getCurrentYear();
             if (reviewedFrame == frame && reviewedYear == year && reviewedRealm == realm.id) return;
             reviewedFrame = frame;
@@ -285,7 +274,7 @@ namespace CK3TabletopMod
         internal static int PendingCount(Kingdom realm)
         {
             Book book;
-            return Ready() && Live(realm) && ledger.Courts.TryGetValue(realm.id, out book) ? book.Pending.Count : 0;
+            return Ready() && CK3CourtAuthority.Live(realm) && ledger.Courts.TryGetValue(realm.id, out book) ? book.Pending.Count : 0;
         }
 
         // A stale button must not target a successor, a newly selected realm,
@@ -311,7 +300,7 @@ namespace CK3TabletopMod
                 Payer = king == null ? 0 : king.id;
                 Year = year;
                 Book = book;
-                Allowed = Govern(k) && king != null;
+                Allowed = king != null && ReceivesMail(k) && (!lord || player == Payer);
             }
 
             internal bool Viewing()
@@ -328,8 +317,8 @@ namespace CK3TabletopMod
                     (lord && player != CK3LordPlaySystem.PlayerActorId)) return false;
                 k = World.world.kingdoms.get(Realm);
                 Book current;
-                if (!Live(k) || !Govern(k) || !world.Courts.TryGetValue(Realm, out current) || current != Book) return false;
-                king = Ruler(k);
+                if (!CK3CourtAuthority.Live(k) || !ReceivesMail(k) || !world.Courts.TryGetValue(Realm, out current) || current != Book) return false;
+                king = CK3CourtAuthority.Ruler(k);
                 return king != null && king == ruler && king.id == Payer;
             }
         }

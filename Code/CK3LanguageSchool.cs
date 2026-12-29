@@ -73,18 +73,10 @@ namespace CK3TabletopMod
             return Speaker(person) && FindLanguage(person.language.id) == person.language ? person : null;
         }
 
-        private static bool LiveRealm(Kingdom realm)
-        {
-            return realm != null && realm.data != null && realm.id > 0 && realm.isAlive() &&
-                !realm.isRekt() && !realm.wild && realm.isCiv() && World.world.kingdoms != null &&
-                World.world.kingdoms.get(realm.id) == realm;
-        }
-
         private static bool CanDirect(Actor person)
         {
             if (person == null || FindSpeaker(person.id) != person) return false;
-            return !CK3LordPlaySystem.IsActive || (LiveRealm(person.kingdom) &&
-                person.kingdom == CK3LordPlaySystem.GetPlayerKingdom());
+            return !CK3LordPlaySystem.IsActive || CK3CourtAuthority.MayRule(person.kingdom);
         }
 
         private static long NativeOf(long id)
@@ -231,8 +223,7 @@ namespace CK3TabletopMod
 
         private static Lesson SponsorCandidate(Kingdom realm)
         {
-            if (!Ready() || !LiveRealm(realm) ||
-                (CK3LordPlaySystem.IsActive && CK3LordPlaySystem.GetPlayerKingdom() != realm)) return null;
+            if (!Ready() || !CK3CourtAuthority.MayRule(realm)) return null;
             EnsureLoaded();
             int year = Date.getCurrentYear();
             Lesson candidate = null;

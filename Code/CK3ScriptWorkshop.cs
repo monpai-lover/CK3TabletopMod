@@ -111,21 +111,6 @@ namespace CK3TabletopMod
                 !language.isRekt() && World.world.languages.get(language.id) == language;
         }
 
-        private static bool LiveRealm(Kingdom realm)
-        {
-            return World.world != null && World.world.kingdoms != null && realm != null &&
-                realm.data != null && realm.id > 0 && realm.isAlive() && !realm.isRekt() &&
-                realm.isCiv() && !realm.wild && World.world.kingdoms.get(realm.id) == realm;
-        }
-
-        private static Actor Ruler(Kingdom realm)
-        {
-            if (!LiveRealm(realm) || World.world.units == null || !realm.hasKing()) return null;
-            Actor king = realm.king;
-            return king != null && king.data != null && king.id > 0 && king.isAlive() && !king.isRekt() &&
-                king.kingdom == realm && World.world.units.get(king.id) == king ? king : null;
-        }
-
         // Only player commands go through this gate. Existing projects keep
         // printing during a succession, including those of other countries.
         private static string Restriction(Language language, out Kingdom court, out Actor ruler)
@@ -138,7 +123,7 @@ namespace CK3TabletopMod
             if (Date.getCurrentYear() < 0) return "尚未开年，暂缓刊印。";
             if (!CK3LordPlaySystem.IsActive) return null;
             court = CK3LordPlaySystem.GetPlayerKingdom();
-            ruler = Ruler(court);
+            ruler = CK3CourtAuthority.Ruler(court);
             if (ruler == null || ruler.id != CK3LordPlaySystem.PlayerActorId) return "王位空悬或正值交接，请待新君就位。";
             return court.getLanguage() == language ? null : "领主只能为本国官语改字、开版或校勘。";
         }
@@ -171,14 +156,14 @@ namespace CK3TabletopMod
         {
             order = new Order();
             reason = "尚无可委印的官方语言。";
-            if (SmoothLoader.isLoading() || !LiveRealm(realm)) return false;
+            if (SmoothLoader.isLoading() || !CK3CourtAuthority.Live(realm)) return false;
             order.Language = realm.getLanguage();
             if (order.Language == null) return false;
             Kingdom court;
             reason = Restriction(order.Language, out court, out _);
             if (reason != null) return false;
             if (court != null && court != realm) { reason = "领主只能动用本国私库。"; return false; }
-            if (court == null && Ruler(realm) == null) { reason = "王位空悬，暂缓委印。"; return false; }
+            if (court == null && CK3CourtAuthority.Ruler(realm) == null) { reason = "王位空悬，暂缓委印。"; return false; }
             order.Press = Find(order.Language.id);
             if (order.Press == null && Presses.Count >= Capacity)
             {

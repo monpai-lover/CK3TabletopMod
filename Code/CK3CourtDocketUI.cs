@@ -60,7 +60,7 @@ namespace CK3TabletopMod
 
         internal static void Build(Transform parent, Kingdom realm, UnityAction refresh)
         {
-            if (!Ready() || !Live(realm))
+            if (!Ready() || !CK3CourtAuthority.Live(realm))
             {
                 ResetView();
                 Folio.Body(parent, "案牍尚未送达，待朝廷安定后再访。");
@@ -69,10 +69,10 @@ namespace CK3TabletopMod
             int year = Date.getCurrentYear();
             if (active == null || active.Realm != realm.id) ResetView();
             Book book;
-            bool own = Govern(realm);
+            bool own = ReceivesMail(realm);
             ReceivePetitions(realm);
             if (!ledger.Courts.TryGetValue(realm.id, out book)) book = new Book();
-            Actor king = Ruler(realm);
+            Actor king = CK3CourtAuthority.Ruler(realm);
             var tabs = Native.CreateHRow(parent, 3);
             var view = active = new Session(realm, king, year, book, tabs);
             Folio.Choice(tabs, "待批奏牍  " + book.Pending.Count, Folio.Court, () => Turn(view, 0, refresh), page == 0);

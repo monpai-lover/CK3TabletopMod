@@ -47,16 +47,10 @@ namespace CK3TabletopMod
             return ledger != null;
         }
 
-        private static bool ValidRealm(Kingdom realm)
-        {
-            return realm != null && realm.data != null && realm.id > 0 && realm.isAlive() && !realm.isRekt() &&
-                realm.isCiv() && !realm.wild && World.world.kingdoms.get(realm.id) == realm;
-        }
-
         private static bool ValidCity(City city)
         {
             return city != null && city.data != null && city.id > 0 && city.isAlive() && !city.isRekt() &&
-                World.world.cities.get(city.id) == city && ValidRealm(city.kingdom);
+                World.world.cities.get(city.id) == city && CK3CourtAuthority.Live(city.kingdom);
         }
 
         private static bool Resident(Actor actor, City city)
@@ -76,7 +70,7 @@ namespace CK3TabletopMod
         private static bool CanOrder(City target)
         {
             return ValidCity(target) && !CK3WarSystem.IsCityOccupied(target) &&
-                (!CK3LordPlaySystem.IsActive || CK3LordPlaySystem.GetPlayerKingdom() == target.kingdom);
+                CK3CourtAuthority.MayRule(target.kingdom);
         }
 
         // Compatibility entry for the original culture API. The folio lets the
@@ -348,8 +342,7 @@ namespace CK3TabletopMod
         private static Route CourtChoice(Kingdom realm)
         {
             Route best = default(Route);
-            if (!Ready() || !ValidRealm(realm) || realm.cities == null ||
-                (CK3LordPlaySystem.IsActive && CK3LordPlaySystem.GetPlayerKingdom() != realm) ||
+            if (!Ready() || !CK3CourtAuthority.MayRule(realm) || realm.cities == null ||
                 !ledger.CanSponsor(realm.id, Date.getCurrentYear())) return best;
             var network = new Network();
             for (int i = 0; i < realm.cities.Count; i++)

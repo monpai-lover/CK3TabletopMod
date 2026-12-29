@@ -81,7 +81,7 @@ namespace CK3TabletopMod
                 this.source = source;
                 this.student = student;
                 this.refresh = refresh;
-                ruler = Ruler(realm);
+                ruler = CK3CourtAuthority.Ruler(realm);
                 rulerId = ruler == null ? 0 : ruler.id;
                 if (student == null) return;
                 personId = student.id;
@@ -89,16 +89,6 @@ namespace CK3TabletopMod
                 if (current == null) return;
                 teacher = current.Tutor;
                 score = current.Score;
-            }
-
-            // The native kingdom can already have a successor by the time
-            // lord mode updates PlayerActorId on its next tick.
-            private static Actor Ruler(Kingdom kingdom)
-            {
-                if (!LiveRealm(kingdom) || !kingdom.hasKing()) return null;
-                Actor king = kingdom.king;
-                return king != null && king.kingdom == kingdom &&
-                    CK3DynastySystem.TryFindLiveActor(king.id) == king ? king : null;
             }
 
             internal UnityAction Bind(UnityAction action, bool edit = false)
@@ -110,7 +100,7 @@ namespace CK3TabletopMod
                         SelectedMetas.selected_language != source || FindLanguage(source.id) != source) return;
                     if (edit && (year != Date.getCurrentYear() || lord != CK3LordPlaySystem.IsActive ||
                         (lord && (realm != CK3LordPlaySystem.GetPlayerKingdom() || player != CK3LordPlaySystem.PlayerActorId ||
-                            ruler != Ruler(realm) || (ruler != null && ruler.id != rulerId))) || !CanDirect(student) ||
+                            ruler != CK3CourtAuthority.Ruler(realm) || (ruler != null && ruler.id != rulerId))) || !CanDirect(student) ||
                         student.id != personId || student.language != source || school.Current(personId) != current ||
                         (current != null && (current.Tutor != teacher || current.Score != score))))
                         Ui.Toast("学员、课业或领主已有变动，请核对后再操作。");

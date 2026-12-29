@@ -1196,9 +1196,9 @@ namespace CK3TabletopMod
         /// </summary>
         public static bool TrySendWarUltimatum(Kingdom sender, Kingdom target, int cbKind, out string msg)
         {
-            if (_answeringUltimatum || !CK3UrgentDecision.Ready || !CK3UrgentDecision.Live(sender) ||
-                !CK3UrgentDecision.Live(target) || sender == target || (uint)cbKind > CK3PersonalDiplomacySystem.CbSubjugation ||
-                (!CK3UrgentDecision.MayRule(sender) && !CK3UrgentDecision.MayRule(target)))
+            if (_answeringUltimatum || !CK3UrgentDecision.Ready || !CK3CourtAuthority.Live(sender) ||
+                !CK3CourtAuthority.Live(target) || sender == target || (uint)cbKind > CK3PersonalDiplomacySystem.CbSubjugation ||
+                (!CK3CourtAuthority.MayRule(sender) && !CK3CourtAuthority.MayRule(target)))
             {
                 msg = CK3InstitutionSystem.L("战书目标、宣战理由或领主权限无效。", "Invalid ultimatum or authority.");
                 return false;
@@ -1287,7 +1287,7 @@ namespace CK3TabletopMod
                     CK3InstitutionSystem.L("征服战争", "Conquest War");
                 msg = string.Format(CK3InstitutionSystem.L("{0} 拒绝战书，{1}已经开始。",
                     "{0} refused the ultimatum. The {1} has begun."), target.name, cause);
-                if (CK3UrgentDecision.MayRule(sender)) CK3LordPlaySystem.ApplyVassalActionDelta(15, 4, msg, msg);
+                if (CK3CourtAuthority.MayRule(sender)) CK3LordPlaySystem.ApplyVassalActionDelta(15, 4, msg, msg);
                 return true;
             }
             finally { _answeringUltimatum = false; }
@@ -1319,7 +1319,7 @@ namespace CK3TabletopMod
                 msg = CK3InstitutionSystem.L("战局、条约或所索城邑已有变化。原战书作废，未付款。", "Ultimatum expired. No payment made.");
                 return false;
             }
-            if (!CK3UrgentDecision.MayRule(target))
+            if (!CK3CourtAuthority.MayRule(target))
             {
                 msg = CK3InstitutionSystem.L("仅受书国领主可裁决战书。", "Only the recipient can answer this ultimatum.");
                 return false;
@@ -1345,7 +1345,7 @@ namespace CK3TabletopMod
                 }
 
                 PendingPlayerUltimatum = null;
-                if (CK3UrgentDecision.MayRule(target))
+                if (CK3CourtAuthority.MayRule(target))
                     CK3LordPlaySystem.ApplyVassalActionDelta(accept ? -25 : 20, accept ? 12 : 5, msg, msg);
                 return true;
             }
@@ -1393,8 +1393,8 @@ namespace CK3TabletopMod
         private static bool CurrentUltimatum(WarUltimatum order, Kingdom sender, Kingdom target)
         {
             if ((uint)order.CbKind > CK3PersonalDiplomacySystem.CbSubjugation ||
-                !ReferenceEquals(order.SourceMap, World.world.map_stats) || !CK3UrgentDecision.Live(sender) ||
-                !CK3UrgentDecision.Live(target) || sender == target || sender.isEnemy(target) ||
+                !ReferenceEquals(order.SourceMap, World.world.map_stats) || !CK3CourtAuthority.Live(sender) ||
+                !CK3CourtAuthority.Live(target) || sender == target || sender.isEnemy(target) ||
                 HasActiveTruceOrDisarm(sender, target, out _)) return false;
             if (order.CbKind == CK3PersonalDiplomacySystem.CbSubjugation)
                 return CK3TributarySystem.GetHegemon(target) != sender;
@@ -1503,7 +1503,7 @@ namespace CK3TabletopMod
         // Annual reparations may be partial, unlike the price in a war ultimatum.
         private static void TransferGoldBetweenRulers(Kingdom payer, Kingdom receiver, int amount)
         {
-            Actor from = CK3UrgentDecision.Ruler(payer), to = CK3UrgentDecision.Ruler(receiver);
+            Actor from = CK3CourtAuthority.Ruler(payer), to = CK3CourtAuthority.Ruler(receiver);
             if (from == null || to == null || from == to) return;
             int actual = Math.Min(amount, Math.Min(from.money, 99999 - to.money));
             if (actual <= 0) return;

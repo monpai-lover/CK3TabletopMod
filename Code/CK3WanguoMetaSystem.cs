@@ -1123,15 +1123,12 @@ namespace CK3TabletopMod
 
         private static bool LiveRealm(Kingdom realm)
         {
-            return World.world != null && World.world.kingdoms != null && realm != null && realm.data != null &&
-                realm.id > 0 && realm.isAlive() && !realm.isRekt() && realm.isCiv() && !realm.wild &&
-                World.world.kingdoms.get(realm.id) == realm;
+            return CK3CourtAuthority.Live(realm);
         }
 
         internal static bool CanSetEthnicPolicy(Kingdom realm)
         {
-            return ReformReady() && LiveRealm(realm) &&
-                (!CK3LordPlaySystem.IsActive || CK3LordPlaySystem.GetPlayerKingdom() == realm);
+            return ReformReady() && CK3CourtAuthority.MayRule(realm);
         }
 
         internal static bool CanReformCulture(Culture culture)
@@ -1141,7 +1138,7 @@ namespace CK3TabletopMod
                 World.world.cultures.get(culture.id) != culture) return false;
             if (!CK3LordPlaySystem.IsActive) return true;
             Kingdom realm = CK3LordPlaySystem.GetPlayerKingdom();
-            return LiveRealm(realm) && realm.getCulture() == culture;
+            return CK3CourtAuthority.MayRule(realm) && realm.getCulture() == culture;
         }
 
         internal static bool CanReformReligion(Religion faith)
@@ -1151,7 +1148,7 @@ namespace CK3TabletopMod
                 World.world.religions.get(faith.id) != faith) return false;
             if (!CK3LordPlaySystem.IsActive) return true;
             Kingdom realm = CK3LordPlaySystem.GetPlayerKingdom();
-            return LiveRealm(realm) && realm.getReligion() == faith;
+            return CK3CourtAuthority.MayRule(realm) && realm.getReligion() == faith;
         }
 
         public static bool CycleCultureEthos(Culture c, out string msg)
@@ -1245,7 +1242,8 @@ namespace CK3TabletopMod
 
         public static bool TryAdoptWorldLinguaFrancaScript(Language l, out string msg)
         {
-            if (!CK3ScriptWorkshop.CanPublish(l)) { msg = "领主只能改革本国官语的文字。"; return false; }
+            msg = CK3ScriptWorkshop.PublishRestriction(l);
+            if (msg != null) return false;
             msg = string.Empty;
             if (l == null || !l.isAlive() || World.world == null || World.world.languages == null) { msg = "语言对象无效"; return false; }
             WanguoLanguageRecord self = GetOrCreateLanguage(l);
@@ -1924,7 +1922,8 @@ namespace CK3TabletopMod
 
         public static bool TriggerScriptReform(Language l, out string msg)
         {
-            if (!CK3ScriptWorkshop.CanPublish(l)) { msg = "领主只能改革本国官语的文字。"; return false; }
+            msg = CK3ScriptWorkshop.PublishRestriction(l);
+            if (msg != null) return false;
             msg = string.Empty;
             if (l == null || !l.isAlive())
             {
