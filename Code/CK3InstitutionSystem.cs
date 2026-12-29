@@ -1092,6 +1092,21 @@ namespace CK3TabletopMod
                 {
                     DeJureTitle pt = GetDeJureTitle(inf.PrimaryTitleTier, inf.PrimaryTitleIdx);
                     inf.PrimaryTitleDisplay = (pt != null && pt.Named && !string.IsNullOrEmpty(pt.Display)) ? pt.Display : string.Empty;
+                    // Ownership is counted before local readings. A culture change
+                    // can rename a seat later in this same tick, even while paused.
+                    // Publish the new reading only to its still-valid primary holder.
+                    string primary = inf.PrimaryTitleDisplay;
+                    if (!string.IsNullOrEmpty(primary) && pt.HolderId == kv.Key && !pt.Destroyed &&
+                        (inf.Name != primary || pt.HolderName != primary))
+                    {
+                        Kingdom owner = World.world?.kingdoms?.get(kv.Key);
+                        if (owner != null && owner.data != null && owner.id == kv.Key &&
+                            owner.isAlive() && !owner.isRekt())
+                        {
+                            if (owner.name != primary) owner.setName(primary, pTrack: true);
+                            inf.Name = pt.HolderName = primary;
+                        }
+                    }
                 }
                 else
                 {
@@ -1407,12 +1422,12 @@ namespace CK3TabletopMod
 
             // A change to a foreign reading can affect individual towns without
             // changing the primary title. Do not log a fictitious realm rename.
-            if (t.Display != previous && t.HolderId != 0L && World.world != null && World.world.kingdoms != null)
+            if (t.Display != previous && t.HolderId != 0L && !t.Destroyed && World.world?.kingdoms != null)
             {
                 Kingdom hk = World.world.kingdoms.get(t.HolderId);
-                if (hk != null && hk.isAlive() && IsPrimaryTitle(hk, tier, idx))
+                if (hk != null && hk.data != null && hk.isAlive() && !hk.isRekt() && IsPrimaryTitle(hk, tier, idx))
                 {
-                    hk.setName(t.Display, pTrack: true);
+                    if (hk.name != t.Display) hk.setName(t.Display, pTrack: true);
                     KingdomInstitution hi = GetInfo(hk);
                     if (hi != null) { hi.PrimaryTitleDisplay = t.Display; hi.Name = t.Display; hi.MapLabel = t.Display + " · " + GovLabel(hi.Gov); }
                     t.HolderName = t.Display;
