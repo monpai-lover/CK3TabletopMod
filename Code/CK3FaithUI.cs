@@ -19,25 +19,92 @@ namespace CK3TabletopMod
             selected = Rite.Pilgrimage;
         }
 
-        // The native scroll window is pooled. Ignore delayed events from a hidden
-        // page, a superseded set of controls, or a world with recycled object IDs.
-        private static UnityAction WhileOpen(Transform panel, UnityAction click)
-        {
-            MapStats map = loaded;
-            long faithId = viewFaith;
-            return () =>
-            {
-                if (panel == null || !panel.gameObject.activeInHierarchy || !ScrollWindow.isCurrentWindow("religion") ||
-                    !Ready() || !ReferenceEquals(map, loaded) || faithId != viewFaith) return;
-                Religion faith = SelectedMetas.selected_religion;
-                if (Live(faith) && faith.id == faithId && World.world.religions.get(faithId) == faith) click();
-            };
-        }
+        // These windows are pooled. A callback is valid for one rendering of a
+        // particular world, year, religion and role, including portrait clicks.
+        private static int revision;
 
-        private static void Choice(Transform parent, string label, Color accent, UnityAction click,
-            bool active = false, bool enabled = true)
+        private sealed class Page
         {
-            Folio.Choice(parent, label, accent, WhileOpen(parent, click), active, enabled);
+            private readonly int frame = ++revision, year = Date.getCurrentYear();
+            private readonly long faithId = viewFaith;
+            private readonly Ledger session = ledger;
+            private readonly Religion faith;
+            private readonly bool lord = CK3LordPlaySystem.IsActive;
+            private readonly Kingdom player = CK3LordPlaySystem.GetPlayerKingdom();
+            private readonly long rulerId = CK3LordPlaySystem.PlayerActorId;
+            internal readonly UnityAction Refresh;
+
+            internal Page(Religion subject, UnityAction refresh)
+            {
+                faith = subject;
+                Refresh = refresh;
+            }
+
+            internal UnityAction WhileOpen(Transform panel, UnityAction click)
+            {
+                return () =>
+                {
+                    if (frame != revision || panel == null || !panel.gameObject.activeInHierarchy ||
+                        !ScrollWindow.isCurrentWindow("religion") || !Ready() || session != ledger ||
+                        !Live(faith) || faith.id != faithId || faith != SelectedMetas.selected_religion) return;
+                    if (year != Date.getCurrentYear() || lord != CK3LordPlaySystem.IsActive ||
+                        (lord && (player != CK3LordPlaySystem.GetPlayerKingdom() ||
+                            rulerId != CK3LordPlaySystem.PlayerActorId)))
+                    {
+                        Folio.Toast("年份或领主已变，请重新核对教务。");
+                        Refresh();
+                        return;
+                    }
+                    click();
+                };
+            }
+
+            internal void Choice(Transform parent, string label, Color accent, UnityAction click,
+                bool active = false, bool enabled = true)
+            {
+                Folio.Choice(parent, label, accent, WhileOpen(parent, click), active, enabled);
+            }
+
+            internal UnityAction Inspect(Actor actor)
+            {
+                var viewer = new Person(actor);
+                City city = viewer.Id == 0 ? null : actor.city;
+                Religion belief = viewer.Id == 0 ? null : actor.religion;
+                return () =>
+                {
+                    if (!viewer.Matches(actor) || viewer.Id == 0 || actor.city != city || actor.religion != belief)
+                    {
+                        Folio.Toast("此人的去向或信仰已变。");
+                        Refresh();
+                        return;
+                    }
+                    CK3MetaWideWindowPatches.JumpToLiveActor(actor);
+                };
+            }
+
+            internal UnityAction Town(City city, bool visit = false)
+            {
+                long id = Live(city) ? city.id : 0;
+                Kingdom owner = id == 0 ? null : city.kingdom;
+                return () =>
+                {
+                    if (!Live(city) || city.id != id || city.kingdom != owner)
+                    {
+                        Folio.Toast("这座城邑已易主或消失。");
+                        Refresh();
+                        return;
+                    }
+                    if (!visit)
+                    {
+                        viewTown = id;
+                        Refresh();
+                        return;
+                    }
+                    if (World.world.move_camera != null) World.world.move_camera.focusOn(city.city_center);
+                    SelectedMetas.selected_city = city;
+                    ScrollWindow.showWindow("city");
+                };
+            }
         }
 
         internal static void Build(Transform parent, Religion religion, WanguoReligionRecord rec, UnityAction refresh)
@@ -56,9 +123,10 @@ namespace CK3TabletopMod
                 viewFaith = religion.id;
                 if (census.Customs.Charitable) selected = Rite.Alms;
             }
-            ShowShrine(parent, rec, year, census, fund);
+            var page = new Page(religion, refresh);
+            ShowShrine(parent, page, rec, year, census, fund);
             if (census.Towns.Count > 0)
-                ShowCongregations(parent, religion, rec, census, fund, year, refresh);
+                ShowCongregations(parent, page, religion, rec, census, fund, year);
             else Folio.Body(parent, "城中尚无信徒。待成年信徒定居后可供灯行礼。", Native.ColMuted);
 
             if (rec.Events == null || rec.Events.Count == 0) return;
@@ -67,7 +135,7 @@ namespace CK3TabletopMod
             {
                 WanguoMetaEvent entry = rec.Events[i];
                 if (entry != null) Folio.Body(log, "第 " + entry.Year + " 年  ·  " + entry.Kind + "    " +
-                    Folio.Short(entry.SummaryZh, 90), i == rec.Events.Count - 1 ? Native.ColGold : Native.ColMuted);
+                    Folio.Short(entry.SummaryZh, 140), i == rec.Events.Count - 1 ? Native.ColGold : Native.ColMuted);
             }
         }
 
@@ -89,14 +157,16 @@ namespace CK3TabletopMod
             caption.rectTransform.offsetMin = caption.rectTransform.offsetMax = Vector2.zero;
         }
 
-        private static void ShowShrine(Transform parent, WanguoReligionRecord rec, int year, Census census, Treasury fund)
+        private static void ShowShrine(Transform parent, Page page, WanguoReligionRecord rec, int year, Census census, Treasury fund)
         {
             Customs customs = census.Customs;
             var box = Folio.Panel(parent, Folio.Faith, "十二灯台  ·  " + Folio.Short(rec.Name) + "      第 " + year + " 年");
             var row = Native.CreateHRow(box, 8);
             DrawLamp(row, fund.Incense);
             var details = Native.CreateVCol(row, 3f, true);
-            Folio.Body(details, "香火  " + fund.Incense + " / " + Capacity + "     每年 +" + customs.Income +
+            int room = Capacity - fund.Incense;
+            Folio.Body(details, "香火  " + fund.Incense + " / " + Capacity + "     岁献 +" + customs.Income +
+                (room < customs.Income ? "（可收 " + room + "）" : "") +
                 "    每盏 5 点", Native.ColGold, 9).fontStyle = FontStyle.Bold;
             Folio.Body(details, "教众 +" + customs.Offerings + "   圣城 +" + customs.ShrineGift +
                 "   领袖 +" + customs.HeadGift + "   什一税 +" + customs.Tithe, Folio.Faith);
@@ -104,45 +174,26 @@ namespace CK3TabletopMod
                 census.FreeAdults + " 人");
             Folio.Body(details, "未失守城中的成年信徒满 1 / 20 / 100 人，岁献 1 / 2 / 3 点。", Native.ColMuted, 7);
             var links = Native.CreateHRow(box, 4);
-            long seat = rec.HolyCityId, head = census.Head == null ? 0 : census.Head.id;
-            Choice(links, "圣城  " + Name(census.Holy) + " · " + ShrineLabel(census.State), Native.ColGold,
-                () => Visit(seat), enabled: Live(census.Holy));
-            Choice(links, head == 0 ? "领袖虚席" : rec.HeadTitleZh + "  " + Folio.Short(census.Head.getName()),
-                Folio.Faith, () => Inspect(head), enabled: head > 0);
+            long head = census.Head == null ? 0 : census.Head.id;
+            page.Choice(links, "圣城  " + Name(census.Holy) + " · " + ShrineLabel(census.State), Native.ColGold,
+                page.Town(census.Holy, true), enabled: Live(census.Holy));
+            page.Choice(links, head == 0 ? "领袖虚席" : rec.HeadTitleZh + "  " + Folio.Short(census.Head.getName()),
+                Folio.Faith, page.Inspect(census.Head), enabled: head > 0);
 
-            string benefit = "岁礼轮值   每年一名成年信徒基础经验 +" + customs.AnnualXp +
+            string benefit = "岁礼轮值   每年一名成年信徒领祷，能升级者基础经验 +" + customs.AnnualXp +
                 "，所在城动荡 −" + customs.AnnualPeace + "。";
             Folio.Body(box, benefit + (customs.Teaching != null ? " 「" + customs.Teaching + "」加授经验。" : "") +
                 (customs.Charitable ? " 行善济世加倍安民。" : ""));
             Actor singer = CK3DynastySystem.TryFindLiveActor(fund.Celebrant);
-            if (Live(singer) && singer.religion != null && singer.religion.id == rec.ReligionId)
+            if (Live(singer) && Live(singer.religion) && singer.religion.id == rec.ReligionId)
             {
-                long actorId = singer.id;
-                Choice(Native.CreateHRow(box, 0), "第 " + fund.LastYear + " 年领祷  ·  " +
-                    Folio.Short(singer.getName()) + "     查看人物", Folio.Faith, () => Inspect(actorId));
+                page.Choice(Native.CreateHRow(box, 0), "第 " + fund.LastYear + " 年领祷  ·  " +
+                    Folio.Short(singer.getName()) + "     查看人物", Folio.Faith, page.Inspect(singer));
             }
         }
 
-        private static void Visit(long cityId)
-        {
-            if (!Ready()) return;
-            City city = World.world.cities.get(cityId);
-            if (!Live(city)) { Folio.Toast("城邑已不复存在。"); return; }
-            if (World.world.move_camera != null) World.world.move_camera.focusOn(city.city_center);
-            SelectedMetas.selected_city = city;
-            ScrollWindow.showWindow("city");
-        }
-
-        private static void Inspect(long actorId)
-        {
-            if (!Ready()) return;
-            Actor person = CK3DynastySystem.TryFindLiveActor(actorId);
-            if (Live(person)) CK3MetaWideWindowPatches.JumpToLiveActor(person);
-            else Folio.Toast("此人已离世。");
-        }
-
-        private static void ShowCongregations(Transform parent, Religion religion, WanguoReligionRecord rec,
-            Census census, Treasury fund, int year, UnityAction refresh)
+        private static void ShowCongregations(Transform parent, Page page, Religion religion, WanguoReligionRecord rec,
+            Census census, Treasury fund, int year)
         {
             var towns = new List<Parish>(census.Towns.Values);
             towns.Sort((a, b) =>
@@ -157,48 +208,55 @@ namespace CK3TabletopMod
             Parish town = towns[index];
             viewTown = town.City.id;
             var box = Folio.Panel(parent, Folio.Faith, "教众集会  ·  选城行礼      " + (index + 1) + " / " + towns.Count,
-                "全教每年共行一次大礼。各国宫廷还可每年供奉一次，补充香火并安抚本国教众。");
+                "全教每年共行一次大礼。各国君主可在「宫廷 · 听讼 · 四司赞助」用私库供奉国教，每国每年一次。");
             int start = index / 3 * 3;
             var pages = Native.CreateHRow(box, 3);
             if (towns.Count > 3)
             {
-                long prev = towns[start == 0 ? towns.Count - 1 : start - 1].City.id;
-                Native.CreateButton(pages, "上页", 30, 20, WhileOpen(pages, () => { viewTown = prev; refresh(); }));
+                City prev = towns[start == 0 ? towns.Count - 1 : start - 1].City;
+                Native.CreateButton(pages, "上页", 30, 20, page.WhileOpen(pages, page.Town(prev)));
             }
             for (int i = start; i < Math.Min(towns.Count, start + 3); i++)
             {
-                long id = towns[i].City.id;
                 string label = Folio.Short(towns[i].City.name, 6) + (towns[i].Occupied ? "  失守" : "  " + towns[i].Members + "人");
-                Choice(pages, label, Folio.Faith, () => { viewTown = id; refresh(); }, index == i);
+                page.Choice(pages, label, Folio.Faith, page.Town(towns[i].City), index == i);
             }
             if (towns.Count > 3)
             {
-                long next = towns[start + 3 >= towns.Count ? 0 : start + 3].City.id;
-                Native.CreateButton(pages, "下页", 30, 20, WhileOpen(pages, () => { viewTown = next; refresh(); }));
+                City next = towns[start + 3 >= towns.Count ? 0 : start + 3].City;
+                Native.CreateButton(pages, "下页", 30, 20, page.WhileOpen(pages, page.Town(next)));
             }
 
-            long townId = town.City.id, guide = town.Guide == null ? 0 : town.Guide.id;
+            long guide = town.Guide == null ? 0 : town.Guide.id;
             var people = Native.CreateHRow(box, 4);
-            Choice(people, Name(town.City) + " · " + Folio.Short(town.City.kingdom.name, 7) + "领",
-                Native.ColGold, () => Visit(townId));
-            Choice(people, guide == 0 ? "主礼人虚席" : "主礼人  " + Folio.Short(town.Guide.getName()),
-                Folio.Faith, () => Inspect(guide), enabled: guide > 0);
+            page.Choice(people, Name(town.City) + " · " + Folio.Short(town.City.kingdom.name, 7) + "领",
+                Native.ColGold, page.Town(town.City, true));
+            page.Choice(people, guide == 0 ? "主礼人虚席" : "主礼人  " + Folio.Short(town.Guide.getName()),
+                Folio.Faith, page.Inspect(town.Guide), enabled: guide > 0);
 
+            ShowResidents(box, town.City, religion);
+            Folio.Body(box, "成年信徒  " + town.Adults + "     动荡  " +
+                CK3UprisingEventSystem.GetCityUnrest(town.City) + " / 100     宽容  " + rec.ToleranceScore +
+                "     热忱  " + rec.ZealScore);
+            if (fund.LastRite == year)
+            {
+                Folio.Body(box, "本教今年已行大礼，明年再聚。", Native.ColAmber);
+                return;
+            }
             Rite rite = selected;
             var plan = new Assembly(religion, census, town, rite, year);
-            Folio.Body(box, "成年信徒  " + town.Adults + "     动荡  " + plan.Unrest + " / 100     宽容  " +
-                rec.ToleranceScore + "     热忱  " + rec.ZealScore);
             var rites = Native.CreateHRow(box, 3);
             for (int i = 0; i < 3; i++)
             {
                 Rite item = (Rite)i;
-                Choice(rites, RiteName(item) + "   " + census.Customs.Cost(item) + " 香火", Folio.Faith,
-                    () => { selected = item; refresh(); }, rite == item);
+                page.Choice(rites, RiteName(item) + "   " + census.Customs.Cost(item) + " 香火", Folio.Faith,
+                    () => { selected = item; page.Refresh(); }, rite == item);
             }
-            Folio.Body(box, Preview(rite, census, plan), Native.ColGold);
+            Folio.Body(box, Preview(rite, census, plan, town), Native.ColGold);
+            if (plan.Block == null) ShowParticipants(box, page, rite, census.Customs, plan);
 
             string blocked = !CanDirect(town.City, religion) ? "领主模式下仅可为本国国教在本国城邑行礼。" :
-                fund.LastRite == year ? "本教今年已行大礼，明年再聚。" : plan.Block;
+                plan.Block;
             if (blocked == null && !fund.CanSpend(year, plan.Cost))
                 blocked = "尚缺 " + Math.Max(0, plan.Cost - fund.Incense) + " 点香火，待来年供灯或由宫廷赞助。";
             if (blocked != null)
@@ -206,32 +264,105 @@ namespace CK3TabletopMod
                 Folio.Body(box, blocked, Native.ColAmber);
                 return;
             }
-            long faith = religion.id, owner = town.City.kingdom.id, seat = rec.HolyCityId;
-            int cost = plan.Cost;
-            MapStats map = loaded;
-            Choice(Native.CreateHRow(box, 0), "在" + Name(town.City) + "主持" + RiteName(rite) +
-                "    香火  " + fund.Incense + " → " + (fund.Incense - cost), Native.ColGold, () =>
+            var proposal = new Proposal(religion, rec, census, town, rite, year, fund, plan);
+            page.Choice(Native.CreateHRow(box, 0), "在" + Name(town.City) + "主持" + RiteName(rite) +
+                "    香火  " + fund.Incense + " → " + (fund.Incense - plan.Cost), Native.ColGold, () =>
             {
-                Folio.Toast(Convene(map, faith, townId, owner, seat, guide, year, rite, cost));
-                refresh();
+                Folio.Toast(Convene(proposal));
+                page.Refresh();
             }, true);
         }
 
-        private static string Preview(Rite rite, Census census, Assembly plan)
+        private static void ShowResidents(Transform parent, City city, Religion faith)
+        {
+            int local = 0, other = 0, unaffiliated = 0;
+            if (city.units != null)
+            {
+                foreach (Actor person in city.units)
+                {
+                    if (!Live(person) || person.city != city || person.kingdom != city.kingdom) continue;
+                    if (person.religion == faith) local++;
+                    else if (person.religion != null) other++;
+                    else unaffiliated++;
+                }
+            }
+            int total = local + other + unaffiliated;
+            Religion dominant = city.getReligion(), state = city.kingdom.getReligion();
+            Folio.Body(parent, "城中奉行  " + (Live(dominant) ? Folio.Short(dominant.name, 10) : "未立") +
+                "     国教  " + (Live(state) ? Folio.Short(state.name, 10) : "未立"), Native.ColGold);
+            if (total > 0)
+            {
+                var bar = Native.CreateHRow(parent, 0);
+                Segment(bar, local, Folio.Faith);
+                Segment(bar, other, Native.ColGold);
+                Segment(bar, unaffiliated, Native.ColMuted);
+                var legend = Native.CreateHRow(parent, 8);
+                Folio.Body(legend, "本教 " + local, Folio.Faith);
+                Folio.Body(legend, "他教 " + other, Native.ColGold);
+                Folio.Body(legend, "未入教 " + unaffiliated, Native.ColMuted);
+                Folio.Body(legend, "在城 " + total);
+            }
+            Kingdom realm = city.kingdom;
+            Folio.Body(parent, string.Format("文化、文字与国教等合计    贡税 ×{0:0.00}    兵额 ×{1:0.00}    年度动荡 {2:+#;-#;0}",
+                CK3WanguoMetaSystem.GetCultureScriptTaxMultiplier(realm),
+                CK3WanguoMetaSystem.GetCultureReligionWarriorMultiplier(realm),
+                CK3WanguoMetaSystem.GetCulturalUnrestDelta(realm, city)), Folio.Culture);
+        }
+
+        private static void Segment(Transform parent, int count, Color color)
+        {
+            if (count <= 0) return;
+            var band = new GameObject("Congregation", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
+            band.transform.SetParent(parent, false);
+            var image = band.GetComponent<Image>();
+            image.color = color;
+            image.raycastTarget = false;
+            var size = band.GetComponent<LayoutElement>();
+            size.minWidth = size.preferredWidth = 0;
+            size.flexibleWidth = count;
+            size.minHeight = size.preferredHeight = 4;
+        }
+
+        private static void ShowParticipants(Transform parent, Page page, Rite rite, Customs customs, Assembly plan)
+        {
+            RectTransform row = null;
+            for (int i = 0; i < plan.People.Count; i++)
+            {
+                if (i % 2 == 0) row = Native.CreateHRow(parent, 3);
+                Actor actor = plan.People[i];
+                string name = Folio.Short(actor.getName(), 7);
+                string label = rite == Rite.Alms ? "伤者  " + name + "   生命 +" +
+                        Treatment(actor.getHealth(), actor.getMaxHealth()) :
+                    rite == Rite.Sermon ? "听众  " + name + "   未入教" :
+                    "信徒  " + name + (CanLearn(actor) ? "   基础经验 +" + customs.PilgrimXp : "   无法升级");
+                UnityAction inspect = page.WhileOpen(row, page.Inspect(actor));
+                CK3MetaWideWindowPatches.CreateNativeActorPortraitBox(row, actor, null, actor.id, 20, inspect);
+                Folio.Choice(row, label, Folio.Faith, inspect);
+            }
+        }
+
+        private static string Preview(Rite rite, Census census, Assembly plan, Parish town)
         {
             Customs c = census.Customs;
             if (rite == Rite.Pilgrimage)
-                return "赴圣城行礼   " + plan.People.Count + " / " + Pilgrims + " 名信徒，基础经验各 +" + c.PilgrimXp +
-                    "，教派声望 +" + Renown + "。" + (c.PilgrimFaith ? " 朝圣教义减免 4 香火。" : "") +
+                return "赴圣城行礼   " + plan.People.Count + " / " + Pilgrims +
+                    " 名信徒，能升级者基础经验各 +" + c.PilgrimXp + "，教派声望 +" + Renown + "。" +
+                    (c.PilgrimFaith ? " 朝圣教义减免 4 香火。" : "") +
                     (c.Teaching != null ? " 「" + c.Teaching + "」加授经验。" : "");
+            int unrest = c.UnrestAfter(rite, plan.Unrest, plan.People.Count);
             if (rite == Rite.Alms)
-                return "开设施济所   动荡最多 −" + c.Relief + "，为 " + plan.People.Count + " 名伤者各恢复至多 " +
-                    Heal + " 点生命。" + (c.Inclusive ? " 宽容达 70，全城可受济。" : " 仅救治本教信徒。") +
+                return "开设施济所   动荡 " + plan.Unrest + " → " + unrest +
+                    (plan.People.Count == 0 ? "，本次仅安抚城民。" :
+                    "，救治 " + plan.People.Count + " 名伤者，每人至多恢复 " + Heal + " 点生命。") +
+                    (c.Inclusive ? " 宽容达 70，全城可受济。" : " 仅救治本教信徒。") +
                     (c.Charitable ? " 行善济世减免 3 香火。" : "");
-            return "讲者基础经验 +" + PreacherXp + "，听众 " + plan.People.Count + " / " + c.Listeners +
+            return "听众 " + plan.People.Count + " / " + c.Listeners +
                 " 人，每人入教使教派声望 +1。" +
-                " 热忱满 70、传教热忱、积极宣教各增一席。" + (c.KinOnly ? " 唯限本族。" : "") +
-                (c.Friction > 0 ? " 宽容过低，有人入教时动荡 +" + c.Friction + "。" : "");
+                (town.Guide != null && CanLearn(town.Guide) ? " 讲者基础经验 +" + PreacherXp + "。" : "") +
+                (c.Friction > 0 ? " 宽容低，若有人入教，动荡 " + plan.Unrest + " → " + unrest + "。" : "") +
+                " 热忱满 70、传教热忱、积极宣教各增一席。" +
+                (c.KinOnly ? " 唯限本族，仅限与讲者同文化者。" : "") +
+                " 个人入教不直接改变全城信仰。";
         }
     }
 }

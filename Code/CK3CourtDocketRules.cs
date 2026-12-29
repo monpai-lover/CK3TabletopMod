@@ -188,6 +188,7 @@ namespace CK3TabletopMod
             internal readonly List<Minute> History = new List<Minute>(MaxHistory);
             internal readonly int[] Filed = { -1, -1, -1, -1, -1, -1 };
             internal int FundYear = -1, FundMask;
+            private bool funding;
 
             internal bool CanFile(int year)
             {
@@ -243,16 +244,24 @@ namespace CK3TabletopMod
                     (year > FundYear || (year == FundYear && (FundMask & (1 << (int)office)) == 0));
             }
 
-            // Call the beneficiary while the payer still has the whole sum. A refused
-            // grant leaves both this office's yearly allowance and the purse intact.
+            // Beneficiaries may notify other windows before the debit. Do not let
+            // those callbacks promise the same coins to another office.
             internal bool Fund(Office office, int year, int purse, Func<bool> accept, Action<int> debit)
             {
-                if (!Available(office, year) || purse < Prices[(int)office] || !accept()) return false;
-                if (FundYear != year) FundMask = 0;
-                FundYear = year;
-                FundMask |= 1 << (int)office;
-                debit(Prices[(int)office]);
-                return true;
+                if (funding || accept == null || debit == null || !Available(office, year)) return false;
+                int price = Prices[(int)office];
+                if (purse < price) return false;
+                funding = true;
+                try
+                {
+                    if (!accept()) return false;
+                    if (FundYear != year) FundMask = 0;
+                    FundYear = year;
+                    FundMask |= 1 << (int)office;
+                    debit(price);
+                    return true;
+                }
+                finally { funding = false; }
             }
 
             internal void Note(int year, Seal seal, string summary)

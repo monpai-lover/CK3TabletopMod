@@ -43,6 +43,7 @@ namespace CK3TabletopMod
         {
             if (!TabletopConfig.Enabled || !TabletopConfig.EnableInstitutions || SmoothLoader.isLoading() ||
                 World.world == null || World.world.map_stats == null || World.world.cities == null ||
+                World.world.kingdoms == null || World.world.units == null ||
                 World.world.religions == null || World.world.religions.list == null) return false;
             EnsureLoaded();
             return ledger != null;
@@ -50,24 +51,26 @@ namespace CK3TabletopMod
 
         private static bool Live(Religion faith)
         {
-            return faith != null && faith.isAlive() && !faith.isRekt() && faith.data != null && faith.id > 0;
+            return faith != null && faith.isAlive() && !faith.isRekt() && faith.data != null && faith.id > 0 &&
+                ReferenceEquals(World.world.religions.get(faith.id), faith);
         }
 
         private static bool Live(Kingdom realm)
         {
             return realm != null && realm.isAlive() && !realm.isRekt() && realm.data != null &&
-                !realm.wild && realm.isCiv();
+                realm.id > 0 && !realm.wild && realm.isCiv() && ReferenceEquals(World.world.kingdoms.get(realm.id), realm);
         }
 
         private static bool Live(City city)
         {
-            return city != null && city.isAlive() && !city.isRekt() && city.data != null && city.id > 0 && Live(city.kingdom);
+            return city != null && city.isAlive() && !city.isRekt() && city.data != null && city.id > 0 &&
+                ReferenceEquals(World.world.cities.get(city.id), city) && Live(city.kingdom);
         }
 
         private static bool Live(Actor person)
         {
             return person != null && person.isAlive() && !person.isRekt() && person.data != null &&
-                person.asset != null && person.id > 0;
+                person.asset != null && person.id > 0 && ReferenceEquals(World.world.units.get(person.id), person);
         }
 
         private static string Name(City city)
@@ -176,7 +179,7 @@ namespace CK3TabletopMod
                     CK3WanguoMetaSystem.AddMetaEvent(rec.Events, year, "圣城", notice, seat);
                 }
                 if (singer == null) continue;
-                singer.addExperience(census.Customs.AnnualXp);
+                if (CanLearn(singer)) singer.addExperience(census.Customs.AnnualXp);
                 CK3UprisingEventSystem.AdjustCityUnrest(singer.city, -census.Customs.AnnualPeace);
             }
 
@@ -203,6 +206,11 @@ namespace CK3TabletopMod
         private static string RiteName(Rite rite)
         {
             return rite == Rite.Pilgrimage ? "朝圣" : rite == Rite.Alms ? "施济" : "布道";
+        }
+
+        private static bool CanLearn(Actor person)
+        {
+            return person.asset.can_level_up && person.level < person.getMaxPossibleLevel();
         }
 
         // Freeze the people before invoking any engine actions. A conversion can change
@@ -233,11 +241,11 @@ namespace CK3TabletopMod
                 for (int i = 0; i < count && People.Count < limit; i++)
                 {
                     Actor p = city.units[(int)((year + (long)i) % count)];
-                    if (!Live(p) || p.city != city || p.kingdom != city.kingdom) continue;
-                    if (rite == Rite.Pilgrimage && p.religion == faith && p != town.Guide && p.isAdult())
+                    if (!Live(p) || p.city != city || p.kingdom != city.kingdom || People.Contains(p)) continue;
+                    if (rite == Rite.Pilgrimage && p.religion == faith && p.isAdult())
                         People.Add(p);
                     if (rite == Rite.Alms && (p.religion == faith || customs.Inclusive) &&
-                        p.getHealth() > 0 && p.getHealth() < p.getMaxHealth()) People.Add(p);
+                        Treatment(p.getHealth(), p.getMaxHealth()) > 0) People.Add(p);
                     // Match the engine's immutable conversion gates before quoting a cost.
                     // tryToConvertToReligion still owns the actual conversion and renown.
                     if (rite == Rite.Sermon && customs.AcceptListener(p.isAdult(), p.isSameSpecies(town.Guide),
@@ -254,17 +262,117 @@ namespace CK3TabletopMod
             }
         }
 
+        // The engine can reuse an object from a pool, or reassign an ID after loading.
+        // A name, object reference or numeric ID alone does not identify the person on a button.
+        private struct Person
+        {
+            internal readonly Actor Actor;
+            internal readonly long Id;
+
+            internal Person(Actor actor)
+            {
+                Actor = actor;
+                Id = Live(actor) ? actor.id : 0;
+            }
+
+            internal bool Matches(Actor actor)
+            {
+                return ReferenceEquals(Actor, actor) && Id == (Live(actor) ? actor.id : 0);
+            }
+        }
+
+        // Retain only the selected officials and (at most four) beneficiaries, not the
+        // whole census. A changed price, parish, authority or recipient requires a new click.
+        private sealed class Proposal
+        {
+            internal readonly Religion Faith;
+            internal readonly long FaithId, TownId;
+            internal readonly Rite Rite;
+            internal readonly int Year;
+            private readonly City city, shrine;
+            private readonly Kingdom owner, custodian;
+            private readonly Religion stateFaith, cityFaith;
+            private readonly Person king, leader, guide, head;
+            private readonly long ownerId, seat;
+            private readonly int incense, unrest, members;
+            private readonly Customs customs;
+            private readonly bool teacherLearns;
+            private readonly Person[] people;
+            private readonly int[] values;
+
+            internal Proposal(Religion faith, WanguoReligionRecord rec, Census census, Parish town,
+                Rite rite, int year, Treasury fund, Assembly plan)
+            {
+                Faith = faith;
+                FaithId = faith.id;
+                city = town.City;
+                TownId = city.id;
+                owner = city.kingdom;
+                ownerId = owner.id;
+                stateFaith = owner.getReligion();
+                cityFaith = city.getReligion();
+                king = new Person(owner.king);
+                leader = new Person(city.leader);
+                guide = new Person(town.Guide);
+                head = new Person(census.Head);
+                shrine = census.Holy;
+                seat = rec.HolyCityId;
+                custodian = Live(shrine) ? shrine.kingdom : null;
+                Rite = rite;
+                Year = year;
+                incense = fund.Incense;
+                unrest = plan.Unrest;
+                members = town.Members;
+                customs = census.Customs;
+                teacherLearns = rite == Rite.Sermon && CanLearn(town.Guide);
+                people = new Person[plan.People.Count];
+                values = new int[people.Length];
+                for (int i = 0; i < people.Length; i++)
+                {
+                    people[i] = new Person(plan.People[i]);
+                    values[i] = Benefit(plan.People[i]);
+                }
+            }
+
+            private int Benefit(Actor actor)
+            {
+                if (Rite == Rite.Alms) return Treatment(actor.getHealth(), actor.getMaxHealth());
+                return Rite == Rite.Pilgrimage && CanLearn(actor) ? customs.PilgrimXp : 0;
+            }
+
+            internal bool Matches(WanguoReligionRecord rec, Census census, Parish town, Treasury fund, Assembly plan)
+            {
+                if (city != town.City || owner != city.kingdom || ownerId != owner.id ||
+                    stateFaith != owner.getReligion() || cityFaith != city.getReligion() ||
+                    !king.Matches(owner.king) || !leader.Matches(city.leader) ||
+                    !guide.Matches(town.Guide) || !head.Matches(census.Head) ||
+                    (Rite == Rite.Sermon && teacherLearns != CanLearn(town.Guide)) ||
+                    seat != rec.HolyCityId || shrine != census.Holy ||
+                    custodian != (Live(shrine) ? shrine.kingdom : null) ||
+                    incense != fund.Incense || unrest != plan.Unrest || members != town.Members ||
+                    !customs.Equals(census.Customs) || people.Length != plan.People.Count) return false;
+                for (int i = 0; i < people.Length; i++)
+                    if (!people[i].Matches(plan.People[i]) || values[i] != Benefit(plan.People[i])) return false;
+                return true;
+            }
+        }
+
         private static string Celebrate(Religion religion, Census census, Parish town, Rite rite, Assembly plan)
         {
             Customs customs = census.Customs;
             string origin = Name(town.City);
+            var names = new List<string>(plan.People.Count);
             if (rite == Rite.Pilgrimage)
             {
-                foreach (Actor p in plan.People) p.addExperience(customs.PilgrimXp);
+                foreach (Actor p in plan.People)
+                {
+                    bool learns = CanLearn(p);
+                    if (learns) p.addExperience(customs.PilgrimXp);
+                    names.Add(Folio.Short(p.getName(), 7) + (learns ? " +" + customs.PilgrimXp : "（无法升级）"));
+                }
                 religion.addRenown(Renown);
-                return origin + "的" + Folio.Short(town.Guide.getName(), 7) +
-                    (plan.People.Count > 1 ? "等 " + plan.People.Count + " 人" : "") +
-                    "向" + Name(census.Holy) + "行朝圣礼，基础经验 +" + customs.PilgrimXp + "，教派声望 +" + Renown + "。";
+                return origin + "赴" + Name(census.Holy) + "朝圣，教派声望 +" + Renown +
+                    "。基础经验  " + string.Join("、", names) + "。";
             }
             if (rite == Rite.Alms)
             {
@@ -272,47 +380,57 @@ namespace CK3TabletopMod
                 foreach (Actor p in plan.People)
                 {
                     int before = p.getHealth();
-                    p.restoreHealth(Math.Min(Heal, p.getMaxHealth() - before));
-                    restored += p.getHealth() - before;
+                    p.restoreHealth(Treatment(before, p.getMaxHealth()));
+                    int after = p.getHealth();
+                    restored += after - before;
+                    names.Add(Folio.Short(p.getName(), 7) + " " + before + "→" + after);
                 }
-                int relief = Math.Min(plan.Unrest, customs.Relief);
-                CK3UprisingEventSystem.AdjustCityUnrest(town.City, -relief);
-                return origin + "开设施济所，救治 " + plan.People.Count + " 人，合计恢复 " +
-                    restored + " 点生命，动荡 −" + relief + "。";
+                int afterAid = customs.UnrestAfter(rite, plan.Unrest, 0);
+                CK3UprisingEventSystem.AdjustCityUnrest(town.City, afterAid - plan.Unrest);
+                return origin + "施济，动荡 " + plan.Unrest + "→" + afterAid + "。" +
+                    (names.Count == 0 ? "本次仅安抚城民。" : "合计恢复 " + restored + " 点生命。"
+                    + string.Join("、", names) + "。");
             }
 
-            town.Guide.addExperience(PreacherXp);
+            bool taught = CanLearn(town.Guide);
+            if (taught) town.Guide.addExperience(PreacherXp);
             var joined = new List<long>(plan.People.Count);
             foreach (Actor p in plan.People)
-                if (p.religion == null && p.tryToConvertToReligion(religion) && p.religion == religion) joined.Add(p.id);
+            {
+                if (p.religion != null || !p.tryToConvertToReligion(religion) || p.religion != religion) continue;
+                joined.Add(p.id);
+                names.Add(Folio.Short(p.getName(), 7));
+            }
             int converts = joined.Count;
             if (converts > 0) NewMembers[religion.id] = joined;
-            int friction = converts > 0 ? Math.Min(100 - plan.Unrest, customs.Friction) : 0;
-            CK3UprisingEventSystem.AdjustCityUnrest(town.City, friction);
-            return origin + "有 " + plan.People.Count + " 人听讲，" + converts + " 人入教，教派声望 +" +
-                converts + "，讲者基础经验 +" +
-                PreacherXp + (friction > 0 ? "，动荡 +" + friction : "") + "。";
+            int afterTalk = customs.UnrestAfter(rite, plan.Unrest, converts);
+            CK3UprisingEventSystem.AdjustCityUnrest(town.City, afterTalk - plan.Unrest);
+            return origin + "有 " + plan.People.Count + " 人听讲，" +
+                (converts == 0 ? "无人入教" : string.Join("、", names) + "入教") +
+                "。本城教众 " + town.Members + "→" + (town.Members + converts) + "，声望 +" + converts +
+                "，动荡 " + plan.Unrest + "→" + afterTalk + (taught ? "，讲者基础经验 +" + PreacherXp : "") + "。";
         }
 
-        private static string Convene(MapStats map, long faithId, long townId, long owner, long seat, long guide,
-            int year, Rite rite, int quoted)
+        private static string Convene(Proposal proposal)
         {
-            const string stale = "教区或仪式条件已变，请重新查阅。";
-            if (!Ready() || !ReferenceEquals(map, loaded) || year != Date.getCurrentYear()) return stale;
-            Religion religion = World.world.religions.get(faithId);
-            if (!Live(religion) || religion != SelectedMetas.selected_religion) return stale;
+            const string stale = "教区、名单或仪式条件已变，请核对新预览。";
+            Religion religion = proposal.Faith;
+            int year = proposal.Year;
+            if (!Ready() || year != Date.getCurrentYear() || !Live(religion) || religion.id != proposal.FaithId ||
+                religion != SelectedMetas.selected_religion) return stale;
             var rec = CK3WanguoMetaSystem.GetOrCreateReligion(religion);
-            if (rec == null || rec.HolyCityId != seat) return stale;
+            if (rec == null) return stale;
             var census = new Census(religion, rec, year);
             Parish town;
-            if (!census.Towns.TryGetValue(townId, out town) || town.City.kingdom.id != owner ||
-                !CanDirect(town.City, religion) || town.Guide == null || town.Guide.id != guide) return stale;
+            if (!census.Towns.TryGetValue(proposal.TownId, out town) || !CanDirect(town.City, religion)) return stale;
+            Rite rite = proposal.Rite;
             var plan = new Assembly(religion, census, town, rite, year);
             if (plan.Block != null) return plan.Block;
-            if (plan.Cost != quoted || !ledger.Get(faithId).Spend(year, plan.Cost)) return stale;
+            Treasury fund = ledger.Get(religion.id);
+            if (!proposal.Matches(rec, census, town, fund, plan) || !fund.Spend(year, plan.Cost)) return stale;
             string outcome = Celebrate(religion, census, town, rite, plan);
             CK3WanguoMetaSystem.AddMetaEvent(rec.Events, year, RiteName(rite),
-                "香火 −" + plan.Cost + "  " + outcome, townId);
+                "香火 −" + plan.Cost + "  " + outcome, proposal.TownId);
             CK3InstitutionSystem.NotifyExternalStateChanged();
             return outcome;
         }
@@ -320,13 +438,12 @@ namespace CK3TabletopMod
         private static City Beneficiary(Kingdom realm, out string preview)
         {
             preview = "朝廷尚未就绪。";
-            if (!Ready() || !Live(realm) || realm.cities == null || World.world.kingdoms == null ||
-                World.world.kingdoms.get(realm.id) != realm) return null;
+            if (!Ready() || !Live(realm) || realm.cities == null) return null;
             preview = "领主仅可为本国供奉。";
             if (CK3LordPlaySystem.IsActive && CK3LordPlaySystem.GetPlayerKingdom() != realm) return null;
             Religion religion = realm.getReligion();
             preview = "本国尚未确立国教。";
-            if (!Live(religion) || World.world.religions.get(religion.id) != religion) return null;
+            if (!Live(religion)) return null;
             int year = Date.getCurrentYear();
             preview = "本年已经供奉。";
             if (!ledger.CanDonateThisYear(realm.id, year)) return null;
@@ -365,7 +482,8 @@ namespace CK3TabletopMod
         internal static bool CanSponsor(Kingdom realm, out string preview, out string key)
         {
             City city = Beneficiary(realm, out preview);
-            key = city == null ? null : realm.getReligion().id + "|" + city.id;
+            key = city == null ? null : realm.getReligion().id + "|" + city.id + "|" +
+                (Live(city.leader) && city.leader.city == city && city.leader.kingdom == realm ? city.leader.id : 0);
             return city != null;
         }
 

@@ -12,7 +12,7 @@ namespace CK3TabletopMod
         private static MapStats loaded;
         private static Ledger ledger;
         private static int lastYear = -1;
-        private static int reviewedFrame = -1;
+        private static int reviewedFrame = -1, reviewedYear;
         private static long reviewedRealm;
 
         internal static void OnWorldCleared()
@@ -46,7 +46,7 @@ namespace CK3TabletopMod
         {
             if (!TabletopConfig.Enabled || !TabletopConfig.EnableInstitutions || World.world == null ||
                 World.world.map_stats == null || World.world.cities == null || World.world.kingdoms == null ||
-                SmoothLoader.isLoading()) return false;
+                World.world.units == null || SmoothLoader.isLoading()) return false;
             EnsureLoaded();
             return ledger != null;
         }
@@ -64,20 +64,27 @@ namespace CK3TabletopMod
 
         private static bool Local(Kingdom k, City city)
         {
-            return city != null && city.data != null && city.id > 0 && city.isAlive() && !city.isRekt() &&
-                city.kingdom == k && !CK3WarSystem.IsCityOccupied(city);
+            if (city == null || city.data == null || city.id <= 0 || !city.isAlive() || city.isRekt() ||
+                city.kingdom != k || World.world.cities.get(city.id) != city || CK3WarSystem.IsCityOccupied(city) ||
+                city.units == null) return false;
+            // A recently abandoned town can retain dead or emigrated units until
+            // the next city update. It cannot request or share a labour levy.
+            for (int i = 0; i < city.units.Count; ++i)
+                if (Resident(city, city.units[i])) return true;
+            return false;
         }
 
         private static bool Resident(City city, Actor person)
         {
             return person != null && person.data != null && person.id > 0 && person.isAlive() && !person.isRekt() &&
-                person.city == city && person.kingdom == city.kingdom;
+                person.city == city && person.kingdom == city.kingdom && World.world.units.get(person.id) == person;
         }
 
         private static Actor Ruler(Kingdom realm)
         {
             Actor king = realm.hasKing() ? realm.king : null;
-            return king != null && king.data != null && king.isAlive() && !king.isRekt() && king.kingdom == realm ? king : null;
+            return king != null && king.data != null && king.id > 0 && king.isAlive() && !king.isRekt() &&
+                king.kingdom == realm && World.world.units.get(king.id) == king ? king : null;
         }
 
         private static int Mandate(Kingdom realm)
@@ -115,7 +122,7 @@ namespace CK3TabletopMod
         private static District Survey(Kingdom realm, City city, Petition petition = null, List<Actor> people = null)
         {
             var town = new District();
-            if (!Local(realm, city) || city.units == null || city.units.Count == 0) return town;
+            if (!Local(realm, city)) return town;
             town.City = city.id;
             town.Unrest = CK3UprisingEventSystem.GetCityUnrest(city);
             town.War = realm.hasEnemies();
@@ -125,8 +132,8 @@ namespace CK3TabletopMod
             {
                 foreach (City peer in city.neighbours_cities)
                 {
-                    if (!Local(realm, peer) || peer == city || peer.units == null || peer.units.Count == 0 ||
-                        (petition != null && petition.Partner != peer.id)) continue;
+                    if (peer == null || peer == city || (petition != null && petition.Partner != peer.id) ||
+                        !Local(realm, peer)) continue;
                     int other = CK3UprisingEventSystem.GetCityUnrest(peer);
                     if (town.Neighbour == 0 || other < town.OtherUnrest ||
                         (other == town.OtherUnrest && peer.id < town.Neighbour))
@@ -141,7 +148,8 @@ namespace CK3TabletopMod
             {
                 Language home = city.getLanguage(), official = realm.getLanguage();
                 if (home != null && official != null && home != official && home.isAlive() && official.isAlive() &&
-                    !home.isRekt() && !official.isRekt())
+                    !home.isRekt() && !official.isRekt() && World.world.languages.get(home.id) == home &&
+                    World.world.languages.get(official.id) == official)
                 {
                     town.HomeSpeech = home.id;
                     town.CourtSpeech = official.id;
@@ -261,11 +269,11 @@ namespace CK3TabletopMod
         internal static void ReceivePetitions(Kingdom realm)
         {
             if (!Ready() || !Live(realm) || !Govern(realm)) return;
-            int frame = UnityEngine.Time.frameCount;
-            if (reviewedFrame == frame && reviewedRealm == realm.id) return;
+            int frame = UnityEngine.Time.frameCount, year = Date.getCurrentYear();
+            if (reviewedFrame == frame && reviewedYear == year && reviewedRealm == realm.id) return;
             reviewedFrame = frame;
+            reviewedYear = year;
             reviewedRealm = realm.id;
-            int year = Date.getCurrentYear();
             Book book = ledger.Get(realm.id);
             bool changed = Review(realm, book, year);
             Receive(realm, book, year);
@@ -289,6 +297,9 @@ namespace CK3TabletopMod
             internal readonly long Realm, Payer;
             internal readonly bool Allowed;
             private readonly Ledger world;
+            private readonly Actor ruler;
+            private readonly bool lord = CK3LordPlaySystem.IsActive;
+            private readonly long player = CK3LordPlaySystem.PlayerActorId;
             private readonly UnityEngine.Transform tabs;
 
             internal Session(Kingdom k, Actor king, int year, Book book, UnityEngine.Transform header)
@@ -296,6 +307,7 @@ namespace CK3TabletopMod
                 world = ledger;
                 tabs = header;
                 Realm = k.id;
+                ruler = king;
                 Payer = king == null ? 0 : king.id;
                 Year = year;
                 Book = book;
@@ -312,11 +324,13 @@ namespace CK3TabletopMod
             {
                 k = null;
                 king = null;
-                if (!Allowed || !Viewing() || Year != Date.getCurrentYear()) return false;
+                if (!Allowed || !Viewing() || Year != Date.getCurrentYear() || lord != CK3LordPlaySystem.IsActive ||
+                    (lord && player != CK3LordPlaySystem.PlayerActorId)) return false;
                 k = World.world.kingdoms.get(Realm);
-                if (!Live(k) || !Govern(k)) return false;
+                Book current;
+                if (!Live(k) || !Govern(k) || !world.Courts.TryGetValue(Realm, out current) || current != Book) return false;
                 king = Ruler(k);
-                return king != null && king.id == Payer;
+                return king != null && king == ruler && king.id == Payer;
             }
         }
 

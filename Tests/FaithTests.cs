@@ -50,6 +50,16 @@ namespace CK3TabletopMod
             Check.True(!mission.AcceptListener(true, false, true, false, false), "No cross-species conversion");
             Check.True(!mission.AcceptListener(true, true, true, true, false), "No forced change of faith");
             Check.True(!mission.AcceptListener(true, true, true, false, true), "No rulers or favorite actors");
+            Check.Equal(0, Treatment(0, 100), "Alms never revive the dead");
+            Check.Equal(0, Treatment(110, 100), "Alms never damage someone beyond their health cap");
+            Check.Equal(3, Treatment(97, 100), "A minor wound is healed exactly");
+            Check.Equal(15, Treatment(1, int.MaxValue), "A patient never receives more than the advertised dose");
+            Check.Equal(0, charity.UnrestAfter(Rite.Alms, 6, 0), "The alms preview respects the unrest floor");
+            Check.Equal(11, charity.UnrestAfter(Rite.Alms, 20, 0), "Charity can relieve unrest without a patient");
+            Check.Equal(99, mission.UnrestAfter(Rite.Sermon, 99, 0), "No unrest from a failed sermon");
+            Check.Equal(100, mission.UnrestAfter(Rite.Sermon, 99, 3), "Sermon preview respects the unrest cap");
+            Check.Equal(42, mission.UnrestAfter(Rite.Sermon, 40, 4), "Friction applies once per sermon");
+            Check.Equal(40, mission.UnrestAfter(Rite.Pilgrimage, 40, 3), "Pilgrimage leaves unrest unchanged");
 
             var ledger = new Ledger();
             var fund = ledger.Get(long.MaxValue);

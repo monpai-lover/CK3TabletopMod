@@ -125,6 +125,47 @@ namespace CK3TabletopMod
                 id + "|9|0|0|0|3|1\nH|" + id + "|2|0|bad!\nK|not-id|x", 3);
             Check.Equal(valid, damaged.Save(), "Bad dates, duplicate filings and corrupt records do not replace good ones");
             Check.Equal(0, Ledger.Read(null, 0).Courts.Count, "Old worlds have no fictitious petitions or expenses");
+            AnnualGrants();
+        }
+
+        private static void AnnualGrants()
+        {
+            var ledger = new Ledger();
+            Book book = ledger.Get(1);
+            int purse = 16;
+            bool nested = false;
+            Check.True(book.Fund(Office.Printing, 10, purse, () =>
+            {
+                // The recipient can notify other windows before the monarch is debited.
+                nested = book.Fund(Office.Translation, 10, purse, () => true, cost => purse -= cost);
+                return true;
+            }, cost => purse -= cost), "The first grant completes");
+            Check.True(!nested && purse == 0 && book.Available(Office.Translation, 10),
+                "The pending grant cannot spend the same purse twice");
+            Check.True(!book.Fund(Office.Translation, 10, 10, () => { nested = true; return true; }, null) && !nested,
+                "A missing payment channel cannot start a course");
+            Check.True(!book.Fund(Office.Translation, 10, 10, null, cost => purse -= cost) && purse == 0,
+                "A missing beneficiary cannot charge the court");
+            Check.True(!book.Available(Office.Worship, 9) && !book.Available((Office)4, 11),
+                "Reject earlier years and unknown offices");
+            Check.True(ledger.Get(2).Available(Office.Printing, 10), "Grants are independent between courts");
+
+            purse = 36;
+            Check.True(book.Fund(Office.Translation, 10, purse, () => true, cost => purse -= cost) && purse == 26,
+                "Ten gold for tuition");
+            Check.True(book.Fund(Office.Exchange, 10, purse, () => true, cost => purse -= cost) && purse == 12,
+                "Fourteen gold for a visiting teacher");
+            Check.True(book.Fund(Office.Worship, 10, purse, () => true, cost => purse -= cost) && purse == 0,
+                "Twelve gold for worship");
+            book = Ledger.Read(ledger.Save(), 11).Get(1);
+            Check.Equal(15, book.FundMask, "All four grants survive a save");
+            purse = 12;
+            Check.True(!book.Fund(Office.Worship, 11, purse, () => false, cost => purse -= cost) &&
+                purse == 12 && book.FundYear == 10 && book.FundMask == 15,
+                "A refused first proposal of the new year leaves old receipts intact");
+            Check.True(book.Fund(Office.Worship, 11, purse, () => true, cost => purse -= cost) &&
+                purse == 0 && book.FundYear == 11 && book.FundMask == 8,
+                "An accepted proposal starts a fresh year of patronage");
         }
     }
 }

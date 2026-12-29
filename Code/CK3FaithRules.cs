@@ -13,6 +13,11 @@ namespace CK3TabletopMod
         internal enum Shrine { Missing, Occupied, Empty, Shared, Home }
         internal enum Rite { Pilgrimage, Alms, Sermon }
 
+        internal static int Treatment(int health, int maximum)
+        {
+            return health > 0 && health < maximum ? Math.Min(Heal, maximum - health) : 0;
+        }
+
         internal static Shrine ShrineState(bool living, bool occupied, bool congregation, bool stateFaith)
         {
             if (!living) return Shrine.Missing;
@@ -57,6 +62,13 @@ namespace CK3TabletopMod
             internal int AnnualPeace { get { return Charitable ? 2 : 1; } }
             internal int PilgrimXp { get { return Teaching != null ? 9 : 6; } }
             internal int Relief { get { return Charitable ? 9 : 6; } }
+
+            internal int UnrestAfter(Rite rite, int unrest, int converts)
+            {
+                if (rite == Rite.Alms) return Math.Max(0, unrest - Relief);
+                if (rite == Rite.Sermon && converts > 0) return Math.Min(100, unrest + Friction);
+                return unrest;
+            }
 
             internal int Cost(Rite rite)
             {
