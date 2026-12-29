@@ -12,6 +12,7 @@ namespace CK3TabletopMod
     {
         private static long riderId;
         private static int armyPage;
+        private static bool practice;
         private const int PageSize = 4;
 
         internal static void OpenStable(Kingdom realm, long focus = 0)
@@ -36,11 +37,26 @@ namespace CK3TabletopMod
                 Folio.Body(content, "骑营需要世界地图中的真实人物和战马。");
                 return;
             }
+            int token = revision;
+            Func<bool> current = () => token == revision && IsCurrent(realm) && !CK3NativeEngine.IsActive;
+            Transform tabs = Native.CreateHRow(content, 2f);
+            Folio.Choice(tabs, "军马名册", Folio.Culture, () =>
+            {
+                if (current() && practice) { practice = false; Render(realm, true); }
+            }, !practice);
+            Folio.Choice(tabs, "校场演武", Folio.Script, () =>
+            {
+                if (current() && !practice) { practice = true; Render(realm, true); }
+            }, practice);
+            if (practice)
+            {
+                CK3RidingYard.Place(content, CK3Cavalry.PracticeLivery(realm), current);
+                return;
+            }
+
             var roster = new List<Entry>();
             var armies = new List<Quota>();
             CK3Cavalry.ReadStable(realm, roster, armies);
-            int token = revision;
-            Func<bool> current = () => token == revision && IsCurrent(realm) && !CK3NativeEngine.IsActive;
             int selected = 0, riding = 0, bows = 0;
             for (int i = 0; i < roster.Count; i++)
             {

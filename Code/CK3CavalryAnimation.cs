@@ -176,8 +176,11 @@ namespace CK3TabletopMod
                 asset._cached_sprite = null;
             }
             ReleaseAtlas();
+            ReleasePracticeArt();
             loadFailed = false;
         }
+
+        static partial void ReleasePracticeArt();
 
         private static void ReleaseAtlas()
         {
@@ -201,7 +204,6 @@ namespace CK3TabletopMod
         private static Sprite SpriteFor(Mount m, bool withRider, double now, Rules.Armament weapon, out int rangedPose)
         {
             bool ranged = withRider && weapon != Rules.Armament.Lance && rangedSheet != null;
-            rangedPose = -1;
             int index;
             if (m.DeathAt >= 0)
                 index = Rules.Frame(Clip.Fall, now - m.DeathAt);
@@ -225,33 +227,39 @@ namespace CK3TabletopMod
                 else gait = withRider ? Clip.Ride : Clip.Walk;
                 index = Rules.Frame(gait, m.Motion.Phase);
             }
-            if (withRider && (ranged || liverySheet != null))
+            rangedPose = ranged ? Rules.RangedPose(index) : -1;
+            if (!withRider || (ranged ? rangedPose < 0 : liverySheet == null)) return Frames[index];
+            Kingdom realm = m.Owner.kingdom;
+            int dye = LiveryOf(realm != null && realm.isAlive() ? realm.getColor() : null);
+            return AtlasBody(index, dye, rangedPose);
+        }
+
+        private static int LiveryOf(ColorAsset colors)
+        {
+            if (colors == null) return 0;
+            Color c = colors.getColorMain();
+            return Rules.Livery(c.r, c.g, c.b);
+        }
+
+        private static Sprite AtlasBody(int index, int dye, int rangedPose)
+        {
+            if (rangedPose >= 0) return RangedSprites[dye * Rules.RangedPoses + rangedPose];
+            if (dye > 0)
             {
-                int dye = 0;
-                Kingdom realm = m.Owner.kingdom;
-                ColorAsset colors = realm != null && realm.isAlive() ? realm.getColor() : null;
-                if (colors != null)
-                {
-                    Color c = colors.getColorMain();
-                    dye = Rules.Livery(c.r, c.g, c.b);
-                }
-                if (ranged)
-                {
-                    rangedPose = Rules.RangedPose(index);
-                    if (rangedPose >= 0) return RangedSprites[dye * Rules.RangedPoses + rangedPose];
-                }
-                else if (dye > 0)
-                {
-                    int pose = Rules.LiveryPose(index);
-                    if (pose >= 0) return LiveryFrames[(dye - 1) * Rules.PosesPerLivery + pose];
-                }
+                int pose = Rules.LiveryPose(index);
+                if (pose >= 0) return LiveryFrames[(dye - 1) * Rules.PosesPerLivery + pose];
             }
             return Frames[index];
         }
 
         private static Sprite BowSprite(Mount m, int pose, double now)
         {
-            int bow = Rules.BowOverlay(pose, m.DrawAt < 0 ? -1 : now - m.DrawAt, now - m.LooseAt);
+            return AtlasBow(pose, m.DrawAt < 0 ? -1 : now - m.DrawAt, now - m.LooseAt);
+        }
+
+        private static Sprite AtlasBow(int pose, double drawAge, double looseAge)
+        {
+            int bow = Rules.BowOverlay(pose, drawAge, looseAge);
             return bow >= 0 ? RangedSprites[bow] : null;
         }
 

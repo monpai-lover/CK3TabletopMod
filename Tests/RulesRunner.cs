@@ -40,6 +40,7 @@ namespace CK3TabletopMod
             Run("Faith", FaithTests.Run);
             Run("Toponyms", ToponymTests.Run);
             Run("Cavalry", CavalryTests.Run);
+            Run("Mounted exercises", ExerciseTests.Run);
             Run("De jure register and border tools", BorderTests.Run);
             Run("Court petitions", CourtTests.Run);
             Run("Treasury transactions", CourtFundsTests.Run);

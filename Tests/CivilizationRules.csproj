@@ -19,6 +19,7 @@
     <Compile Include="../Code/CK3ToponymRules.cs" />
     <Compile Include="../Code/CK3FaithRules.cs" />
     <Compile Include="../Code/CK3CavalryRules.cs" />
+    <Compile Include="../Code/CK3RidingExercise.cs" />
     <Compile Include="../Code/CK3BorderRules.cs" />
     <Compile Include="../Code/CK3BorderShape.cs" />
     <Compile Include="../Code/CK3BorderStep.cs" />
