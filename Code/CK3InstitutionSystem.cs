@@ -1076,6 +1076,21 @@ namespace CK3TabletopMod
             return TierEn[tier] + " of " + stem;
         }
 
+        // Integration runs one frame before the annual replay capture.
+        // Publish a newly changed culture's readings before the map is sampled,
+        // without forcing an extra census or running the yearly stages twice.
+        internal static void PublishPendingToponyms()
+        {
+            if (!_ready || !_hasCompletedInitialSlowTick || _lastNamingYear >= 0 ||
+                !TabletopConfig.Enabled || !TabletopConfig.EnableInstitutions) return;
+            if (SyncToponyms(false))
+            {
+                RefreshDisplayNames();
+                StateVersion++;
+            }
+            _lastNamingYear = Date.getCurrentYear();
+        }
+
         private static void RefreshDisplayNames()
         {
             _lastLang = UseHanzi ? "zh" : "en";
@@ -3449,7 +3464,7 @@ namespace CK3TabletopMod
                         CK3NationalFlagSystem.YearlySyncFlagHistory();
                         break;
                     case 6:
-                        CK3MapReplaySystem.CaptureSnapshotNow(false);
+                        CK3MapReplaySystem.CaptureSnapshot(false, year);
                         CK3NationWikiSystem.SnapshotActiveWars();
                         break;
                     case 7:

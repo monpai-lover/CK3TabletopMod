@@ -51,6 +51,7 @@ namespace CK3TabletopMod
             Run("Custom name survey", SurveyNameTests.Run);
             Run("Civilization saves", MetaArchiveTests.Run);
             Run("Annual stage recovery", AnnualCycleTests.Run);
+            Run("Historical map names", ReplayNameTests.Run);
             Console.WriteLine($"All {Check.Count} checks passed.");
         }
     }

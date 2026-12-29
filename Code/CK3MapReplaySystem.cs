@@ -26,6 +26,18 @@ namespace CK3TabletopMod
             public long OrigId;
             public string Name;
             public Color32 Color;
+            public CK3ReplayNames History;
+
+            internal void Observe(string next, int year)
+            {
+                if (string.IsNullOrEmpty(next) || next == Name) return;
+                if (Frames.Count > 0 && Frames[0].Year < year)
+                {
+                    if (History == null) History = new CK3ReplayNames();
+                    History.Rename(year, Name, next);
+                }
+                Name = next;
+            }
         }
 
         private sealed class ReplayFrame
@@ -46,7 +58,7 @@ namespace CK3TabletopMod
         private static int _zw;
         private static int _zh;
         private static int _lastCapturedYear = -999;
-        private static bool _loaded;
+        private static MapStats _loadedMap;
 
         // Active replay playback state & decoded O(1) frame buffer
         private static bool _savedPausedBeforeReplay;
@@ -138,13 +150,25 @@ namespace CK3TabletopMod
             _zw = 0;
             _zh = 0;
             _lastCapturedYear = -999;
-            _loaded = false;
+            _loadedMap = null;
         }
 
         public static void EnsureLoaded()
         {
-            if (_loaded) return;
-            _loaded = true;
+            MapStats map = World.world?.map_stats;
+            if (ReferenceEquals(map, _loadedMap)) return;
+            if (_loadedMap != null) OnWorldCleared();
+            if (map == null || SmoothLoader.isLoading()) return;
+            _loadedMap = map;
+            ResetPalette();
+            if (map.custom_data == null) return;
+            map.custom_data.get(KeyReplayRle, out string raw, string.Empty);
+            if (string.IsNullOrEmpty(raw)) return;
+            ReadFrames(raw);
+        }
+
+        private static void ResetPalette()
+        {
             PolPalette.Clear();
             PolIdToIdx.Clear();
             CultPalette.Clear();
@@ -157,17 +181,22 @@ namespace CK3TabletopMod
             PolPalette.Add(new ReplayPaletteEntry { OrigId = 0L, Name = string.Empty, Color = new Color32(0, 0, 0, 0) });
             CultPalette.Add(new ReplayPaletteEntry { OrigId = 0L, Name = string.Empty, Color = new Color32(0, 0, 0, 0) });
 
-            if (World.world == null || World.world.map_stats == null || World.world.map_stats.custom_data == null) return;
-            string raw;
-            World.world.map_stats.custom_data.get(KeyReplayRle, out raw, string.Empty);
-            if (string.IsNullOrEmpty(raw)) return;
+            _decodedBuffer = null;
+            _decodedFrameIdx = _decodedLayer = -1;
+        }
 
+        private static void ReadFrames(string raw)
+        {
             // Format: "zw,zh#polPalette#cultPalette#frames"
             string[] sec = raw.Split('#');
             if (sec.Length < 4) return;
             string[] dims = sec[0].Split(',');
             if (dims.Length < 2 || !int.TryParse(dims[0], out _zw) || !int.TryParse(dims[1], out _zh)) return;
 
+            var zones = World.world.zone_calculator;
+            if (_zw <= 0 || _zh <= 0 || (long)_zw * _zh > int.MaxValue ||
+                (zones != null && zones.zones_total_x > 0 && zones.zones_total_y > 0 &&
+                 (zones.zones_total_x != _zw || zones.zones_total_y != _zh))) return;
             ParsePalette(sec[1], PolPalette, PolIdToIdx);
             ParsePalette(sec[2], CultPalette, CultIdToIdx);
 
@@ -178,7 +207,7 @@ namespace CK3TabletopMod
                 string[] f = fItems[i].Split('|');
                 if (f.Length < 4) continue;
                 int yr;
-                if (!int.TryParse(f[0], out yr)) continue;
+                if (!int.TryParse(f[0], out yr) || yr < 0 || yr <= _lastCapturedYear) continue;
                 try
                 {
                     byte[] polBytes = Convert.FromBase64String(f[2]);
@@ -201,13 +230,11 @@ namespace CK3TabletopMod
 
         public static void FlushToMapStats()
         {
-            if (World.world == null || World.world.map_stats == null) return;
-            if (World.world.map_stats.custom_data == null) World.world.map_stats.custom_data = new SaveCustomData();
-            if (Frames.Count == 0 || _zw <= 0 || _zh <= 0)
-            {
-                World.world.map_stats.custom_data.set(KeyReplayRle, string.Empty);
-                return;
-            }
+            // A world can be saved before replay is ever opened or sampled.
+            // Never replace that world's history with an uninitialised cache.
+            if (_loadedMap == null || !ReferenceEquals(_loadedMap, World.world?.map_stats) ||
+                Frames.Count == 0 || _zw <= 0 || _zh <= 0) return;
+            if (_loadedMap.custom_data == null) _loadedMap.custom_data = new SaveCustomData();
 
             StringBuilder sb = new StringBuilder(2048);
             sb.Append(_zw).Append(',').Append(_zh).Append('#');
@@ -226,11 +253,16 @@ namespace CK3TabletopMod
                   .Append(Convert.ToBase64String(f.PoliticalRle)).Append('|')
                   .Append(Convert.ToBase64String(f.CultureRle));
             }
-            World.world.map_stats.custom_data.set(KeyReplayRle, sb.ToString());
+            _loadedMap.custom_data.set(KeyReplayRle, sb.ToString());
         }
 
         /// <summary>Captures a single lightweight RLE frame of current Political &amp; Culture zone maps.</summary>
         public static void CaptureSnapshotNow(bool force = false)
+        {
+            CaptureSnapshot(force, null);
+        }
+
+        internal static void CaptureSnapshot(bool force, int? settlementYear)
         {
             if (IsReplaying) return;
             if (World.world == null || World.world.zone_calculator == null) return;
@@ -238,18 +270,17 @@ namespace CK3TabletopMod
             if (zc.zones_total_x <= 0 || zc.zones_total_y <= 0) return;
 
             EnsureLoaded();
-            int yr = Date.getCurrentYear();
-            if (!force && Frames.Count > 0 && yr <= _lastCapturedYear)
-            {
-                return;
-            }
+            int yr = settlementYear ?? Date.getCurrentYear();
+            if (_loadedMap == null || SmoothLoader.isLoading() || yr < 0 ||
+                yr < _lastCapturedYear || (!force && yr == _lastCapturedYear)) return;
+            CK3InstitutionSystem.PublishPendingToponyms();
 
             int zw = zc.zones_total_x;
             int zh = zc.zones_total_y;
             if (_zw > 0 && (_zw != zw || _zh != zh))
             {
-                // World dimensions changed -> reset frames safely
-                Frames.Clear();
+                // A resized world has a different coordinate system.
+                ResetPalette();
             }
             _zw = zw;
             _zh = zh;
@@ -282,12 +313,12 @@ namespace CK3TabletopMod
                     if (k != null && k.isAlive() && k.isCiv() && !k.wild)
                     {
                         Kingdom topSov = CK3TributarySystem.GetTopSovereign(k) ?? k;
-                        polRaw[zy * zw + zx] = GetOrAddPolEntry(topSov);
+                        polRaw[zy * zw + zx] = GetOrAddPolEntry(topSov, yr);
                     }
                     Culture cult = z.city.getCulture();
                     if (cult != null && cult.isAlive())
                     {
-                        culRaw[zy * zw + zx] = GetOrAddCultEntry(cult);
+                        culRaw[zy * zw + zx] = GetOrAddCultEntry(cult, yr);
                     }
                 }
             }
@@ -330,6 +361,9 @@ namespace CK3TabletopMod
             if (Frames.Count > MaxFrames)
             {
                 int removeIdx = 1 + ((Frames.Count / 4) % Math.Max(1, Frames.Count - 2));
+                int removed = Frames[removeIdx].Year, successor = Frames[removeIdx + 1].Year;
+                foreach (ReplayPaletteEntry entry in PolPalette) entry.History?.Forget(removed, successor);
+                foreach (ReplayPaletteEntry entry in CultPalette) entry.History?.Forget(removed, successor);
                 Frames.RemoveAt(removeIdx);
             }
         }
@@ -540,7 +574,7 @@ namespace CK3TabletopMod
                 color = ethEntry.Color;
                 return true;
             }
-            name = entry.Name;
+            name = entry.History == null ? entry.Name : entry.History.At(Frames[_decodedFrameIdx].Year, entry.Name);
             color = entry.Color;
             return true;
         }
@@ -569,13 +603,12 @@ namespace CK3TabletopMod
             if (CK3MapNameRenderer.Instance != null) CK3MapNameRenderer.Instance.MarkDirty();
         }
 
-        private static ushort GetOrAddPolEntry(Kingdom k)
+        private static ushort GetOrAddPolEntry(Kingdom k, int year)
         {
             ushort idx;
             if (PolIdToIdx.TryGetValue(k.id, out idx))
             {
-                // Keep name fresh
-                if (idx < PolPalette.Count && !string.IsNullOrEmpty(k.name)) PolPalette[idx].Name = k.name;
+                PolPalette[idx].Observe(k.name, year);
                 return idx;
             }
             if (PolPalette.Count >= 65500) return 0;
@@ -587,10 +620,14 @@ namespace CK3TabletopMod
             return idx;
         }
 
-        private static ushort GetOrAddCultEntry(Culture c)
+        private static ushort GetOrAddCultEntry(Culture c, int year)
         {
             ushort idx;
-            if (CultIdToIdx.TryGetValue(c.id, out idx)) return idx;
+            if (CultIdToIdx.TryGetValue(c.id, out idx))
+            {
+                CultPalette[idx].Observe(c.name, year);
+                return idx;
+            }
             if (CultPalette.Count >= 65500) return 0;
             ColorAsset ca = c.getColor();
             Color32 col = ca != null ? ca.getColorMain32() : new Color32(140, 170, 160, 255);
@@ -641,7 +678,9 @@ namespace CK3TabletopMod
                 ReplayPaletteEntry e = pal[i];
                 if (i > 1) sb.Append(';');
                 string hex = ColorUtility.ToHtmlStringRGB(e.Color);
-                sb.Append(e.OrigId).Append('|').Append(San(e.Name)).Append('|').Append(hex);
+                string safe = San(e.Name);
+                sb.Append(e.OrigId).Append('|').Append(safe).Append('|').Append(hex);
+                if (e.History?.Count > 0 || safe != e.Name) CK3ReplayNames.Append(sb, e.Name, e.History);
             }
         }
 
@@ -658,8 +697,11 @@ namespace CK3TabletopMod
                 if (!long.TryParse(f[0], out oid)) continue;
                 Color c;
                 if (!ColorUtility.TryParseHtmlString("#" + f[2], out c)) c = new Color(0.7f, 0.6f, 0.4f, 1f);
+                if (pal.Count >= 65500) break;
                 ushort idx = (ushort)pal.Count;
-                pal.Add(new ReplayPaletteEntry { OrigId = oid, Name = f[1], Color = (Color32)c });
+                var entry = new ReplayPaletteEntry { OrigId = oid, Name = f[1], Color = (Color32)c };
+                if (f.Length > 3) entry.History = CK3ReplayNames.Read(f[3], MaxFrames, ref entry.Name);
+                pal.Add(entry);
                 map[oid] = idx;
             }
         }

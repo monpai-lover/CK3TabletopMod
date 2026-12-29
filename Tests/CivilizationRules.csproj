@@ -36,5 +36,6 @@
     <Compile Include="../Code/CK3DeJureGenerator.cs" />
     <Compile Include="../Code/CK3MetaArchive.cs" />
     <Compile Include="../Code/CK3AnnualCycle.cs" />
+    <Compile Include="../Code/CK3ReplayNames.cs" />
   </ItemGroup>
 </Project>
