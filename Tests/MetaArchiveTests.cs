@@ -21,6 +21,7 @@ namespace CK3TabletopMod
             Check.True(saved.SequenceEqual(CK3MetaArchive.SavedIds(ids, id => id > 150 || id == 1)),
                 "Order is independent of dictionary insertion");
             RuntimeRetention();
+            ReservedCultures();
 
             Check.Equal("100%0A%7C", CK3MetaArchive.Rows("LNG|5|100%0A%7C|2\r\n").Single()[2],
                 "Legacy saves never unescape percent signs");
@@ -38,6 +39,34 @@ namespace CK3TabletopMod
             Check.True(rows.All(row => row.Length == 6 && row[4] == value && row[5] == "9"),
                 "Pipes, percent signs, newlines and Unicode survive exactly");
             Check.True(saved.SequenceEqual(rows.Select(row => long.Parse(row[1]))), "64-bit IDs survive serialization");
+        }
+
+        private static void ReservedCultures()
+        {
+            var live = new HashSet<long>(Enumerable.Range(1, 500).Select(i => (long)i));
+            long[] families = { 501, 502, 502, 10001 };
+            var archive = Enumerable.Range(1, 900).Select(i => (long)i).ToArray();
+            var styles = Enumerable.Range(1, 3000).Select(i => (long)i).ToArray();
+            var ethnicities = new[] { 8L, 4000L, long.MaxValue };
+            var keep = CK3MetaArchive.CultureIds(live, families, archive, styles, ethnicities);
+            Check.True(live.IsSubsetOf(keep) && families.All(keep.Contains),
+                "Every active culture and every house reference is protected");
+            Check.Equal(live.Count + 3 + CK3MetaArchive.HistoryLimit, keep.Count,
+                "Repeated references and protected historical houses consume no history slots");
+            Check.True(keep.Contains(837) && keep.Contains(900) && !keep.Contains(836) && !keep.Contains(3000),
+                "Short-lived higher IDs never displace visible history");
+            live.Add(837);
+            var restored = CK3MetaArchive.CultureIds(live, families, archive.Reverse(), styles, ethnicities);
+            Check.True(restored.Contains(836) && restored.Contains(837), "A restored culture frees a history slot");
+
+            var sparse = CK3MetaArchive.CultureIds(live, families, new long[] { 501, 600 }, styles, ethnicities);
+            Check.Equal(live.Count + 3 + CK3MetaArchive.HistoryLimit, sparse.Count,
+                "The two naming caches share spare history slots");
+            Check.True(sparse.Contains(600) && sparse.Contains(3000) && sparse.Contains(long.MaxValue),
+                "Fill unused history with both style-only and ethnicity-only entries");
+            var pending = CK3MetaArchive.CultureIds(null, families, archive, styles, ethnicities);
+            Check.True(styles.Concat(ethnicities).Concat(families).All(pending.Contains),
+                "A missing manager cannot retire names");
         }
 
         private static void RuntimeRetention()

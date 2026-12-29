@@ -69,6 +69,37 @@ namespace CK3TabletopMod
             return kept;
         }
 
+        // Keep the names and styles of all known houses, including extinct ones.
+        // Give the visible culture archive first claim on the remaining history:
+        // short-lived cultures can exist only in the naming caches.
+        internal static HashSet<long> CultureIds(ISet<long> live, IEnumerable<long> houses,
+            IEnumerable<long> archive, IEnumerable<long> styles, IEnumerable<long> ethnicities)
+        {
+            var keep = new HashSet<long>(houses);
+            if (live == null)
+            {
+                keep.UnionWith(archive);
+                keep.UnionWith(styles);
+                keep.UnionWith(ethnicities);
+                return keep;
+            }
+            keep.UnionWith(live);
+            int spare = HistoryLimit;
+            foreach (long id in SavedIds(archive, live.Contains))
+                if (keep.Add(id)) spare--;
+            if (spare <= 0) return keep;
+
+            var rest = new HashSet<long>(styles);
+            rest.UnionWith(ethnicities);
+            rest.ExceptWith(keep);
+            foreach (long id in SavedIds(rest, null))
+            {
+                keep.Add(id);
+                if (--spare == 0) break;
+            }
+            return keep;
+        }
+
         // All living entries are authoritative. Only retired IDs compete for
         // the history budget. If managers are still loading, keep every entry.
         internal static IEnumerable<long> SavedIds(IEnumerable<long> ids, Func<long, bool> alive)

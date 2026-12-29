@@ -565,6 +565,8 @@ namespace CK3TabletopMod
                 !SmoothLoader.isLoading() && !CK3MapReplaySystem.IsReplaying;
         }
 
+        internal static IReadOnlyDictionary<long, WanguoCultureRecord> CultureArchive => ArchiveReady() ? Cultures : null;
+
         private static void ReserveName(HashSet<string> names, string name)
         {
             if (!string.IsNullOrEmpty(name)) names.Add(name);

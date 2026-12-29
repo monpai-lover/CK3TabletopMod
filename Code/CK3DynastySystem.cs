@@ -165,23 +165,42 @@ namespace CK3TabletopMod
 
         private static readonly Dictionary<long, DynastyHouseRecord> HousesById = new Dictionary<long, DynastyHouseRecord>(128);
         private static readonly Dictionary<long, DynastyMemberRecord> MembersByActorId = new Dictionary<long, DynastyMemberRecord>(512);
-        private static readonly Dictionary<long, int> CultureStyleCache = new Dictionary<long, int>(32);
-        private static readonly Dictionary<long, string> CultureEthCache = new Dictionary<long, string>(32);
+        // House and archive reservations may legitimately exceed the history
+        // allowance. Remember the excess so a stable year is a count check only.
+        private sealed class CultureCache
+        {
+            internal readonly Dictionary<long, int> Styles = new Dictionary<long, int>(32);
+            internal readonly Dictionary<long, string> Ethnicities = new Dictionary<long, string>(32);
+            internal readonly HashSet<string> Names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            internal readonly HashSet<string> EthnicNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            internal bool PendingNames;
+            internal int RowAllowance = CK3MetaArchive.HistoryLimit;
+            internal int NameAllowance = CK3MetaArchive.HistoryLimit;
+
+            internal void Reserve(string culture, string ethnicity)
+            {
+                if (!string.IsNullOrEmpty(culture)) Names.Add(culture);
+                if (!string.IsNullOrEmpty(ethnicity)) EthnicNames.Add(ethnicity);
+            }
+        }
+
+        private static CultureCache _culture = new CultureCache();
+        private static Dictionary<long, int> CultureStyleCache => _culture.Styles;
+        private static Dictionary<long, string> CultureEthCache => _culture.Ethnicities;
+        private static HashSet<string> UsedCultureNames => _culture.Names;
+        private static HashSet<string> UsedEthNames => _culture.EthnicNames;
         private static readonly Dictionary<long, CityEthCacheEntry> CityEthCache = new Dictionary<long, CityEthCacheEntry>(128);
         private static readonly Dictionary<long, int> CityEthCountScratch = new Dictionary<long, int>(16);
         private static readonly List<KeyValuePair<long, int>> CityEthSortScratch = new List<KeyValuePair<long, int>>(16);
-        private static readonly HashSet<string> UsedCultureNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private static readonly HashSet<string> UsedHouseNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private static readonly HashSet<string> UsedCityNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private static readonly HashSet<string> UsedKingdomNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        private static readonly HashSet<string> UsedEthNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        private static readonly HashSet<long> AliveClanIdsScratch = new HashSet<long>();
         private static readonly HashSet<long> SeenMarriagePairs = new HashSet<long>();
         private static readonly Dictionary<long, int> PendingCultureStyleBySeed = new Dictionary<long, int>(32);
         private static readonly Dictionary<long, int> PendingCultureStyleByActor = new Dictionary<long, int>(32);
         private static HashSet<string> _huaxiaExclusiveNames;
 
-        private static bool _loaded;
+        private static MapStats _loadedMap;
         private static bool _worldSynced;
 
         // =====================================================================
@@ -579,42 +598,43 @@ namespace CK3TabletopMod
         {
             HousesById.Clear();
             MembersByActorId.Clear();
-            CultureStyleCache.Clear();
-            CultureEthCache.Clear();
+            _culture = new CultureCache();
             CityEthCache.Clear();
             CityEthCountScratch.Clear();
             CityEthSortScratch.Clear();
-            UsedCultureNames.Clear();
             UsedHouseNames.Clear();
             UsedCityNames.Clear();
             UsedKingdomNames.Clear();
-            UsedEthNames.Clear();
-            AliveClanIdsScratch.Clear();
             SeenMarriagePairs.Clear();
             PendingCultureStyleBySeed.Clear();
             PendingCultureStyleByActor.Clear();
-            _loaded = false;
+            _loadedMap = null;
             _worldSynced = false;
             StateVersion++;
         }
 
         public static void EnsureLoaded()
         {
-            if (_loaded) return;
-            _loaded = true;
+            MapStats map = World.world == null ? null : World.world.map_stats;
+            if (ReferenceEquals(_loadedMap, map)) return;
+            if (_loadedMap != null) OnWorldCleared();
+            // A map may exist before its custom data is attached. Keep any
+            // founders created during generation if this is a fresh world.
+            if (map == null || SmoothLoader.isLoading()) return;
+            _loadedMap = map;
+            if (map.custom_data == null) return;
+            _culture.PendingNames = true;
+            map.custom_data.get(KeyDynastyMapStats, out string raw, string.Empty);
+            if (string.IsNullOrEmpty(raw)) return;
+
             HousesById.Clear();
             MembersByActorId.Clear();
             CultureStyleCache.Clear();
+            CultureEthCache.Clear();
             UsedCultureNames.Clear();
+            UsedEthNames.Clear();
             UsedHouseNames.Clear();
             SeenMarriagePairs.Clear();
-
-            if (World.world == null || World.world.map_stats == null || World.world.map_stats.custom_data == null)
-                return;
-
-            string raw;
-            World.world.map_stats.custom_data.get(KeyDynastyMapStats, out raw, string.Empty);
-            if (string.IsNullOrEmpty(raw)) return;
 
             try
             {
@@ -662,6 +682,7 @@ namespace CK3TabletopMod
                             CurrentRealmName = Unesc(p[20])
                         };
                         HousesById[hid] = h;
+                        _culture.Reserve(h.CultureName, null);
                         if (!string.IsNullOrEmpty(h.Name)) UsedHouseNames.Add(h.Name);
                     }
                     else if (tag == "M" && p.Length >= 23)
@@ -769,7 +790,8 @@ namespace CK3TabletopMod
         {
             if (!TabletopConfig.Enabled || World.world == null) return;
             EnsureLoaded();
-            if (_worldSynced) return;
+            if (_loadedMap == null || _worldSynced || World.world.clans?.list == null ||
+                World.world.cultures?.list == null) return;
             _worldSynced = true;
 
             try
@@ -902,10 +924,78 @@ namespace CK3TabletopMod
             }
         }
 
+        // The dynasty register loads before the culture archive. Restore names
+        // lazily, before the first draw from either name pool after loading.
+        private static void ReserveArchiveNames()
+        {
+            if (!_culture.PendingNames || !_worldSynced || !ReferenceEquals(_loadedMap, World.world?.map_stats)) return;
+            var archive = CK3WanguoMetaSystem.CultureArchive;
+            if (archive == null) return;
+            foreach (var row in archive.Values)
+                if (row != null) _culture.Reserve(row.Name, row.EthnicityName);
+            _culture.PendingNames = false;
+        }
+
+        // Prepare a replacement without changing the current indexes. The save
+        // path installs it only after the entire dynasty archive has been written.
+        private static CultureCache RetainCultureNames()
+        {
+            var registry = World.world.cultures;
+            if (!_worldSynced || registry?.list == null || World.world.clans?.list == null ||
+                !ReferenceEquals(_loadedMap, World.world.map_stats)) return _culture;
+            int listed = registry.list.Count;
+            if (Math.Max(CultureStyleCache.Count, CultureEthCache.Count) - listed <= _culture.RowAllowance &&
+                Math.Max(UsedCultureNames.Count, UsedEthNames.Count) - listed <= _culture.NameAllowance) return _culture;
+            var archive = CK3WanguoMetaSystem.CultureArchive;
+            if (archive == null || Date.getCurrentYear() < 0) return _culture;
+
+            var next = new CultureCache();
+            var live = new HashSet<long>();
+            var houses = new HashSet<long>();
+            // Native lists can lag behind the authoritative manager enumerator.
+            foreach (Culture c in registry)
+            {
+                if (c?.data == null || registry.get(c.id) != c) return _culture;
+                live.Add(c.id);
+                c.data.get(KeyCultureEthnicity, out string label, string.Empty);
+                next.Reserve(c.name, label);
+                if (!string.IsNullOrEmpty(label)) next.Ethnicities[c.id] = label;
+            }
+            foreach (Clan clan in World.world.clans)
+            {
+                if (clan?.data == null) return _culture;
+                if (clan.data.culture_id > 0) houses.Add(clan.data.culture_id);
+            }
+            foreach (DynastyHouseRecord house in HousesById.Values)
+            {
+                if (house == null) continue;
+                if (house.CultureId > 0) houses.Add(house.CultureId);
+                next.Reserve(house.CultureName, null);
+            }
+
+            var keep = CK3MetaArchive.CultureIds(live, houses, archive.Keys, CultureStyleCache.Keys, CultureEthCache.Keys);
+            foreach (long id in keep)
+            {
+                if (CultureStyleCache.TryGetValue(id, out int style)) next.Styles.Add(id, style);
+                if (CultureEthCache.TryGetValue(id, out string label))
+                {
+                    if (!next.Ethnicities.ContainsKey(id)) next.Ethnicities.Add(id, label);
+                    next.Reserve(null, label);
+                }
+                if (archive.TryGetValue(id, out var row) && row != null)
+                    next.Reserve(row.Name, row.EthnicityName);
+            }
+            next.RowAllowance = Math.Max(CK3MetaArchive.HistoryLimit, Math.Max(next.Styles.Count, next.Ethnicities.Count) - live.Count);
+            next.NameAllowance = Math.Max(CK3MetaArchive.HistoryLimit, Math.Max(next.Names.Count, next.EthnicNames.Count) - live.Count);
+            return next;
+        }
+
         public static void YearlyTick()
         {
             if (!TabletopConfig.Enabled || World.world == null) return;
             EnsureLoaded();
+            if (_loadedMap == null || SmoothLoader.isLoading() || World.world.clans?.list == null ||
+                World.world.cultures?.list == null) return;
             if (!_worldSynced) OnWorldReadySync();
 
             try
@@ -914,6 +1004,7 @@ namespace CK3TabletopMod
                 SyncAllCityLeadersHaveClans(curYear, recordEvents: true);
                 RefreshHousesAndRealms(curYear, recordEvents: true);
                 DetectMarriagesYearly(curYear);
+                _culture = RetainCultureNames();
                 StateVersion++;
             }
             catch (Exception ex)
@@ -924,9 +1015,9 @@ namespace CK3TabletopMod
 
         public static void FlushToMapStats()
         {
-            if (World.world == null || World.world.map_stats == null) return;
-            if (World.world.map_stats.custom_data == null) World.world.map_stats.custom_data = new SaveCustomData();
-            SaveCustomData cd = World.world.map_stats.custom_data;
+            if (_loadedMap == null || World.world == null || !ReferenceEquals(_loadedMap, World.world.map_stats)) return;
+            if (_loadedMap.custom_data == null) _loadedMap.custom_data = new SaveCustomData();
+            SaveCustomData cd = _loadedMap.custom_data;
 
             if (HousesById.Count == 0 && CultureStyleCache.Count == 0)
             {
@@ -939,7 +1030,8 @@ namespace CK3TabletopMod
                 StringBuilder sb = new StringBuilder(8192);
 
                 // 1. Culture naming style backup
-                foreach (KeyValuePair<long, int> kv in CultureStyleCache)
+                CultureCache next = RetainCultureNames();
+                foreach (KeyValuePair<long, int> kv in next.Styles)
                 {
                     sb.Append("CS|").Append(kv.Key).Append('|').Append(kv.Value).Append('\n');
                 }
@@ -1076,6 +1168,7 @@ namespace CK3TabletopMod
                 }
 
                 cd.set(KeyDynastyMapStats, sb.ToString());
+                _culture = next;
             }
             catch (Exception ex)
             {
@@ -1339,6 +1432,18 @@ namespace CK3TabletopMod
 
                 string saved;
                 culture.data.get(KeyCultureEthnicity, out saved, string.Empty);
+                // A returning culture may have a saved identity only in the
+                // history register. Never overwrite an explicit native label.
+                if (string.IsNullOrEmpty(saved) && World.world?.cultures?.get(culture.id) == culture)
+                {
+                    var archive = CK3WanguoMetaSystem.CultureArchive;
+                    if (archive != null && archive.TryGetValue(culture.id, out var old) &&
+                        !string.IsNullOrEmpty(old?.EthnicityName))
+                    {
+                        saved = old.EthnicityName;
+                        culture.data.set(KeyCultureEthnicity, saved);
+                    }
+                }
                 if (!string.IsNullOrEmpty(saved))
                 {
                     CultureEthCache[culture.id] = saved;
@@ -1378,6 +1483,7 @@ namespace CK3TabletopMod
 
         private static string PickUniqueEthnicityName(int style, long cultureId)
         {
+            ReserveArchiveNames();
             int s = Mathf.Clamp(style, 0, StyleCount - 1);
             string fromLib = CK3WordLibraryLoader.PickEthnicityName(s, cultureId, UsedEthNames);
             if (!string.IsNullOrEmpty(fromLib)) return fromLib;
@@ -2396,6 +2502,7 @@ namespace CK3TabletopMod
                         string cn = null;
                         if (nonHuman || (Hash64(seed, 601L) % 100UL) < 60UL)
                         {
+                            ReserveArchiveNames();
                             cn = CK3WordLibraryLoader.PickCultureName(cStyle, speciesId, seed, UsedCultureNames);
                         }
                         if (string.IsNullOrEmpty(cn))
@@ -2548,6 +2655,7 @@ namespace CK3TabletopMod
                         (IsAsciiGibberish(__instance.name) || IsMismatchedHuaxiaName(__instance.name, style)))
                     {
                         string spId = (pActor.asset != null && !string.IsNullOrEmpty(pActor.asset.id)) ? pActor.asset.id : "human";
+                        ReserveArchiveNames();
                         string cn = CK3WordLibraryLoader.PickCultureName(style, spId, __instance.id, UsedCultureNames);
                         if (string.IsNullOrEmpty(cn)) cn = PickUniqueCultureName(style, __instance.id);
                         if (!string.IsNullOrEmpty(cn))
@@ -2758,17 +2866,15 @@ namespace CK3TabletopMod
 
         private static void RefreshHousesAndRealms(int curYear, bool recordEvents)
         {
-            if (World.world == null) return;
-
-            AliveClanIdsScratch.Clear();
-            if (World.world.clans != null && World.world.clans.list != null)
+            if (World.world == null || SmoothLoader.isLoading()) return;
+            var registry = World.world.clans;
+            if (registry?.list != null)
             {
-                List<Clan> clans = World.world.clans.list;
+                List<Clan> clans = registry.list;
                 for (int i = 0; i < clans.Count; i++)
                 {
                     Clan cl = clans[i];
-                    if (cl == null || !cl.isAlive() || cl.data == null) continue;
-                    AliveClanIdsScratch.Add(cl.id);
+                    if (cl == null || !cl.isAlive() || cl.data == null || registry.get(cl.id) != cl) continue;
 
                     Culture cult = cl.getClanCulture();
                     Kingdom k = FindKingdomForClan(cl);
@@ -2808,15 +2914,15 @@ namespace CK3TabletopMod
                     RecalcHouseSummary(h, cl, curYear);
                 }
             }
+            else return;
 
-            // Mark vanished clans extinct without deleting their records
-            foreach (KeyValuePair<long, DynastyHouseRecord> kv in HousesById)
+            // New clans are registered before checkLists updates the display list.
+            // Only an absent or dead registered clan confirms extinction.
+            foreach (DynastyHouseRecord house in HousesById.Values)
             {
-                DynastyHouseRecord h = kv.Value;
-                if (h != null && h.IsAlive && !AliveClanIdsScratch.Contains(h.HouseId))
-                {
-                    MarkHouseExtinct(h, curYear);
-                }
+                if (house == null || !house.IsAlive) continue;
+                Clan registered = registry.get(house.HouseId);
+                if (registered == null || !registered.isAlive()) MarkHouseExtinct(house, curYear);
             }
 
             // Reset current royal markers before scanning active kingdoms
@@ -3043,6 +3149,8 @@ namespace CK3TabletopMod
                 Culture c = cl.getClanCulture();
                 if (c != null)
                 {
+                    if (h.CultureId != c.id)
+                        _culture.RowAllowance = _culture.NameAllowance = CK3MetaArchive.HistoryLimit;
                     h.CultureId = c.id;
                     h.CultureName = c.name ?? h.CultureName;
                 }
@@ -3650,6 +3758,7 @@ namespace CK3TabletopMod
 
         private static string PickUniqueCultureName(int style, long seed)
         {
+            ReserveArchiveNames();
             int s = Mathf.Clamp(style, 0, StyleCount - 1);
             string[] pool = CultureNamePools[s];
             int start = (int)(Hash64(seed, 19L) % (ulong)pool.Length);
