@@ -1,0 +1,162 @@
+using UnityEngine;
+using UnityEngine.Events;
+
+namespace CK3TabletopMod
+{
+    public static partial class CK3MetaWideWindowPatches
+    {
+        // Only retain an ID and a tab. Native windows are pooled and can come
+        // back with another subject, including a new world with recycled IDs.
+        private enum Page { Overview, Writing, Speech, Exchange, Worship }
+        private static Page page;
+        private static long subjectId = -1;
+
+        private static void SelectPage(long id, Page next)
+        {
+            subjectId = id;
+            page = next;
+        }
+
+        internal static void ClearFolios()
+        {
+            SelectPage(-1, Page.Overview);
+        }
+
+        private static void Tab(Transform row, ScrollWindow sw, long id, Page target,
+            string label, Color accent, UnityAction render)
+        {
+            CK3FolioUI.Choice(row, label, accent, () =>
+            {
+                if (sw == null || !sw.isActiveAndEnabled) return;
+                bool changed = target != page;
+                SelectPage(id, target);
+                render();
+                if (changed) sw.resetScroll();
+            }, page == target);
+        }
+
+        private static Page Tabs(Transform root, ScrollWindow sw, long id, Page section, UnityAction render)
+        {
+            if (!TabletopConfig.EnableInstitutions || !CK3InstitutionSystem.Ready) return Page.Overview;
+            if (id != subjectId || (page != section && !(section == Page.Speech && page == Page.Writing)))
+                SelectPage(id, Page.Overview);
+            RectTransform row = CK3DeJureNativeWindow.CreateHRow(root, 3f);
+            string label = section == Page.Exchange ? "风土与传统" : section == Page.Worship ? "教义与教规" : "语言文字概览";
+            Tab(row, sw, id, Page.Overview, label, CK3WanguoTheme.ColFg, render);
+            if (section == Page.Speech)
+            {
+                Tab(row, sw, id, Page.Writing, "文字 · 刊坊", CK3FolioUI.Script, render);
+                Tab(row, sw, id, Page.Speech, "语言 · 译馆", CK3FolioUI.Language, render);
+            }
+            else if (section == Page.Exchange)
+                Tab(row, sw, id, Page.Exchange, "文化传播 · 传习路线", CK3FolioUI.Culture, render);
+            else
+                Tab(row, sw, id, Page.Worship, "宗教 · 教务", CK3FolioUI.Faith, render);
+            return page;
+        }
+
+        internal static void OpenLanguage(Language language, bool writing)
+        {
+            if (language == null || !language.isAlive() || language.isRekt()) return;
+            SelectPage(language.id, writing ? Page.Writing : Page.Speech);
+            SelectedMetas.selected_language = language;
+            if (ScrollWindow.isCurrentWindow("language"))
+            {
+                ScrollWindow sw = ScrollWindow.getCurrentWindow();
+                LanguageWindow win = sw != null ? sw.GetComponent<LanguageWindow>() : null;
+                if (win != null)
+                {
+                    win.startShowingWindow();
+                    sw.resetScroll();
+                    return;
+                }
+            }
+            ScrollWindow.showWindow("language");
+        }
+
+        internal static void OpenCulture(Culture culture)
+        {
+            if (culture == null || !culture.isAlive() || culture.isRekt()) return;
+            SelectPage(culture.id, Page.Exchange);
+            SelectedMetas.selected_culture = culture;
+            if (ScrollWindow.isCurrentWindow("culture"))
+            {
+                ScrollWindow sw = ScrollWindow.getCurrentWindow();
+                CultureWindow win = sw != null ? sw.GetComponent<CultureWindow>() : null;
+                if (win != null)
+                {
+                    win.startShowingWindow();
+                    sw.resetScroll();
+                    return;
+                }
+            }
+            ScrollWindow.showWindow("culture");
+        }
+
+        internal static void OpenReligion(Religion religion)
+        {
+            if (religion == null || !religion.isAlive() || religion.isRekt()) return;
+            SelectPage(religion.id, Page.Worship);
+            SelectedMetas.selected_religion = religion;
+            if (ScrollWindow.isCurrentWindow("religion"))
+            {
+                ScrollWindow sw = ScrollWindow.getCurrentWindow();
+                ReligionWindow win = sw != null ? sw.GetComponent<ReligionWindow>() : null;
+                if (win != null)
+                {
+                    win.startShowingWindow();
+                    sw.resetScroll();
+                    return;
+                }
+            }
+            ScrollWindow.showWindow("religion");
+        }
+
+        internal static void RealmLinks(Transform parent, Kingdom k)
+        {
+            if (!TabletopConfig.EnableInstitutions || !CK3InstitutionSystem.Ready || k == null || !k.isAlive()) return;
+            Transform row = CK3DeJureNativeWindow.CreateHRow(parent, 2f);
+            Language lang = k.getLanguage();
+            Culture culture = k.getCulture();
+            Religion faith = k.getReligion();
+            bool hasLang = lang != null && lang.isAlive();
+            CK3FolioUI.Choice(row, "文字", CK3FolioUI.Script, () => OpenLanguage(lang, true), enabled: hasLang);
+            CK3FolioUI.Choice(row, "语言", CK3FolioUI.Language, () => OpenLanguage(lang, false), enabled: hasLang);
+            CK3FolioUI.Choice(row, "文化", CK3FolioUI.Culture, () => OpenCulture(culture),
+                enabled: culture != null && culture.isAlive());
+            CK3FolioUI.Choice(row, "宗教", CK3FolioUI.Faith, () => OpenReligion(faith),
+                enabled: faith != null && faith.isAlive());
+        }
+
+        // Annual updates refresh only the open, relevant page, never an inactive vanilla tab.
+        internal static void RefreshOpenFolio()
+        {
+            if (page == Page.Overview || !ScrollWindow.isWindowActive()) return;
+            ScrollWindow sw = ScrollWindow.getCurrentWindow();
+            if (sw == null || !sw.isActiveAndEnabled || sw.transform_content == null) return;
+            Transform root = sw.transform_content.Find(MetaRootName);
+            if (root == null || !root.gameObject.activeInHierarchy) return;
+            if (page == Page.Speech || page == Page.Writing)
+            {
+                Language lang = SelectedMetas.selected_language;
+                LanguageWindow win = sw.GetComponent<LanguageWindow>();
+                if (win != null && lang != null && lang.id == subjectId && lang.isAlive())
+                    RenderLanguageWideWindow(win, sw, lang, true);
+            }
+            else if (page == Page.Exchange)
+            {
+                Culture culture = SelectedMetas.selected_culture;
+                CultureWindow win = sw.GetComponent<CultureWindow>();
+                if (win != null && culture != null && culture.id == subjectId && culture.isAlive())
+                    RenderCultureWideWindow(win, sw, culture, true);
+            }
+            else if (page == Page.Worship)
+            {
+                Religion faith = SelectedMetas.selected_religion;
+                ReligionWindow win = sw.GetComponent<ReligionWindow>();
+                if (win != null && faith != null && faith.id == subjectId && faith.isAlive())
+                    RenderReligionWideWindow(win, sw, faith, true);
+            }
+        }
+    }
+}

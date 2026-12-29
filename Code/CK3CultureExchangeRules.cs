@@ -1,0 +1,288 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+
+namespace CK3TabletopMod
+{
+    // A town can learn one local practice without replacing its people's identity or language.
+    internal static partial class CK3CultureExchange
+    {
+        internal enum Road { Border, Capital, Silk }
+        internal enum Gift { Wheat, Bread, Peace, Coin, School, Drill, Interpreter }
+
+        internal static Gift LocalGift(string tradition)
+        {
+            switch (tradition)
+            {
+                case "水利农耕": return Gift.Wheat;
+                case "府兵寓农":
+                case "海防船政": return Gift.Bread;
+                case "丝路行商":
+                case "世家门阀": return Gift.Coin;
+                case "科举取士":
+                case "书院兴学": return Gift.School;
+                case "铁甲重骑": return Gift.Drill;
+                case "万国译馆": return Gift.Interpreter;
+                default: return Gift.Peace;
+            }
+        }
+
+        internal struct Lesson
+        {
+            internal long Town, Host, Origin, Teacher;
+            internal string Tradition;
+            internal Road Road;
+            internal int Progress, LearnedYear;
+            internal bool Relay;
+            internal bool Learned { get { return Progress == 100; } }
+
+            internal bool SamePractice(Lesson other)
+            {
+                return Town == other.Town && Host == other.Host && Origin == other.Origin && Tradition == other.Tradition;
+            }
+
+            internal bool Applies(long host, string[] native)
+            {
+                return Host == host && Origin != host && native != null && Array.IndexOf(native, Tradition) < 0;
+            }
+
+            internal Lesson Advance(int delta, int year)
+            {
+                Lesson changed = this;
+                if (!Learned)
+                {
+                    changed.Progress = Math.Max(0, Math.Min(100, Progress + delta));
+                    if (changed.Learned) changed.LearnedYear = year;
+                }
+                return changed;
+            }
+        }
+
+        internal struct Route
+        {
+            internal Lesson Study;
+            internal int Base, Speech, Policy;
+            internal bool Merchant, Academy, Unrest, Focused, Occupied;
+            internal bool Open { get { return !Study.Learned && !Occupied && Base > 0; } }
+            internal int Annual
+            {
+                get
+                {
+                    if (Occupied || Study.Learned) return 0;
+                    if (!Open) return -5;
+                    return Math.Max(1, Base + Speech + Policy + (Merchant ? 2 : 0) + (Academy ? 2 : 0)
+                        + (Focused ? 4 : 0) - (Study.Relay ? 2 : 0) - (Unrest ? 2 : 0));
+                }
+            }
+
+            // Preserve the subject of an existing apprenticeship. A second teacher of
+            // that same tradition can keep it alive if the first border closes.
+            internal bool BetterThan(Route other)
+            {
+                if (Annual != other.Annual) return Annual > other.Annual;
+                if (Study.Relay != other.Study.Relay) return !Study.Relay;
+                if (Study.Teacher != other.Study.Teacher) return Study.Teacher < other.Study.Teacher;
+                return Study.Road < other.Study.Road;
+            }
+
+            internal bool FirstForCourt(Route other)
+            {
+                if (Focused != other.Focused) return Focused;
+                if (Study.Progress != other.Study.Progress) return Study.Progress > other.Study.Progress;
+                return Study.Town < other.Study.Town;
+            }
+        }
+
+        internal struct Town
+        {
+            internal long Id, Realm, Culture;
+            internal string[] Traditions;
+            internal int PolicyBonus;
+            internal bool Merchant, Academy, Occupied, Restless;
+        }
+
+        // All towns in a year read the same ledger. New graduates cannot teach until
+        // the next year, regardless of the order in World.world.cities.list.
+        internal struct Planner
+        {
+            private readonly Ledger ledger;
+            private readonly Town target;
+            private readonly bool continuing;
+            private readonly List<Route> choices;
+            internal Route Current;
+
+            internal Planner(Ledger ledger, Town target, List<Route> choices)
+            {
+                this.ledger = ledger;
+                this.target = target;
+                this.choices = choices;
+                Lesson previous;
+                continuing = ledger.Studies.TryGetValue(target.Id, out previous)
+                    && previous.Applies(target.Culture, target.Traditions);
+                Current = new Route
+                {
+                    Study = continuing ? previous : default(Lesson),
+                    Focused = ledger.IsFocused(target.Realm, target.Id),
+                    Occupied = target.Occupied
+                };
+            }
+
+            internal bool NeedsTeachers
+            {
+                get { return !target.Occupied && (!Current.Study.Learned || choices != null); }
+            }
+
+            internal bool CanTeach(Town teacher)
+            {
+                if (!NeedsTeachers || teacher.Occupied || teacher.Id == target.Id) return false;
+                Lesson prior;
+                return teacher.Culture != target.Culture ||
+                    (ledger.Studies.TryGetValue(teacher.Id, out prior) && prior.Learned);
+            }
+
+            internal void Offer(Town teacher, Road road, bool hostile, int comprehension, int prosperity)
+            {
+                if (hostile || !CanTeach(teacher)) return;
+                var offer = new Route
+                {
+                    Base = road == Road.Border ? 5 : road == Road.Capital ? 4 : 6 + Math.Min(2, Math.Max(0, prosperity / 40)),
+                    Speech = comprehension >= 65 ? 2 : comprehension >= 35 ? 1 : 0,
+                    Merchant = teacher.Merchant, Academy = target.Academy, Unrest = target.Restless,
+                    Focused = Current.Focused, Policy = target.PolicyBonus,
+                    Study = new Lesson { Teacher = teacher.Id, Town = target.Id, Host = target.Culture, Road = road }
+                };
+                if (teacher.Culture != target.Culture)
+                {
+                    offer.Study.Origin = teacher.Culture;
+                    string[] native = teacher.Traditions;
+                    for (int i = 0; i < native.Length; i++)
+                    {
+                        // Cities along one border need not all adopt the same first skill.
+                        offer.Study.Tradition = native[(int)((target.Id % native.Length + i) % native.Length)];
+                        Consider(offer);
+                    }
+                }
+                Lesson prior;
+                if (ledger.Studies.TryGetValue(teacher.Id, out prior) && prior.Learned &&
+                    prior.Applies(teacher.Culture, teacher.Traditions))
+                {
+                    offer.Study.Origin = prior.Origin;
+                    offer.Study.Tradition = prior.Tradition;
+                    offer.Study.Relay = true;
+                    Consider(offer);
+                }
+            }
+
+            private void Consider(Route candidate)
+            {
+                if (!candidate.Study.Applies(target.Culture, target.Traditions)) return;
+                if (choices != null)
+                {
+                    int i = 0;
+                    while (i < choices.Count && choices[i].Study.Tradition != candidate.Study.Tradition) i++;
+                    if (i == choices.Count) choices.Add(candidate);
+                    else if (candidate.BetterThan(choices[i])) choices[i] = candidate;
+                }
+                if (continuing && (!candidate.Study.SamePractice(Current.Study) || Current.Study.Learned)) return;
+                if (!Current.Open || candidate.BetterThan(Current))
+                {
+                    candidate.Study.Progress = Current.Study.Progress;
+                    Current = candidate;
+                }
+            }
+        }
+
+        // Wire format contains only ids, known tradition keys and integers. City names
+        // are resolved live, so renaming a settlement can never break a save.
+        internal sealed class Ledger
+        {
+            internal int Year = -1;
+            internal Dictionary<long, Lesson> Studies = new Dictionary<long, Lesson>();
+            internal readonly Dictionary<long, long> Focus = new Dictionary<long, long>();
+            internal readonly Dictionary<long, int> Sponsored = new Dictionary<long, int>();
+
+            internal bool CanSponsor(long realm, int year)
+            {
+                int last;
+                return !Sponsored.TryGetValue(realm, out last) || last < year;
+            }
+
+            internal bool TryFund(long realm, int year, Route route, out Lesson funded)
+            {
+                funded = route.Study;
+                if (!route.Open || !CanSponsor(realm, year)) return false;
+                funded = funded.Advance(25, year);
+                Sponsored[realm] = year;
+                Studies[funded.Town] = funded;
+                if (funded.Learned && IsFocused(realm, funded.Town)) Focus.Remove(realm);
+                return true;
+            }
+
+            // Catch up a running study at high simulation speeds. Never credit
+            // newly discovered routes for time before we first saw the contact.
+            internal Lesson Settle(Route route, int year)
+            {
+                if (year <= Year) return route.Study;
+                int ticks = Year < 0 || route.Study.Progress == 0 ? 1 : Math.Min(100, year - Year);
+                return route.Study.Advance(route.Annual * ticks, year);
+            }
+
+            internal bool IsFocused(long realm, long town)
+            {
+                long id;
+                return Focus.TryGetValue(realm, out id) && id == town;
+            }
+
+            internal string Save()
+            {
+                var buffer = new StringBuilder(64 + 48 * Studies.Count);
+                buffer.Append(Year.ToString(CultureInfo.InvariantCulture));
+                foreach (var s in Studies.Values)
+                    buffer.AppendFormat(CultureInfo.InvariantCulture, "\nT|{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}",
+                        s.Town, s.Host, s.Origin, s.Teacher, s.Tradition, (int)s.Road, s.Progress, s.LearnedYear, s.Relay ? 1 : 0);
+                foreach (var pair in Focus)
+                    buffer.AppendFormat(CultureInfo.InvariantCulture, "\nF|{0}|{1}", pair.Key, pair.Value);
+                foreach (var pair in Sponsored)
+                    buffer.AppendFormat(CultureInfo.InvariantCulture, "\nG|{0}|{1}", pair.Key, pair.Value);
+                return buffer.ToString();
+            }
+
+            private static bool Id(string value, out long id)
+            {
+                return long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out id) && id > 0;
+            }
+
+            internal static Ledger Read(string data, string[] traditions, int currentYear)
+            {
+                var ledger = new Ledger();
+                if (string.IsNullOrEmpty(data)) return ledger;
+                string[] lines = data.Split('\n');
+                int year;
+                if (int.TryParse(lines[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out year) &&
+                    year >= 0 && year <= currentYear) ledger.Year = year;
+                for (int i = 1; i < lines.Length; i++)
+                {
+                    string[] p = lines[i].Split('|');
+                    long id, target;
+                    if (p.Length < 3 || !Id(p[1], out id)) continue;
+                    if (p[0] == "F" && p.Length == 3 && Id(p[2], out target)) ledger.Focus[id] = target;
+                    if (p[0] == "G" && p.Length == 3 && int.TryParse(p[2], out year) && year == currentYear)
+                        ledger.Sponsored[id] = year;
+                    if (p[0] != "T" || p.Length != 10 || Array.IndexOf(traditions, p[5]) < 0) continue;
+                    Lesson s = new Lesson { Town = id, Tradition = p[5], Relay = p[9] == "1" };
+                    int road;
+                    if (!Id(p[2], out s.Host) || !Id(p[3], out s.Origin) || s.Host == s.Origin ||
+                        !Id(p[4], out s.Teacher) || s.Teacher == id ||
+                        !int.TryParse(p[6], out road) || road < 0 || road > (int)Road.Silk ||
+                        !int.TryParse(p[7], out s.Progress) || s.Progress < 0 || s.Progress > 100 ||
+                        !int.TryParse(p[8], out s.LearnedYear) || s.LearnedYear < 0 || s.LearnedYear > currentYear ||
+                        (!s.Learned && s.LearnedYear != 0) || (p[9] != "0" && p[9] != "1")) continue;
+                    s.Road = (Road)road;
+                    ledger.Studies[id] = s;
+                }
+                return ledger;
+            }
+        }
+    }
+}

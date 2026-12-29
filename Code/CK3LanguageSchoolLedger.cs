@@ -1,0 +1,287 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+
+namespace CK3TabletopMod
+{
+    /// <summary>
+    /// Secondary language skills belong to an individual. Changing teachers or
+    /// stopping a course never changes a WorldBox unit's primary language.
+    /// </summary>
+    internal sealed class CK3LanguageSchoolLedger
+    {
+        internal const int InterpreterLevel = 60;
+        internal const int PracticeGain = 5;
+        internal const int SponsorGain = 15;
+        internal const int Capacity = 384;
+        internal const int LocalLimit = 96;
+
+        internal sealed class Lesson
+        {
+            internal long Student, Native, Target, Tutor;
+            internal int Score, LastYear, PracticeYear = -1, SponsorYear = -1;
+            internal bool Local;
+            internal bool Active { get { return Tutor > 0 && Score < 100; } }
+        }
+
+        private readonly List<Lesson> lessons = new List<Lesson>();
+        // Hot diplomacy queries only visit interpreters for the relevant languages.
+        private readonly Dictionary<long, List<Lesson>> interpreters = new Dictionary<long, List<Lesson>>();
+        internal IReadOnlyList<Lesson> Lessons { get { return lessons; } }
+        internal int LastExchangeYear = -1;
+
+        internal static int Rate(int intellect, int diplomacy, int nativeStyle, int targetStyle, bool sameCity, int editions)
+        {
+            int affinity = nativeStyle == targetStyle ? 4 :
+                CK3LanguageExamples.Model(nativeStyle).Order == CK3LanguageExamples.Model(targetStyle).Order ? 2 : 0;
+            return 8 + Math.Min(5, Math.Max(0, intellect / 4)) + Math.Min(5, Math.Max(0, diplomacy / 4))
+                + affinity + (sameCity ? 2 : 0) + Math.Min(3, Math.Max(0, editions));
+        }
+
+        internal static string Rank(int score)
+        {
+            return score >= 100 ? "精通" : score >= InterpreterLevel ? "通事" : score >= 25 ? "会话" : "入门";
+        }
+
+        internal static int Opinion(int score)
+        {
+            return score >= 100 ? 6 : score >= InterpreterLevel ? 3 : 0;
+        }
+
+        internal static int Communication(int baseline, int score, ref string reason)
+        {
+            if (score < InterpreterLevel || baseline >= score) return baseline;
+            reason = score >= 100 ? "精通口译" : "通事传译";
+            return score;
+        }
+
+        internal Lesson Find(long student, long target)
+        {
+            foreach (Lesson course in lessons)
+                if (course.Student == student && course.Target == target) return course;
+            return null;
+        }
+
+        internal Lesson Current(long student)
+        {
+            foreach (Lesson course in lessons)
+                if (course.Student == student && course.Active) return course;
+            return null;
+        }
+
+        internal bool HasStudy(long student)
+        {
+            foreach (Lesson course in lessons)
+                if (course.Student == student) return true;
+            return false;
+        }
+
+        internal bool HasLocalPlaces()
+        {
+            if (lessons.Count + 2 > Capacity) return false;
+            int localCount = 0;
+            foreach (Lesson course in lessons)
+                if (course.Local) ++localCount;
+            return localCount + 2 <= LocalLimit;
+        }
+
+        private bool CanLearn(long student, long target)
+        {
+            Lesson row = Find(student, target);
+            return Current(student) == null && (row == null || row.Score < 100);
+        }
+
+        // Validate both seats before changing either one. Never evict a learner to
+        // accommodate an automatic pairing. Local study only recruits newcomers.
+        internal bool Begin(long student, long native, long tutor, long target, int year,
+            bool mutual, bool local, out string message)
+        {
+            if (student <= 0 || tutor <= 0 || student == tutor || native <= 0 || target <= 0 || native == target || year < 0)
+            {
+                message = "请选择母语不同的两人。";
+                return false;
+            }
+            if (local && (!mutual || year <= LastExchangeYear || !HasLocalPlaces() || HasStudy(student) || HasStudy(tutor)))
+            {
+                message = "本年民间互教未能成班。";
+                return false;
+            }
+            if (!CanLearn(student, target) || (mutual && !CanLearn(tutor, native)))
+            {
+                message = "学员正在修习另一门语言，或已精通该语。";
+                return false;
+            }
+            int seats = (Find(student, target) == null ? 1 : 0) + (mutual && Find(tutor, native) == null ? 1 : 0);
+            if (lessons.Count + seats > Capacity)
+            {
+                message = "译馆名册已满。";
+                return false;
+            }
+
+            StartOne(student, native, tutor, target, year, local);
+            if (mutual) StartOne(tutor, target, student, native, year, local);
+            if (local) LastExchangeYear = year;
+            message = mutual ? "两人已结伴互教，分别研习对方的母语。" : "已拜师，来年结算进度。";
+            return true;
+        }
+
+        private void StartOne(long student, long native, long tutor, long target, int year, bool local)
+        {
+            Lesson course = Find(student, target);
+            if (course == null)
+            {
+                course = new Lesson { Student = student, Target = target };
+                lessons.Add(course);
+            }
+            course.Native = native;
+            course.Tutor = tutor;
+            course.LastYear = year;
+            course.Local = local;
+            if (course.Score >= InterpreterLevel) Reindex();
+        }
+
+        internal void Pause(Lesson course)
+        {
+            if (course == null || !course.Active) return;
+            course.Tutor = 0;
+            course.Local = false;
+        }
+
+        internal bool Practice(Lesson course, int year, bool correct)
+        {
+            if (course == null || !course.Active || year < course.LastYear || year <= course.PracticeYear) return false;
+            course.PracticeYear = year;
+            if (correct) Add(course, PracticeGain);
+            return true;
+        }
+
+        internal bool CanSponsor(Lesson course, int year)
+        {
+            if (course == null || !course.Active || year < course.LastYear) return false;
+            foreach (Lesson other in lessons)
+                if (other.Student == course.Student && other.SponsorYear >= year) return false;
+            return true;
+        }
+
+        internal bool Sponsor(Lesson course, int year)
+        {
+            if (!CanSponsor(course, year)) return false;
+            course.SponsorYear = year;
+            Add(course, SponsorGain);
+            return true;
+        }
+
+        private void Add(Lesson course, int amount)
+        {
+            int old = course.Score;
+            course.Score = Math.Min(100, course.Score + amount);
+            if (course.Score == 100) course.Tutor = 0;
+            if (old < InterpreterLevel && course.Score >= InterpreterLevel) Index(course);
+        }
+
+        /// <summary>Clean up dead speakers and lost languages before awarding any progress.</summary>
+        internal void Advance(int year, Func<long, long> nativeOf, Func<long, bool> languageAlive,
+            Func<Lesson, int> annualRate, Action<Lesson, int> onGain)
+        {
+            bool rebuild = false;
+            for (int i = lessons.Count - 1; i >= 0; --i)
+            {
+                Lesson course = lessons[i];
+                long native = nativeOf(course.Student);
+                if (native <= 0 || native == course.Target || !languageAlive(course.Target))
+                {
+                    lessons.RemoveAt(i);
+                    rebuild = true;
+                    continue;
+                }
+                if (native != course.Native)
+                {
+                    course.Native = native;
+                    rebuild = true;
+                }
+                if (!course.Active) continue;
+                if (nativeOf(course.Tutor) != course.Target)
+                {
+                    course.Tutor = 0;
+                    continue;
+                }
+                if (year <= course.LastYear) continue;
+                int years = Math.Min(100, year - course.LastYear);
+                int old = course.Score;
+                course.LastYear = year;
+                Add(course, years * Math.Max(0, Math.Min(100, annualRate(course))));
+                if (onGain != null && course.Score > old) onGain(course, old);
+            }
+            if (rebuild) Reindex();
+        }
+
+        internal IReadOnlyList<Lesson> Interpreters(long native)
+        {
+            List<Lesson> list;
+            return interpreters.TryGetValue(native, out list) ? list : null;
+        }
+
+        private void Index(Lesson course)
+        {
+            List<Lesson> list;
+            if (!interpreters.TryGetValue(course.Native, out list))
+                interpreters[course.Native] = list = new List<Lesson>();
+            list.Add(course);
+        }
+
+        private void Reindex()
+        {
+            interpreters.Clear();
+            foreach (Lesson row in lessons)
+                if (row.Score >= InterpreterLevel) Index(row);
+        }
+
+        // Only numeric IDs and counters cross the save boundary. Names and
+        // portraits are always looked up live, including after a realm change.
+        internal string Encode()
+        {
+            var text = new StringBuilder();
+            text.Append(LastExchangeYear.ToString(CultureInfo.InvariantCulture));
+            foreach (Lesson row in lessons)
+            {
+                text.AppendFormat(CultureInfo.InvariantCulture, "\n{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}",
+                    row.Student, row.Native, row.Target, row.Tutor, row.Score, row.LastYear,
+                    row.PracticeYear, row.SponsorYear, row.Local ? 1 : 0);
+            }
+            return text.ToString();
+        }
+
+        internal static CK3LanguageSchoolLedger Decode(string raw, int worldYear)
+        {
+            var ledger = new CK3LanguageSchoolLedger();
+            if (string.IsNullOrEmpty(raw) || raw.Length > 65536) return ledger;
+            string[] rows = raw.Split(new[] { '\n' }, Capacity + 1);
+            int year;
+            if (int.TryParse(rows[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out year) && year >= -1 && year <= worldYear)
+                ledger.LastExchangeYear = year;
+            for (int i = 1; i < rows.Length; ++i)
+            {
+                string[] parts = rows[i].Split('|');
+                if (parts.Length != 9) continue;
+                long[] values = new long[9];
+                int j = 0;
+                for (; j < values.Length; ++j)
+                    if (!long.TryParse(parts[j], NumberStyles.Integer, CultureInfo.InvariantCulture, out values[j])) break;
+                if (j != values.Length || values[0] <= 0 || values[1] <= 0 || values[2] <= 0 || values[1] == values[2] ||
+                    values[3] < 0 || values[3] == values[0] || values[4] < 0 || values[4] > 100 ||
+                    values[5] < 0 || values[5] > worldYear || values[6] < -1 || values[6] > worldYear ||
+                    values[7] < -1 || values[7] > worldYear || ledger.Find(values[0], values[2]) != null) continue;
+                long tutor = values[4] >= 100 || ledger.Current(values[0]) != null ? 0L : values[3];
+                ledger.lessons.Add(new Lesson
+                {
+                    Student = values[0], Native = values[1], Target = values[2], Tutor = tutor,
+                    Score = (int)values[4], LastYear = (int)values[5], PracticeYear = (int)values[6],
+                    SponsorYear = (int)values[7], Local = values[8] == 1
+                });
+            }
+            ledger.Reindex();
+            return ledger;
+        }
+    }
+}

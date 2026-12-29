@@ -1235,7 +1235,7 @@ namespace CK3TabletopMod
             self.ScriptEffectZh = topRec.ScriptEffectZh;
             self.ScriptColorHex = topRec.ScriptColorHex;
             self.ReformCount = Math.Max(self.ReformCount, 1);
-            self.LiteracyPct = Math.Min(98, Math.Max(self.LiteracyPct + 6, ComputeLanguageLiteracy(l, self)));
+            self.LiteracyPct = ComputeLanguageLiteracy(l, self);
 
             int yr = Date.getCurrentYear();
             AddMetaEvent(self.Events, yr, "书同文",
@@ -1469,6 +1469,7 @@ namespace CK3TabletopMod
                     if (lr.ScriptTypeKey == "abjad") mul += 0.12f;
                     else if (lr.ScriptTypeKey == "alphabet") mul += 0.08f;
                     mul += Mathf.Clamp((lr.LiteracyPct - 35) * 0.002f, -0.04f, 0.12f);
+                    if (CK3ScriptWorkshop.HasEdition(lang, 1)) mul += 0.02f;
                 }
             }
 
@@ -1557,7 +1558,8 @@ namespace CK3TabletopMod
                 if (kLRec != null)
                 {
                     string relZh;
-                    int comp = GetLanguageComprehension(kLang, cLang, out relZh);
+                    int comp = GetBaseLanguageComprehension(kLang, cLang, out relZh);
+                    if (CK3ScriptWorkshop.HasEdition(kLang, 0)) delta--;
                     if (kLRec.ScriptTypeKey == "ideograph" && comp >= 70) delta -= 3;
                     else if (kLRec.ScriptTypeKey == "syllabary" || kLRec.ScriptTypeKey == "abugida") delta -= 2;
                 }
@@ -1595,7 +1597,15 @@ namespace CK3TabletopMod
             return delta;
         }
 
+        // How easily can the two communities communicate? Shared texts and a
+        // living interpreter are alternative channels, neither changes a person's fluency.
         public static int GetLanguageComprehension(Language a, Language b, out string relZh)
+        {
+            int baseline = GetBaseLanguageComprehension(a, b, out relZh);
+            return CK3LanguageSchool.WithInterpreters(a, b, baseline, ref relZh);
+        }
+
+        internal static int GetBaseLanguageComprehension(Language a, Language b, out string relZh)
         {
             relZh = string.Empty;
             if (a == null || b == null || !a.isAlive() || !b.isAlive()) return 0;
@@ -1667,7 +1677,7 @@ namespace CK3TabletopMod
             if (la != null && lb != null && la.isAlive() && lb.isAlive())
             {
                 string relZh;
-                int comp = GetLanguageComprehension(la, lb, out relZh);
+                int comp = GetBaseLanguageComprehension(la, lb, out relZh);
                 if (comp >= 95)
                 {
                     if (outMods != null) outMods.Add(new OpinionModifier("书同文 · 典籍相通", 12));
@@ -1687,6 +1697,15 @@ namespace CK3TabletopMod
                 {
                     if (outMods != null) outMods.Add(new OpinionModifier("万国译馆通使", 6));
                     delta += 6;
+                }
+                if (la.id != lb.id)
+                {
+                    delta += CK3LanguageSchool.InterpreterOpinion(ka, kb, la, lb, outMods);
+                    if (CK3ScriptWorkshop.HasEdition(la, 2))
+                    {
+                        if (outMods != null) outMods.Add(new OpinionModifier("驿书通使", 2));
+                        delta += 2;
+                    }
                 }
             }
 
@@ -1946,26 +1965,8 @@ namespace CK3TabletopMod
                 WanguoLanguageRecord oRec = GetOrCreateLanguage(other);
                 if (oRec == null) continue;
 
-                int pct = 0;
-                string rel = string.Empty;
-                if (!string.IsNullOrEmpty(self.ScriptName) && string.Equals(self.ScriptName, oRec.ScriptName, StringComparison.Ordinal))
-                {
-                    pct = 100;
-                    rel = "同文全通";
-                }
-                else if ((!string.IsNullOrEmpty(self.ParentScript) && string.Equals(self.ParentScript, oRec.ScriptName, StringComparison.Ordinal)) ||
-                         (!string.IsNullOrEmpty(oRec.ParentScript) && string.Equals(oRec.ParentScript, self.ScriptName, StringComparison.Ordinal)) ||
-                         (!string.IsNullOrEmpty(self.ParentScript) && string.Equals(self.ParentScript, oRec.ParentScript, StringComparison.Ordinal)))
-                {
-                    pct = 70;
-                    rel = "母子文字";
-                }
-                else if (string.Equals(self.FamilyZh, oRec.FamilyZh, StringComparison.Ordinal) || self.NamingStyle == oRec.NamingStyle)
-                {
-                    pct = 40;
-                    rel = "同语系亲属";
-                }
-
+                string rel;
+                int pct = GetLanguageComprehension(l, other, out rel);
                 if (pct > 0)
                 {
                     res.Add(new KinLanguageInfo
@@ -2686,11 +2687,11 @@ namespace CK3TabletopMod
 
         internal static int ComputeLanguageLiteracy(Language l, WanguoLanguageRecord rec)
         {
-            int s = Mathf.Clamp(rec.NamingStyle, 0, CK3DynastySystem.StyleCount - 1);
-            int baseLit = NativeScripts[s].BaseLiteracy;
+            int baseLit = NativeScripts[ScriptStyle(rec)].BaseLiteracy;
             int books = l != null ? Math.Max(l.countWrittenBooks(), l.data != null ? l.data.books_written : 0) : 0;
             int cities = (l != null && l.cities != null) ? l.cities.Count : 0;
             int bonus = Math.Min(28, books * 3) + Math.Min(12, cities * 2) + rec.ReformCount * 11;
+            bonus += CK3ScriptWorkshop.LiteracyBonus(rec.LanguageId);
             return Mathf.Clamp(baseLit + bonus, 15, 98);
         }
 

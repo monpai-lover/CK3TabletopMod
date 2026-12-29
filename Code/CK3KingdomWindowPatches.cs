@@ -410,6 +410,7 @@ namespace CK3TabletopMod
                         TabletopControlUI.Instance.ShowToast(pm);
                     RefreshInjectedPanels(win, k, info, forceRebuild: true);
                 });
+            CK3MetaWideWindowPatches.RealmLinks(hdr, k);
             string buffSum = CK3WanguoMetaSystem.GetRealmCulturalBuffSummaryZh(k);
             if (!string.IsNullOrEmpty(buffSum))
             {

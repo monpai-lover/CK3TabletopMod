@@ -144,6 +144,7 @@ namespace CK3TabletopMod
                     k.getPopulationPeople(), vassals.Count, (k.hasKing() && k.king != null) ? k.king.data.money : 0),
                 CK3DeJureNativeWindow.ColCream, "iconPopulation");
 
+            CK3MetaWideWindowPatches.RealmLinks(hdr, k);
             RectTransform hBtns = CK3DeJureNativeWindow.CreateHRow(hdr, 3f);
             CK3DeJureNativeWindow.CreateButton(hBtns, CK3InstitutionSystem.L("🎯 地图选国", "Pick Realm"), 0f, 16f, () =>
             {

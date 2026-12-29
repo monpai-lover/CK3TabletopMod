@@ -1,0 +1,156 @@
+#if CK3_RULE_TESTS
+using System;
+using System.Collections.Generic;
+using Ledger = CK3TabletopMod.CK3LanguageSchoolLedger;
+
+namespace CK3TabletopMod
+{
+    internal static class LanguageTests
+    {
+        internal static void Run()
+        {
+            Readings();
+            AnnualLessons();
+            RoleChanges();
+            EnrollmentLimits();
+            SaveSafety();
+        }
+
+        private static void Readings()
+        {
+            string[] order = { "SVO", "SOV", "SVO", "VSO", "SOV", "SOV", "SOV", "SVO" };
+            string[] translation = { "国王守护城池", "商人运送谷物", "使者携来书信" };
+            var distinct = new HashSet<string>();
+            for (int style = 0; style < order.Length; ++style)
+            {
+                Check.Equal(order[style], CK3LanguageExamples.Model(style).Order, "Grammar exemplar order");
+                for (int topic = 0; topic < translation.Length; ++topic)
+                {
+                    var sentence = CK3LanguageExamples.Get(style, topic);
+                    Check.True(distinct.Add(sentence.Text) && sentence.Roman.Length > 0 &&
+                        sentence.Text == string.Join(style == 0 || style == 4 || style == 7 ? "" : " ", sentence.Words),
+                        "Every example has a distinct reading in its own orthography");
+                    string chinese = "";
+                    foreach (char role in "SVO") chinese += sentence.Glosses[sentence.Order.IndexOf(role)];
+                    Check.True(translation[topic] == chinese && sentence.Translation == chinese,
+                        "Subject, verb and object retain their meanings when reordered");
+                }
+            }
+            Check.Equal("国王守护城池", CK3LanguageExamples.Get(-1, 99).Text, "Invalid selection falls back safely");
+        }
+
+        private static void AnnualLessons()
+        {
+            Check.Equal(8, Ledger.Rate(-5, -7, 0, 3, false, -1), "Distant unfamiliar syntax");
+            Check.Equal(10, Ledger.Rate(0, 0, 0, 2, false, 0), "Same word order across traditions");
+            Check.Equal(27, Ledger.Rate(int.MaxValue, int.MaxValue, 1, 1, true, 7), "Bounded aptitude, city and reader bonuses");
+            string reason;
+            var ledger = new Ledger();
+            Check.True(!ledger.Begin(1, 11, 2, 11, 10, false, false, out reason), "Not a foreign language");
+            Check.True(!ledger.Begin(1, 11, 1, 22, 10, false, false, out reason), "Cannot be one's own teacher");
+            Check.True(ledger.Begin(1, 11, 2, 22, 10, true, false, out reason), "Reciprocal lessons open");
+            Check.Equal(2, ledger.Lessons.Count, "Both people now learn");
+            Check.True(!ledger.Begin(3, 33, 1, 11, 10, true, false, out reason) && ledger.Current(3) == null,
+                "An occupied seat cannot start half a reciprocal pair");
+            Check.True(!ledger.Begin(1, 11, 3, 33, 10, false, false, out reason), "Only one active course per student");
+            Func<long, long> native = actor => actor * 11;
+            ledger.Advance(10, native, id => true, lesson => 20, null);
+            Ledger.Lesson a = ledger.Current(1);
+            Ledger.Lesson b = ledger.Current(2);
+            Check.Equal(0, a.Score, "No automatic credit on enrollment");
+            Check.True(ledger.Practice(a, 10, false) && !ledger.Practice(a, 10, true) && a.Score == 0,
+                "Wrong answer uses the year's attempt, no extra points");
+            Check.True(ledger.Practice(b, 10, true) && b.Score == Ledger.PracticeGain, "Independent exercise bonus");
+            Check.True(ledger.Sponsor(b, 10) && b.Score == 20, "Court support adds 15");
+            var saved = ledger.Encode();
+            ledger = Ledger.Decode(saved, 10);
+            Check.Equal(saved, ledger.Encode(), "Lossless proficiency, enrollment and cooldown save");
+            a = ledger.Current(1);
+            b = ledger.Current(2);
+            Check.True(!ledger.Practice(a, 10, true) && !ledger.Sponsor(b, 10), "Cooldowns survive reload");
+            ledger.Advance(12, native, id => true, lesson => 20, null);
+            ledger.Advance(12, native, id => true, lesson => 20, null);
+            Check.True(a.Score == 40 && b.Score == 60, "Skipped years and duplicate callbacks");
+            Check.True(ledger.Interpreters(11) == null && ledger.Interpreters(22)[0] == b,
+                "Only qualified students appear in the spoken-language index");
+            Check.True(ledger.Sponsor(a, 12) && ledger.Practice(a, 12, true) &&
+                ledger.Interpreters(11)[0] == a, "Exercise crosses the interpreter threshold immediately");
+            string label = "同文书契";
+            Check.True(Ledger.Communication(100, 60, ref label) == 100 && label == "同文书契",
+                "A stronger written channel stays intact");
+            Check.True(Ledger.Communication(40, 59, ref label) == 40 &&
+                Ledger.Communication(40, 60, ref label) == 60 && label == "通事传译", "Oral interpretation opens a new route");
+            Check.True(Ledger.Opinion(59) == 0 && Ledger.Opinion(60) == 3 &&
+                Ledger.Opinion(99) == 3 && Ledger.Opinion(100) == 6, "Diplomacy tiers");
+            ledger.Pause(b);
+            Check.True(!ledger.Practice(b, 13, true) && !ledger.Sponsor(b, 13), "No instant gains during a pause");
+            ledger.Advance(85, native, id => true, lesson => 20, null);
+            Check.True(a.Score == 100 && !a.Active && b.Score == 60, "Graduation frees a seat, pause keeps progress");
+            Check.True(!ledger.Begin(1, 11, 2, 22, 85, false, false, out reason), "No duplicate certificate");
+            Check.True(ledger.Begin(2, 22, 1, 11, 85, false, false, out reason), "Resumption preserves skill");
+            ledger.Advance(86, native, id => true, lesson => 20, null);
+            Check.Equal(80, b.Score, "No credit for the paused interval");
+            ledger.Advance(int.MaxValue, native, id => true, lesson => int.MaxValue, null);
+            Check.Equal(100, b.Score, "Large year jumps cannot overflow");
+        }
+
+        private static void RoleChanges()
+        {
+            string reason;
+            var ledger = new Ledger();
+            ledger.Begin(1, 10, 2, 20, 0, false, false, out reason);
+            var row = ledger.Current(1);
+            ledger.Advance(3, id => id * 10, id => true, r => 25, null);
+            ledger.Advance(4, id => id == 1 ? 10 : 0, id => true, r => 25, null);
+            Check.True(!row.Active && row.Score == 75, "Death of a tutor pauses training without erasing learning");
+            Check.True(ledger.Begin(1, 10, 3, 20, 4, false, false, out reason), "A new tutor can take over");
+            ledger.Advance(5, id => id == 1 ? 40 : 20, id => true, r => 10, null);
+            Check.True(row.Native == 40 && ledger.Interpreters(10) == null && ledger.Interpreters(40)[0] == row,
+                "Primary language changes migrate the interpreter index");
+            ledger.Advance(6, id => 0, id => true, r => 10, null);
+            Check.True(ledger.Lessons.Count == 0 && ledger.Interpreters(40) == null, "Deceased students no longer give bonuses");
+            ledger.Begin(1, 10, 3, 20, 6, false, false, out reason);
+            ledger.Advance(7, id => id == 1 ? 10 : 20, id => id != 20, r => 10, null);
+            Check.Equal(0, ledger.Lessons.Count, "No lessons in a vanished language");
+            ledger.Begin(1, 10, 3, 20, 7, false, false, out reason);
+            ledger.Sponsor(ledger.Current(1), 7);
+            ledger.Pause(ledger.Current(1));
+            ledger.Begin(1, 10, 5, 30, 7, false, false, out reason);
+            Check.True(!ledger.Sponsor(ledger.Current(1), 7), "Changing subject does not reset a person's grant");
+        }
+
+        private static void EnrollmentLimits()
+        {
+            var ledger = new Ledger();
+            string message;
+            ledger.Begin(1, 10, 2, 20, 1, true, true, out message);
+            ledger = Ledger.Decode(ledger.Encode(), 1);
+            Check.True(!ledger.Begin(3, 10, 4, 20, 1, true, true, out message), "At most one local pair per year");
+            for (int i = 2; i <= Ledger.LocalLimit / 2; ++i)
+                ledger.Begin(i * 2 - 1, 10, i * 2, 20, i, true, true, out message);
+            Check.True(ledger.Lessons.Count == Ledger.LocalLimit && !ledger.HasLocalPlaces(), "Local exchanges remain bounded");
+            Check.True(ledger.Begin(1001, 10, 1002, 20, 100, false, false, out message), "Manual places are reserved");
+            for (int i = ledger.Lessons.Count; i < Ledger.Capacity - 1; ++i)
+                ledger.Begin(2000 + i, 10, 1002, 20, 100, false, false, out message);
+            Check.True(!ledger.Begin(5001, 10, 5002, 20, 100, true, false, out message), "Last seat cannot fit a pair");
+            Check.True(ledger.Begin(5001, 10, 5002, 20, 100, false, false, out message), "Last seat fits one person");
+            Check.Equal(Ledger.Capacity, Ledger.Decode(ledger.Encode(), 100).Lessons.Count, "Full ledger round-trips");
+        }
+
+        private static void SaveSafety()
+        {
+            var ledger = Ledger.Decode("999\n1|10|20|2|0|999|0|0|0\nnot a number\n1|10|20|2|105|3|0|0|0\n" +
+                "1|10|20|2|62|3|0|0|0\n1|10|20|2|62|3|0|0|0\n1|10|30|3|11|3|0|0|0", 8);
+            Check.True(ledger.LastExchangeYear == -1 && ledger.Lessons.Count == 2 &&
+                ledger.Current(1).Score == 62 && !ledger.Find(1, 30).Active,
+                "Corrupt, duplicate and future records cannot poison the remaining world data");
+            Check.Equal(0, Ledger.Decode(null, 1).Lessons.Count, "Existing saves need no migration");
+            Check.Equal(0, Ledger.Decode(new string('x', 70000), 1).Lessons.Count, "Reject oversized payloads");
+            string message;
+            var large = new Ledger();
+            large.Begin(long.MaxValue, long.MaxValue - 1, long.MaxValue - 2, long.MaxValue - 3, 1, false, false, out message);
+            Check.Equal(large.Encode(), Ledger.Decode(large.Encode(), 1).Encode(), "Actor and language ids use 64 bits");
+        }
+    }
+}
+#endif

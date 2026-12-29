@@ -15,7 +15,7 @@ namespace CK3TabletopMod
     ///   4. LanguageWindow -> 《萬國沙盤》语言宽窗（语系/文字体系[可一键文字改革]/通用语排名 + 同文亲属互懂 + 使用国 + 演化史）
     /// Preserves authentic WorldBox ScrollWindow stone borders, Main Banner, NameInput, MottoInput, and all secondary tabs!
     /// </summary>
-    public static class CK3MetaWideWindowPatches
+    public static partial class CK3MetaWideWindowPatches
     {
         private const string MetaRootName = "ck3_wanguo_meta_root";
         private const float DefaultDeltaW = 160f;
@@ -449,6 +449,7 @@ namespace CK3TabletopMod
             }
             if (preserveScroll && sw != null && sw.scrollRect != null)
             {
+                sw.scrollRect.StopMovement();
                 sw.scrollRect.verticalNormalizedPosition = Mathf.Clamp01(savedScrollPos);
             }
         }
@@ -711,11 +712,24 @@ namespace CK3TabletopMod
 
         private static void RenderCultureWideWindow(CultureWindow win, ScrollWindow sw, Culture culture, bool preserveScroll)
         {
+            if (win == null || sw == null || culture == null || !culture.isAlive() ||
+                culture.isRekt() || SelectedMetas.selected_culture != culture) return;
             float savedScroll = (sw != null && sw.scrollRect != null) ? sw.scrollRect.verticalNormalizedPosition : 1f;
             RectTransform root = PrepareMetaRoot(sw);
             if (root == null) return;
 
             WanguoCultureRecord rec = CK3WanguoMetaSystem.GetOrCreateCulture(culture);
+            if (rec != null)
+            {
+                UnityAction refresh = () => RenderCultureWideWindow(win, sw, culture, true);
+                Page tab = Tabs(root, sw, culture.id, Page.Exchange, refresh);
+                if (tab != Page.Overview)
+                {
+                    CK3CultureExchange.Build(root, culture, rec, refresh);
+                    FinalizeMetaLayout(sw, root, preserveScroll, savedScroll);
+                    return;
+                }
+            }
             int style = rec != null ? rec.NamingStyle : CK3DynastySystem.GetOrAssignCultureNamingStyle(culture, null);
             Color sphereCol = (Color)CK3DynastySystem.GetCultureSphereColor(style);
             Color ethCol = (Color)CK3DynastySystem.GetEthnicityColor(culture.id, style);
@@ -1197,11 +1211,27 @@ namespace CK3TabletopMod
 
         private static void RenderLanguageWideWindow(LanguageWindow win, ScrollWindow sw, Language language, bool preserveScroll)
         {
+            if (win == null || sw == null || language == null || !language.isAlive() ||
+                language.isRekt() || SelectedMetas.selected_language != language) return;
             float savedScroll = (sw != null && sw.scrollRect != null) ? sw.scrollRect.verticalNormalizedPosition : 1f;
             RectTransform root = PrepareMetaRoot(sw);
             if (root == null) return;
 
             WanguoLanguageRecord rec = CK3WanguoMetaSystem.GetOrCreateLanguage(language);
+            if (rec != null)
+            {
+                UnityAction refresh = () => RenderLanguageWideWindow(win, sw, language, true);
+                Page tab = Tabs(root, sw, language.id, Page.Speech, refresh);
+                if (tab != Page.Overview)
+                {
+                    if (tab == Page.Writing)
+                        CK3ScriptWorkshop.Build(root, language, rec, refresh);
+                    else
+                        CK3LanguageSchool.Build(root, language, rec, refresh);
+                    FinalizeMetaLayout(sw, root, preserveScroll, savedScroll);
+                    return;
+                }
+            }
             int popCount = language.units != null ? language.units.Count : 0;
             int cityCount = language.cities != null ? language.cities.Count : 0;
             int bookCount = language.books != null ? language.books.count() : 0;
@@ -1301,14 +1331,15 @@ namespace CK3TabletopMod
             // Section 2: 同文圈与亲属语言互懂卡
             List<KinLanguageInfo> kinList = CK3WanguoMetaSystem.GetKinLanguages(language);
             CK3DeJureNativeWindow.CreateFlankedSectionTitle(root,
-                string.Format("同文圈与亲属语言互懂 ({0})", kinList != null ? kinList.Count : 0), "iconLanguage");
+                string.Format("文书与口译 · 沟通能力 ({0})", kinList != null ? kinList.Count : 0), "iconLanguage");
             RectTransform kinBox = CK3DeJureNativeWindow.CreateNativeBox(root, 4, 2);
             if (kinList == null || kinList.Count == 0)
             {
-                CK3DeJureNativeWindow.CreateText(kinBox, "暂无同文或同语系亲属语言，本语自成一脉。", 7, CK3DeJureNativeWindow.ColMuted, TextAnchor.MiddleLeft);
+                CK3DeJureNativeWindow.CreateText(kinBox, "尚无通用文字、亲属语或通事。可在译馆安排师生互学。", 7, CK3DeJureNativeWindow.ColMuted, TextAnchor.MiddleLeft);
             }
             else
             {
+                CK3FolioUI.Body(kinBox, "取书面沟通和通事口译中较高的一项。个人熟练度见译馆。", CK3WanguoTheme.ColMuted, 7);
                 int lim = Math.Min(kinList.Count, 8);
                 for (int i = 0; i < lim; i++)
                 {

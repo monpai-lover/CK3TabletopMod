@@ -69,7 +69,7 @@ namespace CK3TabletopMod
     /// native LoyaltyLibrary factors, custom map modes and .wbox persistence.
     /// Everything runs on a 1.5s slow tick + low-frequency events; NanoObject.name is NEVER modified (display-layer composition only).
     /// </summary>
-    public static class CK3InstitutionSystem
+    public static partial class CK3InstitutionSystem
     {
         public const int TierBarony = 0;        // legacy alias
         public const int TierCounty = 0;
@@ -235,7 +235,7 @@ namespace CK3TabletopMod
         private static readonly HashSet<int> CountyHasCityScratch = new HashSet<int>();
         private static readonly Dictionary<int, City> PrimaryByCountyScratch = new Dictionary<int, City>(128);
 
-        // SlowTick pause-skip, naming-gate & 6-stage staggered yearly state machine
+        // SlowTick pause-skip, naming-gate & staggered yearly state machine
         private static bool _slowTickDirty = true;
         private static bool _hasCompletedInitialSlowTick;
         private static int _lastSlowTickStateVersion = -1;
@@ -244,6 +244,7 @@ namespace CK3TabletopMod
         private static int _lastNamingCityCount = -1;
         private static int _lastNamingCultureCount = -1;
         private static int _lastNamingYear = -1;
+        private const int LastYearlyStage = 10;
         private static int _pendingYearlyStage;
         private static int _pendingYearlyDelta;
 
@@ -332,6 +333,10 @@ namespace CK3TabletopMod
             CK3KingdomArchive.OnWorldCleared();
             CK3DynastySystem.OnWorldCleared();
             CK3WanguoMetaSystem.OnWorldCleared();
+            CK3MetaWideWindowPatches.ClearFolios();
+            CK3ScriptWorkshop.OnWorldCleared();
+            CK3LanguageSchool.OnWorldCleared();
+            CK3CultureExchange.OnWorldCleared();
             CK3NationalFlagSystem.OnWorldCleared();
             CK3PixelPortraitHelper.ClearCache();
             StateVersion++;
@@ -376,6 +381,10 @@ namespace CK3TabletopMod
 
             _ready = _zoneDuchy != null && Duchies.Count > 0;
             CK3DynastySystem.OnWorldReadySync();
+            CK3CourtDramaSystem.EnsureLoaded();
+            CK3ScriptWorkshop.EnsureLoaded();
+            CK3LanguageSchool.EnsureLoaded();
+            CK3CultureExchange.EnsureLoaded();
             CK3WanguoMetaSystem.OnWorldReadySync();
             CK3NationalFlagSystem.EnsureLoaded();
             SmoothAsciiDeJureNamesOnLoad();
@@ -482,6 +491,9 @@ namespace CK3TabletopMod
                 CK3DynastySystem.FlushToMapStats();
                 CK3WanguoMetaSystem.FlushToMapStats();
                 CK3NationalFlagSystem.FlushToMapStats();
+                CK3ScriptWorkshop.FlushToMapStats();
+                CK3LanguageSchool.FlushToMapStats();
+                CK3CultureExchange.FlushToMapStats();
 
                 // RLE zone map -> base64 (4 bytes per run)
                 List<byte> bytes = new List<byte>(8192);
@@ -3419,7 +3431,7 @@ namespace CK3TabletopMod
                 SyncAllCityNamesWithCounties();
             }
 
-            // 5. Yearly de jure drift & staggered 6-frame yearly subsystem ticks (eliminates 100-300ms annual spikes!)
+            // 5. Yearly de jure drift & staggered yearly subsystem ticks
             int year = curYear;
             int dy = 0;
             if (_lastYear < 0) _lastYear = year;
@@ -3459,8 +3471,8 @@ namespace CK3TabletopMod
         }
 
         /// <summary>
-        /// Executes 1 of 6 staggered yearly stages per frame from CK3InstitutionRuntime.Update(),
-        /// smoothing the 12 annual simulation &amp; snapshot tasks across 6 frames with zero stutter spikes.
+        /// Run one stage per frame. A publication can help a pupil who then
+        /// interprets on this year's trade routes. Refresh the visible folio last.
         /// </summary>
         public static void StepPendingYearlyStage()
         {
@@ -3512,6 +3524,18 @@ namespace CK3TabletopMod
                         CK3MapReplaySystem.CaptureSnapshotNow(false);
                         CK3NationWikiSystem.SnapshotActiveWars();
                         break;
+                    case 7:
+                        CK3ScriptWorkshop.YearlyTick(_lastYear);
+                        break;
+                    case 8:
+                        CK3LanguageSchool.YearlyTick(_lastYear);
+                        break;
+                    case 9:
+                        CK3CultureExchange.YearlyTick(_lastYear);
+                        break;
+                    case LastYearlyStage:
+                        CK3MetaWideWindowPatches.RefreshOpenFolio();
+                        break;
                 }
             }
             catch (Exception ex)
@@ -3519,7 +3543,7 @@ namespace CK3TabletopMod
                 Debug.LogWarning("[CK3TabletopMod] Yearly stage " + stage + " warning: " + ex.Message);
             }
 
-            if (stage >= 6)
+            if (stage >= LastYearlyStage)
             {
                 _pendingYearlyStage = _pendingYearlyDelta > 0 ? 1 : 0;
             }
@@ -4878,7 +4902,7 @@ namespace CK3TabletopMod
     }
 
     /// <summary>
-    /// Runtime host: world init, 2.5s slow tick, 6-frame staggered yearly execution and native hook registration.
+    /// Runtime host: world init, 2.5s slow tick, staggered yearly execution and native hook registration.
     /// </summary>
     public class CK3InstitutionRuntime : MonoBehaviour
     {
@@ -4921,7 +4945,7 @@ namespace CK3TabletopMod
                 CK3MapReplaySystem.UpdateReplayTick(Time.unscaledDeltaTime);
             }
 
-            // Advance at most 1 staggered yearly stage per frame (6 frames total per year)
+            // Advance at most 1 staggered yearly stage per frame
             CK3InstitutionSystem.StepPendingYearlyStage();
 
             _timer += Time.unscaledDeltaTime;

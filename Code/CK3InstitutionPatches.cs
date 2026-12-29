@@ -576,6 +576,20 @@ namespace CK3TabletopMod
                     Actor a = SelectedUnit.unit;
                     if (a == null || a.isRekt()) return;
 
+                    if (a.isAlive() && a.isAdult() && a.language != null && a.language.isAlive())
+                    {
+                        KeyValueField study = __instance.showStatRow(CK3InstitutionSystem.L("译馆 · 择师", "Language school"),
+                            CK3LanguageSchool.LearnerSummary(a) + " ▸", null, MetaType.None, -1L, false, "iconLanguage", null, null, false);
+                        if (study != null)
+                        {
+                            study.on_click_value = () =>
+                            {
+                                if (SelectedUnit.unit == a && CK3LanguageSchool.SelectLearner(a))
+                                    CK3MetaWideWindowPatches.OpenLanguage(a.language, false);
+                            };
+                        }
+                    }
+
                     if (a.isKing() && a.kingdom != null)
                     {
                         KingdomInstitution info = CK3InstitutionSystem.GetInfo(a.kingdom);
