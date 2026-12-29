@@ -653,9 +653,8 @@ namespace CK3TabletopMod
                         else
                         {
                             // Independent split -> bury mutual claims & rivalry via CK3PersonalDiplomacySystem!
-                            string unusedMsg;
-                            CK3PersonalDiplomacySystem.TryFabricateClaimOnTarget(child, pKingdom, out unusedMsg);
-                            CK3PersonalDiplomacySystem.TryFabricateClaimOnTarget(pKingdom, child, out unusedMsg);
+                            CK3PersonalDiplomacySystem.GrantPartitionClaim(child, pKingdom);
+                            CK3PersonalDiplomacySystem.GrantPartitionClaim(pKingdom, child);
                             CK3PersonalDiplomacySystem.AddDirectOpinionBonus(pKingdom, child, -25);
                             CK3InstitutionSystem.LogPartitionSplit(parentName, child.name, heirName);
                             string splitMsg = string.Format("依「{0}」次嗣 {1} 携 {2} 独立裂土，互埋宣称！", lawName, heirName, child.name);

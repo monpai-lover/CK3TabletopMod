@@ -248,9 +248,10 @@ namespace CK3TabletopMod
 
             // T2: Fabricate 30y Claim / Annual Tribute (Chanyuan) / Subsidize Vassal
             RectTransform r4 = CK3DeJureNativeWindow.CreateHRow(actBox, 3f);
+            Actor claimSigner = CK3CourtAuthority.Ruler(ka);
             CK3DeJureNativeWindow.CreateButton(r4, CK3InstitutionSystem.L("📜 造宣称(-35金)", "Claim(-35g)"), 0f, 16f, () =>
             {
-                string m; CK3PersonalDiplomacySystem.TryFabricateClaimOnTarget(ka, kb, out m);
+                string m; CK3PersonalDiplomacySystem.TryFabricateClaimOnTarget(ka, kb, claimSigner, out m);
                 Toast(m); RebuildContent(false);
             }, flexibleWidth: true);
             bool hasTribute = CK3TributarySystem.HasAnnualTributeBetween(ka, kb);

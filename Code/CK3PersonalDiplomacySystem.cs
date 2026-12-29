@@ -61,6 +61,7 @@ namespace CK3TabletopMod
     {
         private const string MapStatsKey = "ck3_personal_diplo";
         private const string ClaimsMapStatsKey = "ck3_claims_fab";
+        private const string ClaimWaitKey = "ck3_claim_wait";
 
         public const int CbConquest = 0;
         public const int CbDeJureClaim = 1;
@@ -135,6 +136,18 @@ namespace CK3TabletopMod
                 }
             }
 
+            // A survey can retire the only claim while the chancery is still
+            // busy. Keep that short wait independent of the legal document.
+            _loadedData.get(ClaimWaitKey, out string waiting, string.Empty);
+            if (!string.IsNullOrEmpty(waiting))
+            {
+                foreach (string row in waiting.Split(';'))
+                {
+                    string[] fields = row.Split(',');
+                    if (fields.Length == 2 && long.TryParse(fields[0], out long id) && id > 0 &&
+                        int.TryParse(fields[1], out int issued)) LastFabricateYearByKingdom[id] = issued;
+                }
+            }
             string cRaw;
             World.world.map_stats.custom_data.get(ClaimsMapStatsKey, out cRaw, string.Empty);
             if (!string.IsNullOrEmpty(cRaw))
@@ -243,6 +256,15 @@ namespace CK3TabletopMod
                 World.world.map_stats.custom_data.set(MapStatsKey, sb.ToString());
             }
 
+            int year = Date.getCurrentYear();
+            var wait = new StringBuilder();
+            foreach (var issued in LastFabricateYearByKingdom)
+            {
+                if (issued.Value > year || (long)year - issued.Value >= FabricateClaimCooldownYears) continue;
+                if (wait.Length > 0) wait.Append(';');
+                wait.Append(issued.Key).Append(',').Append(issued.Value);
+            }
+            _loadedData.set(ClaimWaitKey, wait.ToString());
             if (FabricatedClaims.Count == 0)
             {
                 World.world.map_stats.custom_data.set(ClaimsMapStatsKey, string.Empty);
@@ -882,6 +904,23 @@ namespace CK3TabletopMod
 
         public static bool TryFabricateClaimOnTarget(Kingdom claimant, Kingdom target, out string msg)
         {
+            return TryFabricateClaimOnTarget(claimant, target, CK3CourtAuthority.Ruler(claimant), out msg);
+        }
+
+        internal static bool TryFabricateClaimOnTarget(Kingdom claimant, Kingdom target, Actor signer, out string msg)
+        {
+            return FileClaim(claimant, target, signer, false, out msg);
+        }
+
+        // An independent partition creates rival succession rights. It is not
+        // an instruction from the player to commission two paid documents.
+        internal static void GrantPartitionClaim(Kingdom claimant, Kingdom target)
+        {
+            FileClaim(claimant, target, null, true, out _);
+        }
+
+        private static bool FileClaim(Kingdom claimant, Kingdom target, Actor ruler, bool inherited, out string msg)
+        {
             msg = string.Empty;
             if (claimant == null || target == null || claimant == target || !claimant.isAlive() || !target.isAlive())
             {
@@ -905,8 +944,18 @@ namespace CK3TabletopMod
                 return false;
             }
 
-            Actor ruler = GetRulerOf(claimant);
-            if (ruler != null && ruler.money < FabricateClaimCostGold)
+            bool Signed()
+            {
+                return !SmoothLoader.isLoading() && !CK3MapReplaySystem.IsReplaying &&
+                    CK3CourtAuthority.Live(target) && ruler != null && CK3CourtAuthority.Ruler(claimant) == ruler &&
+                    CK3CourtAuthority.CanSign(claimant, ruler);
+            }
+            if (!inherited && !Signed())
+            {
+                msg = CK3InstitutionSystem.L("请由本国在位君主签发宣称。", "The current ruler must sign the claim.");
+                return false;
+            }
+            if (!inherited && ruler.money < FabricateClaimCostGold)
             {
                 msg = string.Format(CK3InstitutionSystem.L("君主私库不足（制造宣称需 {0} 金，现有 {1} 金）。", "Need {0}g to fabricate claim (have {1}g)."), FabricateClaimCostGold, ruler.money);
                 return false;
@@ -916,6 +965,7 @@ namespace CK3TabletopMod
             int bestTier = -1;
             int bestIdx = -1;
             string bestTitleName = string.Empty;
+            City seat = null;
             float bestDistSq = float.MaxValue;
             Vector2 myRef = (claimant.capital != null && claimant.capital.isAlive()) ? claimant.capital.city_center : Vector2.zero;
             bool hasMyRef = claimant.capital != null && claimant.capital.isAlive();
@@ -963,6 +1013,7 @@ namespace CK3TabletopMod
                     bestDistSq = distSq;
                     bestTier = candTier;
                     bestIdx = candIdx;
+                    seat = tc;
                     DeJureTitle dt = CK3InstitutionSystem.GetDeJureTitle(candTier, candIdx);
                     bestTitleName = (dt != null && dt.Named) ? dt.Display : (tc.name + CK3InstitutionSystem.L("法理领", " Territory"));
                 }
@@ -974,10 +1025,7 @@ namespace CK3TabletopMod
                 return false;
             }
 
-            if (ruler != null) ruler.addLoot(-FabricateClaimCostGold);
-            LastFabricateYearByKingdom[claimant.id] = curYear;
-
-            FabricatedClaims.Add(new FabricatedClaimRecord
+            var document = new FabricatedClaimRecord
             {
                 ClaimantKingdomId = claimant.id,
                 TitleTier = bestTier,
@@ -985,13 +1033,41 @@ namespace CK3TabletopMod
                 TitleName = bestTitleName,
                 StartYear = curYear,
                 EndYear = curYear + FabricateClaimYears
-            });
+            };
+            if (!inherited)
+            {
+                MapStats map = _loadedMap;
+                SaveCustomData data = _loadedData;
+                bool lord = CK3LordPlaySystem.IsActive;
+                long targetId = target.id;
+                DeJureTitle title = CK3InstitutionSystem.GetDeJureTitle(bestTier, bestIdx);
+                if (!CK3CourtFunds.Settle(ruler, -FabricateClaimCostGold, () =>
+                {
+                    if (!Signed() || lord != CK3LordPlaySystem.IsActive || map == null ||
+                        !ReferenceEquals(map, World.world.map_stats) || !ReferenceEquals(data, map.custom_data) ||
+                        !ReferenceEquals(_loadedMap, map) || !ReferenceEquals(_loadedData, data) ||
+                        Date.getCurrentYear() != curYear || claimant.id != document.ClaimantKingdomId ||
+                        target.id != targetId || seat == null || !seat.isAlive() || seat.kingdom != target ||
+                        title == null || title.HolderId == claimant.id ||
+                        title != CK3InstitutionSystem.GetDeJureTitle(bestTier, bestIdx)) return false;
+                    CK3InstitutionSystem.GetCityDeJure(seat, out int duchy, out int kingdom, out _);
+                    return (bestTier == CK3InstitutionSystem.TierDuchy ? duchy : kingdom) == bestIdx &&
+                        !AlreadyClaimsTitle(claimant.id, bestTier, bestIdx, curYear);
+                }))
+                {
+                    msg = CK3InstitutionSystem.L("未能结算，请重新核对宣称与私库。", "Recheck the claim and treasury. No charge.");
+                    return false;
+                }
+            }
+            LastFabricateYearByKingdom[claimant.id] = curYear;
+            FabricatedClaims.Add(document);
 
             // Target slightly dislikes claim fabrication
             AddDirectOpinionBonus(claimant, target, -12);
             FlushToMapStats();
             CK3InstitutionSystem.NotifyExternalStateChanged();
 
+            if (inherited) return true;
             if (CK3LordPlaySystem.IsActive && CK3LordPlaySystem.GetPlayerKingdom() == claimant)
             {
                 CK3LordPlaySystem.ApplyVassalActionDelta(15, 3,

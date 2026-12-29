@@ -3224,7 +3224,8 @@ namespace CK3TabletopMod
             }, flexW: 1f);
 
             RectTransform r2 = CreateHRow(actBox, 5f);
-            CreateBtn(r2, "制造宣称(35金)", 0f, 26f, false, false, () => { string m; CK3PersonalDiplomacySystem.TryFabricateClaimOnTarget(ka, kb, out m); ShowToast(m); RebuildModal(); }, flexW: 1f);
+            Actor claimSigner = CK3CourtAuthority.Ruler(ka);
+            CreateBtn(r2, "制造宣称(35金)", 0f, 26f, false, false, () => { string m; CK3PersonalDiplomacySystem.TryFabricateClaimOnTarget(ka, kb, claimSigner, out m); ShowToast(m); RebuildModal(); }, flexW: 1f);
             CreateBtn(r2, "下达战书", 0f, 26f, false, true, () => { string m; CK3WarSystem.TrySendWarUltimatum(ka, kb, CK3PersonalDiplomacySystem.CbDeJureClaim, out m); ShowToast(m); RebuildModal(); }, flexW: 1f);
             CreateBtn(r2, "直接宣战", 0f, 26f, false, true, () => { string m; CK3PersonalDiplomacySystem.TryDeclareWarWithCB(ka, kb, CK3PersonalDiplomacySystem.CbConquest, out m); ShowToast(m); RebuildModal(); }, flexW: 1f);
             CreateBtn(r2, "公开谴责", 0f, 26f, false, false, () => { string m; CK3PersonalDiplomacySystem.TryDenounce(ka, kb, out m); ShowToast(m); RebuildModal(); }, flexW: 1f);
