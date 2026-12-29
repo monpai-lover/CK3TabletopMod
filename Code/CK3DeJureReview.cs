@@ -316,6 +316,9 @@ namespace CK3TabletopMod
             {
                 UI.Body(notes, L("新旧同级领地重叠均过半，延续原名和头衔沿革。手定本名和各文化称呼按重叠面积优先迁移。",
                     "History continues where both territories overlap by more than half. Custom names take priority."));
+                if (plan.ClaimsKept + plan.ClaimsLost > 0)
+                    UI.Body(notes, L("三十年宣称   ·   延续 ", "30-year claims   ·   Kept ") + plan.ClaimsKept +
+                        L("   失效 ", "   Expire ") + plan.ClaimsLost, plan.ClaimsLost > 0 ? Lost : UI.Culture);
                 if (survey.BeforeLocks > 0)
                 {
                     int lost = survey.LostNames.Count;

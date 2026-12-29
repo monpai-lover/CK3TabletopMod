@@ -84,7 +84,8 @@ namespace CK3TabletopMod
         private static readonly Dictionary<string, PersonalRelationRecord> Relations = new Dictionary<string, PersonalRelationRecord>(64);
         private static readonly List<FabricatedClaimRecord> FabricatedClaims = new List<FabricatedClaimRecord>(32);
         private static readonly Dictionary<long, int> LastFabricateYearByKingdom = new Dictionary<long, int>(16);
-        private static bool _loaded;
+        private static MapStats _loadedMap;
+        private static SaveCustomData _loadedData;
 
         private static string PairKey(long a, long b)
         {
@@ -96,16 +97,19 @@ namespace CK3TabletopMod
             Relations.Clear();
             FabricatedClaims.Clear();
             LastFabricateYearByKingdom.Clear();
-            _loaded = false;
+            _loadedMap = null;
+            _loadedData = null;
         }
 
         public static void EnsureLoaded()
         {
-            if (_loaded) return;
-            _loaded = true;
-            Relations.Clear();
-            FabricatedClaims.Clear();
-            if (World.world == null || World.world.map_stats == null || World.world.map_stats.custom_data == null) return;
+            MapStats map = World.world?.map_stats;
+            if (map != null && ReferenceEquals(map, _loadedMap) && ReferenceEquals(map.custom_data, _loadedData)) return;
+            OnWorldCleared();
+            if (map == null) return;
+            _loadedMap = map;
+            _loadedData = map.custom_data;
+            if (_loadedData == null) return;
             string raw;
             World.world.map_stats.custom_data.get(MapStatsKey, out raw, string.Empty);
             if (!string.IsNullOrEmpty(raw))
@@ -149,8 +153,18 @@ namespace CK3TabletopMod
                         int.TryParse(f[3], out sy) &&
                         int.TryParse(f[4], out ey))
                     {
-                        DeJureTitle dt = CK3InstitutionSystem.GetDeJureTitle(tier, idx);
-                        string nm = (dt != null && dt.Named) ? dt.Display : (f.Length >= 6 ? f[5] : ("#" + idx));
+                        if (cid <= 0 || idx < 0 || ey <= sy ||
+                            (tier != CK3InstitutionSystem.TierDuchy && tier != CK3InstitutionSystem.TierKingdom)) continue;
+                        // The document records the name at issue, even if a later
+                        // culture, ruler or survey changes the local spelling.
+                        string nm = f.Length >= 6 ? f[5] : string.Empty;
+                        if (string.IsNullOrEmpty(nm))
+                        {
+                            DeJureTitle dt = CK3InstitutionSystem.GetDeJureTitle(tier, idx);
+                            nm = dt != null && dt.Named ? dt.Display : "#" + idx;
+                        }
+                        if (!LastFabricateYearByKingdom.TryGetValue(cid, out int latest) || sy > latest)
+                            LastFabricateYearByKingdom[cid] = sy;
                         FabricatedClaims.Add(new FabricatedClaimRecord
                         {
                             ClaimantKingdomId = cid,
@@ -165,10 +179,42 @@ namespace CK3TabletopMod
             }
         }
 
+        internal static void ForecastClaims(CK3DeJureContinuity matches, int year, out int kept, out int lost)
+        {
+            EnsureLoaded();
+            kept = lost = 0;
+            foreach (FabricatedClaimRecord claim in FabricatedClaims)
+            {
+                if (year < claim.StartYear || year >= claim.EndYear) continue;
+                if (matches.NewIndex(claim.TitleTier, claim.TitleIndex) < 0) lost++;
+                else kept++;
+            }
+        }
+
+        // Called only on confirmed surveys, while the previous register is
+        // still addressable. Title indices and name continuity are independent.
+        internal static void RebindClaims(CK3DeJureContinuity matches)
+        {
+            if (matches == null) return;
+            EnsureLoaded();
+            if (FabricatedClaims.Count == 0) return;
+            for (int i = FabricatedClaims.Count - 1; i >= 0; i--)
+            {
+                FabricatedClaimRecord claim = FabricatedClaims[i];
+                int replacement = matches.NewIndex(claim.TitleTier, claim.TitleIndex);
+                if (replacement < 0) FabricatedClaims.RemoveAt(i);
+                else claim.TitleIndex = replacement;
+            }
+            FlushToMapStats();
+        }
+
         public static void FlushToMapStats()
         {
-            if (World.world == null || World.world.map_stats == null) return;
-            if (World.world.map_stats.custom_data == null) World.world.map_stats.custom_data = new SaveCustomData();
+            // A save can precede the first diplomacy lookup after loading.
+            // Leave the untouched ledger intact, including a replacement save on the same map.
+            if (_loadedMap == null || !ReferenceEquals(World.world?.map_stats, _loadedMap) ||
+                !ReferenceEquals(_loadedMap.custom_data, _loadedData)) return;
+            if (_loadedData == null) _loadedData = _loadedMap.custom_data = new SaveCustomData();
             if (Relations.Count == 0)
             {
                 World.world.map_stats.custom_data.set(MapStatsKey, string.Empty);
@@ -809,7 +855,7 @@ namespace CK3TabletopMod
             for (int i = 0; i < FabricatedClaims.Count; i++)
             {
                 FabricatedClaimRecord r = FabricatedClaims[i];
-                if (r != null && r.ClaimantKingdomId == claimant.id && r.EndYear > curYear)
+                if (r != null && r.ClaimantKingdomId == claimant.id && r.StartYear <= curYear && r.EndYear > curYear)
                     list.Add(r);
             }
             return list;
@@ -827,7 +873,7 @@ namespace CK3TabletopMod
             for (int i = 0; i < FabricatedClaims.Count; i++)
             {
                 FabricatedClaimRecord r = FabricatedClaims[i];
-                if (r == null || r.ClaimantKingdomId != claimant.id || r.EndYear <= curYear) continue;
+                if (r == null || r.ClaimantKingdomId != claimant.id || r.StartYear > curYear || r.EndYear <= curYear) continue;
                 if (r.TitleTier == CK3InstitutionSystem.TierDuchy && r.TitleIndex == di && di >= 0) return true;
                 if (r.TitleTier == CK3InstitutionSystem.TierKingdom && r.TitleIndex == ki && ki >= 0) return true;
             }
@@ -851,7 +897,8 @@ namespace CK3TabletopMod
             EnsureLoaded();
             int curYear = Date.getCurrentYear();
             int lastY;
-            if (LastFabricateYearByKingdom.TryGetValue(claimant.id, out lastY) && (curYear - lastY) < FabricateClaimCooldownYears)
+            if (LastFabricateYearByKingdom.TryGetValue(claimant.id, out lastY) && lastY <= curYear &&
+                (long)curYear - lastY < FabricateClaimCooldownYears)
             {
                 int left = FabricateClaimCooldownYears - (curYear - lastY);
                 msg = string.Format(CK3InstitutionSystem.L("外交官正在整理案卷（冷却剩余 {0} 年）。", "Diplomats on cooldown ({0}y left)."), left);
@@ -964,7 +1011,8 @@ namespace CK3TabletopMod
             for (int i = 0; i < FabricatedClaims.Count; i++)
             {
                 FabricatedClaimRecord r = FabricatedClaims[i];
-                if (r != null && r.ClaimantKingdomId == claimantId && r.TitleTier == tier && r.TitleIndex == idx && r.EndYear > curYear)
+                if (r != null && r.ClaimantKingdomId == claimantId && r.TitleTier == tier && r.TitleIndex == idx &&
+                    r.StartYear <= curYear && r.EndYear > curYear)
                     return true;
             }
             return false;

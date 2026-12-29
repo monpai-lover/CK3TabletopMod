@@ -10,6 +10,7 @@ namespace CK3TabletopMod
             private readonly ushort[] source = _zoneCounty;
             internal readonly int Year = Date.getCurrentYear();
             internal readonly bool LowerOnly;
+            internal readonly int ClaimsKept, ClaimsLost;
             internal readonly CK3DeJureForecast Forecast;
             internal readonly CK3DeJureRegister Proposed;
             internal readonly CK3DeJureContinuity Matches;
@@ -19,6 +20,7 @@ namespace CK3TabletopMod
                 Proposed = proposed;
                 LowerOnly = lowerOnly;
                 Matches = CK3DeJureContinuity.Match(old, proposed);
+                CK3PersonalDiplomacySystem.ForecastClaims(Matches, Year, out ClaimsKept, out ClaimsLost);
                 // A county's successor can exclude the actual historical seat.
                 // Resolve its geographic name on the detached preview as well.
                 var sites = ReadHistoricalSites();
@@ -68,11 +70,12 @@ namespace CK3TabletopMod
             // against the actual new survey and commit only its current state.
             LandSurvey fresh = SurveyMap(out message, shown.LowerOnly);
             if (fresh == null) return false;
-            if (shown.Year != fresh.Year || !shown.Forecast.SameManualNames(fresh.Forecast)
+            if (shown.Year != fresh.Year || shown.ClaimsKept != fresh.ClaimsKept || shown.ClaimsLost != fresh.ClaimsLost
+                || !shown.Forecast.SameManualNames(fresh.Forecast)
                 || !CK3DeJureForecast.SameDesign(shown.Proposed, fresh.Proposed))
             {
                 replacement = fresh;
-                message = L("年份、地形或头衔有变。请核对新图。", "The survey changed. Review the updated map.");
+                message = L("年份、地形、宣称或头衔有变。请核对新图。", "The survey changed. Review the updated map.");
                 return false;
             }
             if (!fresh.Forecast.Changed)
@@ -89,6 +92,7 @@ namespace CK3TabletopMod
 
         private static void PublishSurvey(LandSurvey survey)
         {
+            CK3PersonalDiplomacySystem.RebindClaims(survey.Matches);
             RebindPrimaries(survey.Matches);
             PublishRegister(survey.Proposed);
             ClearBorderHistory();
