@@ -114,7 +114,6 @@ namespace CK3TabletopMod
         private const string KeyMetaMapStats = "ck3_wanguo_meta_v1";
         private const string KeyKingdomEthnicPolicy = "ck3_eth_policy";
         private const string KeyCityAssimilationPct = "ck3_eth_assim";
-        private const int MaxSavedEntriesPerType = 64;
         private const int MaxSavedEventsPerEntry = 16;
 
         public const int EthnicPolicyIntegrate = 0;   // 怀柔融汇（稳步同化）
@@ -177,7 +176,7 @@ namespace CK3TabletopMod
         private static readonly HashSet<string> UsedReligionNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private static readonly HashSet<string> UsedLanguageNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        private static bool _loaded;
+        private static MapStats _loadedMap;
         private static bool _worldSynced;
 
         // =====================================================================
@@ -409,38 +408,27 @@ namespace CK3TabletopMod
             Cultures.Clear();
             UsedReligionNames.Clear();
             UsedLanguageNames.Clear();
-            _loaded = false;
+            _loadedMap = null;
             _worldSynced = false;
             StateVersion++;
         }
 
         public static void EnsureLoaded()
         {
-            if (_loaded) return;
-            _loaded = true;
-            Religions.Clear();
-            Languages.Clear();
-            Cultures.Clear();
-            UsedReligionNames.Clear();
-            UsedLanguageNames.Clear();
-
-            if (World.world == null || World.world.map_stats == null || World.world.map_stats.custom_data == null)
-                return;
+            MapStats map = World.world == null ? null : World.world.map_stats;
+            if (ReferenceEquals(_loadedMap, map)) return;
+            OnWorldCleared();
+            _loadedMap = map;
+            if (map == null || map.custom_data == null) return;
 
             string raw;
-            World.world.map_stats.custom_data.get(KeyMetaMapStats, out raw, string.Empty);
+            map.custom_data.get(KeyMetaMapStats, out raw, string.Empty);
             if (string.IsNullOrEmpty(raw)) return;
 
             try
             {
-                string[] lines = raw.Split('\n');
-                for (int i = 0; i < lines.Length; i++)
+                foreach (string[] p in CK3MetaArchive.Rows(raw))
                 {
-                    string line = lines[i];
-                    if (string.IsNullOrEmpty(line) || line.Length < 4) continue;
-                    string[] p = line.Split('|');
-                    if (p.Length < 4) continue;
-
                     string tag = p[0];
                     if (tag == "REL" && p.Length >= 20)
                     {
@@ -469,6 +457,7 @@ namespace CK3TabletopMod
                             ToleranceScore = ParseInt(p[19], 50),
                             ZealScore = p.Length >= 21 ? ParseInt(p[20], 50) : 50
                         };
+                        RecalcReligionScores(r);
                         Religions[rid] = r;
                         if (!string.IsNullOrEmpty(r.Name)) UsedReligionNames.Add(r.Name);
                     }
@@ -478,13 +467,7 @@ namespace CK3TabletopMod
                         WanguoReligionRecord r;
                         if (Religions.TryGetValue(rid, out r) && r != null)
                         {
-                            r.Events.Add(new WanguoMetaEvent
-                            {
-                                Year = ParseInt(p[2], 1),
-                                Kind = p[3],
-                                SummaryZh = p[4],
-                                RelatedId = ParseLong(p[5], -1L)
-                            });
+                            AddMetaEvent(r.Events, ParseInt(p[2], 1), p[3], p[4], ParseLong(p[5], -1L));
                         }
                     }
                     else if (tag == "LNG" && p.Length >= 17)
@@ -519,13 +502,7 @@ namespace CK3TabletopMod
                         WanguoLanguageRecord l;
                         if (Languages.TryGetValue(lid, out l) && l != null)
                         {
-                            l.Events.Add(new WanguoMetaEvent
-                            {
-                                Year = ParseInt(p[2], 1),
-                                Kind = p[3],
-                                SummaryZh = p[4],
-                                RelatedId = ParseLong(p[5], -1L)
-                            });
+                            AddMetaEvent(l.Events, ParseInt(p[2], 1), p[3], p[4], ParseLong(p[5], -1L));
                         }
                     }
                     else if (tag == "CUL" && p.Length >= 16)
@@ -567,13 +544,7 @@ namespace CK3TabletopMod
                         WanguoCultureRecord c;
                         if (Cultures.TryGetValue(cid, out c) && c != null)
                         {
-                            c.Events.Add(new WanguoMetaEvent
-                            {
-                                Year = ParseInt(p[2], 1),
-                                Kind = p[3],
-                                SummaryZh = p[4],
-                                RelatedId = ParseLong(p[5], -1L)
-                            });
+                            AddMetaEvent(c.Events, ParseInt(p[2], 1), p[3], p[4], ParseLong(p[5], -1L));
                         }
                     }
                 }
@@ -589,7 +560,7 @@ namespace CK3TabletopMod
         {
             if (!TabletopConfig.Enabled || World.world == null) return;
             EnsureLoaded();
-            if (_worldSynced) return;
+            if (_loadedMap == null || _worldSynced) return;
             _worldSynced = true;
 
             try
@@ -683,6 +654,7 @@ namespace CK3TabletopMod
         {
             if (!TabletopConfig.Enabled || World.world == null) return;
             EnsureLoaded();
+            if (_loadedMap == null) return;
             if (!_worldSynced) OnWorldReadySync();
 
             try
@@ -745,9 +717,10 @@ namespace CK3TabletopMod
 
         public static void FlushToMapStats()
         {
-            if (World.world == null || World.world.map_stats == null) return;
-            if (World.world.map_stats.custom_data == null) World.world.map_stats.custom_data = new SaveCustomData();
-            SaveCustomData cd = World.world.map_stats.custom_data;
+            if (_loadedMap == null || World.world == null || !ReferenceEquals(_loadedMap, World.world.map_stats)) return;
+            if (_loadedMap.custom_data == null) _loadedMap.custom_data = new SaveCustomData();
+            SaveCustomData cd = _loadedMap.custom_data;
+            bool settled = _worldSynced && CK3InstitutionSystem.Ready && !SmoothLoader.isLoading();
 
             if (Religions.Count == 0 && Languages.Count == 0 && Cultures.Count == 0)
             {
@@ -758,30 +731,34 @@ namespace CK3TabletopMod
             try
             {
                 StringBuilder sb = new StringBuilder(4096);
+                sb.Append(CK3MetaArchive.Header).Append('\n');
 
                 // 1. Religions
-                int count = 0;
-                foreach (KeyValuePair<long, WanguoReligionRecord> kv in Religions)
+                foreach (long id in CK3MetaArchive.SavedIds(Religions.Keys, candidate =>
                 {
-                    if (count++ >= MaxSavedEntriesPerType) break;
-                    WanguoReligionRecord r = kv.Value;
+                    if (!settled || World.world.religions == null) return true;
+                    Religion entry = World.world.religions.get(candidate);
+                    return entry != null && entry.data != null && entry.id == candidate && entry.isAlive() && !entry.isRekt();
+                }))
+                {
+                    WanguoReligionRecord r = Religions[id];
                     if (r == null || r.ReligionId <= 0L) continue;
                     sb.Append("REL|").Append(r.ReligionId)
-                      .Append('|').Append(Esc(r.Name))
+                      .Append('|').Append(CK3MetaArchive.Escape(r.Name))
                       .Append('|').Append(r.NamingStyle)
-                      .Append('|').Append(Esc(r.RelTypeKey))
-                      .Append('|').Append(Esc(r.RelTypeZh))
-                      .Append('|').Append(Esc(r.RelTypeDescZh))
+                      .Append('|').Append(CK3MetaArchive.Escape(r.RelTypeKey))
+                      .Append('|').Append(CK3MetaArchive.Escape(r.RelTypeZh))
+                      .Append('|').Append(CK3MetaArchive.Escape(r.RelTypeDescZh))
                       .Append('|').Append(r.FoundedYear)
                       .Append('|').Append(r.FounderActorId)
-                      .Append('|').Append(Esc(r.FounderName))
+                      .Append('|').Append(CK3MetaArchive.Escape(r.FounderName))
                       .Append('|').Append(r.HolyCityId)
-                      .Append('|').Append(Esc(r.HolyCityName))
+                      .Append('|').Append(CK3MetaArchive.Escape(r.HolyCityName))
                       .Append('|').Append(r.HeadActorId)
-                      .Append('|').Append(Esc(r.HeadName))
-                      .Append('|').Append(Esc(r.HeadTitleZh))
+                      .Append('|').Append(CK3MetaArchive.Escape(r.HeadName))
+                      .Append('|').Append(CK3MetaArchive.Escape(r.HeadTitleZh))
                       .Append('|').Append(r.SeeRealmId)
-                      .Append('|').Append(Esc(r.SeeRealmName))
+                      .Append('|').Append(CK3MetaArchive.Escape(r.SeeRealmName))
                       .Append('|').Append(JoinSubArray(r.Doctrines))
                       .Append('|').Append(JoinSubArray(r.Rules))
                       .Append('|').Append(r.ToleranceScore)
@@ -791,25 +768,28 @@ namespace CK3TabletopMod
                 }
 
                 // 2. Languages
-                count = 0;
-                foreach (KeyValuePair<long, WanguoLanguageRecord> kv in Languages)
+                foreach (long id in CK3MetaArchive.SavedIds(Languages.Keys, candidate =>
                 {
-                    if (count++ >= MaxSavedEntriesPerType) break;
-                    WanguoLanguageRecord l = kv.Value;
+                    if (!settled || World.world.languages == null) return true;
+                    Language entry = World.world.languages.get(candidate);
+                    return entry != null && entry.data != null && entry.id == candidate && entry.isAlive() && !entry.isRekt();
+                }))
+                {
+                    WanguoLanguageRecord l = Languages[id];
                     if (l == null || l.LanguageId <= 0L) continue;
                     sb.Append("LNG|").Append(l.LanguageId)
-                      .Append('|').Append(Esc(l.Name))
+                      .Append('|').Append(CK3MetaArchive.Escape(l.Name))
                       .Append('|').Append(l.NamingStyle)
-                      .Append('|').Append(Esc(l.FamilyZh))
-                      .Append('|').Append(Esc(l.ScriptName))
-                      .Append('|').Append(Esc(l.ScriptTypeKey))
-                      .Append('|').Append(Esc(l.ScriptTypeZh))
-                      .Append('|').Append(Esc(l.ScriptEffectZh))
-                      .Append('|').Append(Esc(l.ParentScript))
-                      .Append('|').Append(Esc(l.ScriptColorHex))
+                      .Append('|').Append(CK3MetaArchive.Escape(l.FamilyZh))
+                      .Append('|').Append(CK3MetaArchive.Escape(l.ScriptName))
+                      .Append('|').Append(CK3MetaArchive.Escape(l.ScriptTypeKey))
+                      .Append('|').Append(CK3MetaArchive.Escape(l.ScriptTypeZh))
+                      .Append('|').Append(CK3MetaArchive.Escape(l.ScriptEffectZh))
+                      .Append('|').Append(CK3MetaArchive.Escape(l.ParentScript))
+                      .Append('|').Append(CK3MetaArchive.Escape(l.ScriptColorHex))
                       .Append('|').Append(l.FoundedYear)
                       .Append('|').Append(l.FounderActorId)
-                      .Append('|').Append(Esc(l.FounderName))
+                      .Append('|').Append(CK3MetaArchive.Escape(l.FounderName))
                       .Append('|').Append(l.LiteracyPct)
                       .Append('|').Append(l.LinguaFrancaRank)
                       .Append('|').Append(l.ReformCount)
@@ -818,25 +798,28 @@ namespace CK3TabletopMod
                 }
 
                 // 3. Cultures
-                count = 0;
-                foreach (KeyValuePair<long, WanguoCultureRecord> kv in Cultures)
+                foreach (long id in CK3MetaArchive.SavedIds(Cultures.Keys, candidate =>
                 {
-                    if (count++ >= MaxSavedEntriesPerType) break;
-                    WanguoCultureRecord c = kv.Value;
+                    if (!settled || World.world.cultures == null) return true;
+                    Culture entry = World.world.cultures.get(candidate);
+                    return entry != null && entry.data != null && entry.id == candidate && entry.isAlive() && !entry.isRekt();
+                }))
+                {
+                    WanguoCultureRecord c = Cultures[id];
                     if (c == null || c.CultureId <= 0L) continue;
                     sb.Append("CUL|").Append(c.CultureId)
-                      .Append('|').Append(Esc(c.Name))
+                      .Append('|').Append(CK3MetaArchive.Escape(c.Name))
                       .Append('|').Append(c.NamingStyle)
-                      .Append('|').Append(Esc(c.CivSphereZh))
-                      .Append('|').Append(Esc(c.CultureCircleZh))
-                      .Append('|').Append(Esc(c.EthnicityName))
-                      .Append('|').Append(Esc(c.EthosZh))
-                      .Append('|').Append(Esc(c.GovTendencyZh))
-                      .Append('|').Append(Esc(c.NamingSampleZh))
-                      .Append('|').Append(Esc(c.PrimaryScriptZh))
+                      .Append('|').Append(CK3MetaArchive.Escape(c.CivSphereZh))
+                      .Append('|').Append(CK3MetaArchive.Escape(c.CultureCircleZh))
+                      .Append('|').Append(CK3MetaArchive.Escape(c.EthnicityName))
+                      .Append('|').Append(CK3MetaArchive.Escape(c.EthosZh))
+                      .Append('|').Append(CK3MetaArchive.Escape(c.GovTendencyZh))
+                      .Append('|').Append(CK3MetaArchive.Escape(c.NamingSampleZh))
+                      .Append('|').Append(CK3MetaArchive.Escape(c.PrimaryScriptZh))
                       .Append('|').Append(c.FoundedYear)
                       .Append('|').Append(c.FounderActorId)
-                      .Append('|').Append(Esc(c.FounderName))
+                      .Append('|').Append(CK3MetaArchive.Escape(c.FounderName))
                       .Append('|').Append(c.AssimilationPct)
                       .Append('|').Append(c.LiteracyPct)
                       .Append('|').Append(c.EthosIdx)
@@ -2815,8 +2798,8 @@ namespace CK3TabletopMod
                 if (e == null) continue;
                 sb.Append(tag).Append('|').Append(ownerId)
                   .Append('|').Append(e.Year)
-                  .Append('|').Append(Esc(e.Kind))
-                  .Append('|').Append(Esc(e.SummaryZh))
+                  .Append('|').Append(CK3MetaArchive.Escape(e.Kind))
+                  .Append('|').Append(CK3MetaArchive.Escape(e.SummaryZh))
                   .Append('|').Append(e.RelatedId)
                   .Append('\n');
             }
@@ -2829,7 +2812,7 @@ namespace CK3TabletopMod
             for (int i = 0; i < arr.Length; i++)
             {
                 if (i > 0) sb.Append(',');
-                sb.Append(Esc(arr[i]).Replace(",", " "));
+                sb.Append(CK3MetaArchive.Escape(arr[i]).Replace(",", " "));
             }
             return sb.ToString();
         }
@@ -2900,12 +2883,6 @@ namespace CK3TabletopMod
                 v ^= v >> 33;
                 return v;
             }
-        }
-
-        private static string Esc(string s)
-        {
-            if (string.IsNullOrEmpty(s)) return string.Empty;
-            return s.Replace("|", " ").Replace("\n", " ").Replace("\r", " ").Trim();
         }
 
         private static int ParseInt(string s, int defVal)
