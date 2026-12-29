@@ -65,6 +65,61 @@ namespace CK3TabletopMod
                 actor.city == city && actor.kingdom == city.kingdom && CK3DynastySystem.TryFindLiveActor(actor.id) == actor;
         }
 
+        private static bool Inhabited(City city)
+        {
+            if (city.units != null)
+                for (int i = 0; i < city.units.Count; i++)
+                    if (Resident(city.units[i], city)) return true;
+            return false;
+        }
+
+        private static bool CanOrder(City target)
+        {
+            return ValidCity(target) && !CK3WarSystem.IsCityOccupied(target) &&
+                (!CK3LordPlaySystem.IsActive || CK3LordPlaySystem.GetPlayerKingdom() == target.kingdom);
+        }
+
+        // Compatibility entry for the original culture API. The folio lets the
+        // player select both the graduate town and the tradition to retire.
+        internal static bool TryHybridize(Culture culture, out string msg)
+        {
+            msg = "请在本国主文化中选择传统。";
+            if (!Ready() || culture == null || culture.data == null || !CK3WanguoMetaSystem.CanReformCulture(culture)) return false;
+            WanguoCultureRecord rec = CK3WanguoMetaSystem.GetCultureForExchange(culture);
+            if (rec == null || rec.CultureId != culture.id || rec.Traditions == null || rec.Traditions.Length != 3) return false;
+            if (rec.HybridCount >= HybridLimit) { msg = "本文化已完成三次融合。"; return false; }
+
+            City chosen = null;
+            Reform best = default(Reform);
+            foreach (Lesson study in ledger.Studies.Values)
+            {
+                if (!study.Learned || study.Host != culture.id || !study.EarlierThan(best.Study) ||
+                    Array.IndexOf(CK3WanguoMetaSystem.CultureTraditionOptions, study.Tradition) < 0) continue;
+                City town = World.world.cities.get(study.Town);
+                if (!CanOrder(town) || town.getCulture() != culture || !Inhabited(town)) continue;
+                var option = new Reform(study, town.kingdom.id, 2, rec.Traditions[2], rec.HybridCount);
+                if (!option.Matches(ledger, town.kingdom.id, culture.id, rec.Traditions, rec.HybridCount, Date.getCurrentYear())) continue;
+                chosen = town;
+                best = option;
+            }
+            if (chosen == null) { msg = "请先让本地城邑学成一项外来技艺。"; return false; }
+            return Adopt(culture, chosen, best, out msg);
+        }
+
+        private static bool Adopt(Culture culture, City town, Reform proposal, out string msg)
+        {
+            msg = "城邑归属、传习或本地传统已变，请重新核对。";
+            if (!Ready() || !CanOrder(town) || town.id != proposal.Study.Town || town.getCulture() != culture ||
+                !Inhabited(town) || !CK3WanguoMetaSystem.CanReformCulture(culture)) return false;
+            WanguoCultureRecord rec = CK3WanguoMetaSystem.GetCultureForExchange(culture);
+            if (rec == null || rec.CultureId != culture.id || !proposal.Matches(ledger, town.kingdom.id, culture.id,
+                rec.Traditions, rec.HybridCount, Date.getCurrentYear())) return false;
+            if (!CK3WanguoMetaSystem.CompleteHybridization(culture, proposal.Slot, proposal.Study.Tradition,
+                CK3FolioUI.Short(town.name), out msg)) return false;
+            ledger.Integrate(proposal.Study);
+            return true;
+        }
+
         // Evaluate real borders, the capital, and local residents once per town.
         // Reuse the yearly graph's buffers, never its observations.
         private sealed class Network
@@ -90,11 +145,7 @@ namespace CK3TabletopMod
                 town = default(Town);
                 if (city == null || city.data == null || World.world.cities.get(city.id) != city) return false;
                 if (towns.TryGetValue(city.id, out town)) return true;
-                if (!ValidCity(city) || city.units == null || city.units.Count == 0) return false;
-                bool inhabited = false;
-                for (int i = 0; i < city.units.Count; i++)
-                    if (Resident(city.units[i], city)) { inhabited = true; break; }
-                if (!inhabited) return false;
+                if (!ValidCity(city) || !Inhabited(city)) return false;
                 Culture culture = city.getCulture();
                 if (culture == null || culture.data == null || !culture.isAlive() || culture.isRekt() || culture.id <= 0) return false;
                 var record = CK3WanguoMetaSystem.GetCultureForExchange(culture);

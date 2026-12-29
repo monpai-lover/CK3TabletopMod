@@ -5,8 +5,103 @@ namespace CK3TabletopMod
 {
     internal static class FaithTests
     {
+        private static void Hearings()
+        {
+            string[][] codes =
+            {
+                new[] { "一夫一妻", "纳妾制", "一夫多妻", "贵族联姻优先" },
+                new[] { "严禁离婚", "教廷准许", "七出休妻", "合意和离" },
+                new[] { "神职独身", "允许娶妻", "世袭祭司", "科举任官" },
+                new[] { "男主外女主内", "男女平等", "女祭司尊崇", "严格闺训" },
+                new[] { "禁绝近亲", "表亲可婚", "宗室通婚", "同姓不婚" },
+                new[] { "无特别戒律", "严禁酒肉", "素食净口", "斋月禁食" }
+            };
+            var names = new System.Collections.Generic.HashSet<string>();
+            for (int slot = 0; slot < codes.Length; slot++)
+            {
+                foreach (string code in codes[slot])
+                {
+                    var rules = new string[7];
+                    rules[slot] = code;
+                    Hearing issue = Hearing.For(6, slot, rules);
+                    Check.True(issue != null && issue.Rule == code && names.Add(issue.Title), "Distinct hearing for " + code);
+                    Check.True(issue == Hearing.For(6, slot + 6, rules), "Repeat the subject after six years");
+                    string caption = CouncilEffect(code);
+                    Check.True(caption.Contains(issue.Title) && caption.Contains(issue.First.Label) &&
+                        caption.Contains(issue.Second.Label) && caption.Length <= 30, "Short reform preview for " + code);
+                    var a = new Verdict(issue, default(Precedent), false, 16, 50, true);
+                    var b = new Verdict(issue, default(Precedent), true, 16, 50, true);
+                    Check.True(a.Available && b.Available && a.Label != b.Label, "Two useful resolutions for " + code);
+                    Check.True(a.Balance < b.Balance && a.After < b.After, "Spend for peace or preserve offerings");
+                    Check.True(b.Balance <= 18 && a.Balance >= 12 && a.After >= 44 && b.After <= 53,
+                        "Moderate annual changes for " + code);
+                }
+            }
+
+            string[] precedents = { "天命", "预定", "宇宙循环", "神谕", "自然之道", "末日审判", "轮回", "祖灵",
+                "冥界", "寂灭", "口传", "唯读圣语", "封经", "祈祷", "斋戒", "圣像艺术", "神授君权",
+                "教阶制", "会众自治", "神职世袭", "萨满" };
+            var first = Hearing.For(6, 0, new[] { "一夫一妻" });
+            var none = default(Precedent);
+            var baseA = new Verdict(first, none, false, 16, 50, true);
+            var baseB = new Verdict(first, none, true, 16, 50, true);
+            foreach (string doctrine in precedents)
+            {
+                Precedent p = Precedent.For(long.MaxValue, int.MaxValue, new[] { doctrine });
+                Check.True(p.Doctrine == doctrine && p.Effect != Counsel.None && p.Maxim.Length > 0,
+                    "An actual teaching can be invoked for " + doctrine);
+                var a = new Verdict(first, p, false, 16, 50, true);
+                var b = new Verdict(first, p, true, 16, 50, true);
+                Check.True(CouncilEffect(doctrine).Contains(p.EffectText) && CouncilEffect(doctrine).Length <= 30,
+                    "Short reform preview for " + doctrine);
+                Check.True(a.Balance - baseA.Balance == (p.Effect == Counsel.Thrift ? 1 : 0) &&
+                    baseA.After - a.After == (p.Effect == Counsel.Peace ? 1 : 0) &&
+                    baseB.After - b.After == (p.Effect == Counsel.Restraint ? 1 : 0) &&
+                    b.Experience - baseB.Experience == (p.Effect == Counsel.Practice ? 1 : 0),
+                    "Exactly the advertised adjustment for " + doctrine);
+            }
+            var doctrineSet = new[] { "天命", "祖灵", "译经", "行善济世", "宽容共存", "神授君权", "什一税" };
+            Check.Equal("天命", Precedent.For(7, 0, doctrineSet).Doctrine, "Opening reading");
+            Check.Equal("祖灵", Precedent.For(7, 1, doctrineSet).Doctrine, "Rotate the reading");
+            Check.Equal("神授君权", Precedent.For(7, 2, doctrineSet).Doctrine, "Pass over passive bonuses");
+            Check.True(Hearing.For(6, 0, new[] { "严禁离婚" }) == null && Hearing.For(1, 2, null) == null &&
+                Hearing.For(0, 2, new string[7]) == null, "Do not invent a damaged or missing law");
+            Check.True(Hearing.For(long.MaxValue, int.MaxValue,
+                new[] { "一夫一妻", "严禁离婚", "神职独身", "男女平等", "同姓不婚", "素食净口" }) != null,
+                "Valid topic even with large native identifiers");
+            Check.True(CouncilEffect(null) == "" && CouncilEffect("传教热忱") == "" && CouncilEffect("缺失") == "",
+                "Do not attribute case effects to an unknown or unrelated reform");
+            var insufficient = new Verdict(first, none, false, 1, 1, true);
+            Check.True(!insufficient.Available && insufficient.Shortfall == 2, "No partial charge");
+            var waste = new Verdict(first, none, true, Capacity, 10, false);
+            Check.True(!waste.Available, "A capped gift with no benefit cannot add unrest");
+            var poor = new Verdict(first, none, false, 4, 0, false);
+            Check.True(!poor.Available, "No useless payment from a peaceful congregation");
+            var covered = new Verdict(first, none, false, 3, 1, false);
+            Check.True(covered.Available && covered.Balance == 0 && covered.After == 0, "Bounded peace, exact price");
+            var collection = new Verdict(first, none, true, 59, 99, true);
+            Check.True(collection.Available && collection.Balance == Capacity && collection.After == 100,
+                "Partial donation and bounded unrest");
+
+            var book = Ledger.Read("F|7|16|8|-1|0|0|0\n", 8);
+            var fund = book.Get(7);
+            var aid = new Verdict(first, none, false, 16, 20, true);
+            Check.True(fund.LastCouncil < 0 && !fund.Decide(7, aid), "Legacy records and old years");
+            Check.True(!fund.Decide(8, collection) && !fund.Decide(8, default(Verdict)), "Reject stale or empty previews");
+            Check.True(fund.Decide(8, aid) && fund.Incense == 13, "One hearing debits once");
+            Check.True(!fund.Decide(8, new Verdict(first, none, true, 13, 20, true)), "No alternative after deciding");
+            Check.True(fund.Spend(8, 12), "The rite has a separate annual limit");
+            var restored = Ledger.Read(book.Save() + "J|7|9\nJ|7|x\nJ|7|2\nJ|55|8\n", 8);
+            Check.Equal(1, restored.Accounts.Count, "Orphan or invalid hearings cannot create funds");
+            fund = restored.Get(7);
+            var ask = new Verdict(first, none, true, 1, 20, true);
+            Check.True(!fund.Decide(8, ask) && fund.LastRite == 8, "Both limits persist across reloading");
+            Check.True(fund.Decide(9, ask) && fund.Incense == 3, "A new year unlocks its own case");
+        }
+
         internal static void Run()
         {
+            Hearings();
             Check.Equal(Shrine.Missing, ShrineState(false, true, true, true), "A ruined seat cannot collect offerings");
             Check.Equal(Shrine.Occupied, ShrineState(true, true, true, true), "Occupation suspends pilgrimage");
             Check.Equal(Shrine.Empty, ShrineState(true, false, false, true), "A nominal state faith needs worshippers");

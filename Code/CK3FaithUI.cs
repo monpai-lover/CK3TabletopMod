@@ -12,11 +12,13 @@ namespace CK3TabletopMod
     {
         private static long viewFaith, viewTown;
         private static Rite selected;
+        private static bool councilOpen;
 
         private static void ResetView()
         {
             viewFaith = viewTown = 0;
             selected = Rite.Pilgrimage;
+            councilOpen = false;
         }
 
         // These windows are pooled. A callback is valid for one rendering of a
@@ -44,7 +46,7 @@ namespace CK3TabletopMod
             {
                 return () =>
                 {
-                    if (frame != revision || panel == null || !panel.gameObject.activeInHierarchy ||
+                    if (frame != revision || panel == null || !panel.gameObject.activeInHierarchy || !CK3InstitutionSystem.Ready ||
                         !ScrollWindow.isCurrentWindow("religion") || !Ready() || session != ledger ||
                         !Live(faith) || faith.id != faithId || faith != SelectedMetas.selected_religion) return;
                     if (year != Date.getCurrentYear() || lord != CK3LordPlaySystem.IsActive ||
@@ -207,8 +209,8 @@ namespace CK3TabletopMod
             if (index < 0) index = Math.Max(0, towns.FindIndex(t => CanDirect(t.City, religion)));
             Parish town = towns[index];
             viewTown = town.City.id;
-            var box = Folio.Panel(parent, Folio.Faith, "教众集会  ·  选城行礼      " + (index + 1) + " / " + towns.Count,
-                "全教每年共行一次大礼。各国君主可在「宫廷 · 听讼 · 四司赞助」用私库供奉国教，每国每年一次。");
+            var box = Folio.Panel(parent, Folio.Faith, "教众集会  ·  选择教区      " + (index + 1) + " / " + towns.Count,
+                "每教每年可行一次大礼、审一件教区议案。君主可在「宫廷 · 听讼 · 四司赞助」用私库供奉国教，每国每年一次。");
             int start = index / 3 * 3;
             var pages = Native.CreateHRow(box, 3);
             if (towns.Count > 3)
@@ -238,6 +240,22 @@ namespace CK3TabletopMod
             Folio.Body(box, "成年信徒  " + town.Adults + "     动荡  " +
                 CK3UprisingEventSystem.GetCityUnrest(town.City) + " / 100     宽容  " + rec.ToleranceScore +
                 "     热忱  " + rec.ZealScore);
+            Hearing issue = Hearing.For(religion.id, year, rec.Rules);
+            var actions = Native.CreateHRow(box, 4);
+            page.Choice(actions, "教区法会" + (fund.LastRite == year ? "  ·  已行" : ""), Native.ColGold,
+                () => { councilOpen = false; page.Refresh(); }, !councilOpen);
+            page.Choice(actions, "教法议事  ·  " + (fund.LastCouncil == year ? "已裁" : issue == null ? "待议" : issue.Title),
+                Folio.Faith, () => { councilOpen = true; page.Refresh(); }, councilOpen);
+            if (CK3MapReplaySystem.IsReplaying)
+            {
+                Folio.Body(box, "地图回放期间暂停行礼与议事。", Native.ColAmber);
+                return;
+            }
+            if (councilOpen)
+            {
+                ShowCouncil(box, page, religion, rec, census, town, fund, year, issue);
+                return;
+            }
             if (fund.LastRite == year)
             {
                 Folio.Body(box, "本教今年已行大礼，明年再聚。", Native.ColAmber);
@@ -271,6 +289,60 @@ namespace CK3TabletopMod
                 Folio.Toast(Convene(proposal));
                 page.Refresh();
             }, true);
+        }
+
+        private static void ShowCouncil(Transform parent, Page page, Religion faith, WanguoReligionRecord rec,
+            Census census, Parish town, Treasury fund, int year, Hearing issue)
+        {
+            if (fund.LastCouncil == year)
+            {
+                Folio.Body(parent, "本教今年已议一案，明年再听呈文。大礼另计。", Native.ColGold);
+                return;
+            }
+            if (issue == null)
+            {
+                Folio.Body(parent, "本年所议教规尚未载入，暂缓裁决。", Native.ColMuted);
+                return;
+            }
+
+            var box = Folio.Panel(parent, Folio.Faith, issue.Title + "    ·    依「" + issue.Rule + "」审议", issue.Question);
+            string blocked = !CanDirect(town.City, faith) ? "领主仅可在本国教区裁决国教事务。" :
+                town.Occupied ? "此城失守，请改选其他教区。" :
+                town.Guide == null ? "此地尚无成年信徒主礼，请改选其他教区。" : null;
+            if (blocked != null)
+            {
+                Folio.Body(box, blocked, Native.ColAmber);
+                return;
+            }
+
+            var hearing = new Council(faith, rec, census, town, year, fund, issue);
+            var row = Native.CreateHRow(box, 4);
+            Actor guide = town.Guide;
+            UnityAction inspect = page.WhileOpen(row, page.Inspect(guide));
+            CK3MetaWideWindowPatches.CreateNativeActorPortraitBox(row, guide, null, guide.id, 22, inspect);
+            var lines = Native.CreateVCol(row, 2f, true);
+            Folio.Body(lines, Name(town.City) + "呈文    主礼人  " + Folio.Short(guide.getName(), 9), Native.ColGold);
+            Precedent advice = hearing.Advice;
+            if (advice.Doctrine != null)
+            {
+                string effect = advice.Effect == Counsel.Practice && !hearing.Learns ?
+                    "主礼无法升级，经验加授无效" : advice.EffectText;
+                Folio.Body(lines, "引「" + advice.Doctrine + "」" + advice.Maxim + "，" + effect + "。", Folio.Faith);
+            }
+            RulingButton(box, page, hearing, false);
+            RulingButton(box, page, hearing, true);
+            Folio.Body(box, "全教每年可选一城裁决一案。仅结算所列效果，不改人物婚姻与亲缘。", Native.ColMuted, 7);
+        }
+
+        private static void RulingButton(Transform parent, Page page, Council hearing, bool second)
+        {
+            Verdict preview = hearing.Preview(second);
+            page.Choice(Native.CreateHRow(parent, 0), (second ? "乙  " : "甲  ") + DecisionText(preview),
+                second ? Folio.Faith : Native.ColGold, () =>
+                {
+                    Folio.Toast(hearing.Resolve(second));
+                    page.Refresh();
+                }, enabled: preview.Available);
         }
 
         private static void ShowResidents(Transform parent, City city, Religion faith)

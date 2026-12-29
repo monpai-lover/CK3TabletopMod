@@ -96,6 +96,7 @@ namespace CK3TabletopMod
             Check.Equal(0, Ledger.Read(null, native, 0).Studies.Count, "Older saves start empty");
             ResidentTeachers();
             VerifyOffers();
+            AdoptTradition();
         }
 
         private static void ResidentTeachers()
@@ -173,6 +174,71 @@ namespace CK3TabletopMod
             changed = shown;
             changed.Occupied = true;
             Check.True(!changed.Matches(shown) && !changed.Open, "Occupation suspends an advertised route");
+        }
+
+        private static void AdoptTradition()
+        {
+            var native = new[] { "科举取士", "书院兴学", "世家门阀" };
+            var book = new Ledger { Year = 52 };
+            var learned = new Lesson { Town = 17, Host = 10, Origin = 21, Tradition = "水利农耕", Teacher = 3,
+                Progress = 100, LearnedYear = 51, Road = Road.Residents };
+            book.Studies[17] = learned;
+            var proposal = new Reform(learned, 7, 1, native[1], 2);
+            Check.True(proposal.Matches(book, 7, 10, native, 2, 52), "Last reform is available even if the original teacher died");
+            Check.True(!proposal.Matches(book, 8, 10, native, 2, 52), "A new lord must approve the reform");
+            Check.True(!proposal.Matches(book, 7, 20, native, 2, 52), "Changed host culture");
+            Check.True(!proposal.Matches(book, 7, 10, native, 1, 52), "Reform quota changed");
+            Check.True(!proposal.Matches(book, 7, 10, native, 2, 50), "No future graduate");
+            Check.True(!new Reform(learned, 7, 1, native[1], 3).Matches(book, 7, 10, native, 3, 52), "Three reforms maximum");
+            Check.True(!new Reform(learned, 7, 3, native[1], 2).Matches(book, 7, 10, native, 2, 52), "Reject a nonexistent slot");
+            Check.True(!new Reform(learned, 7, 1, native[2], 2).Matches(book, 7, 10, native, 2, 52), "Recheck displaced tradition");
+            var changed = learned;
+            changed.Progress = 99;
+            book.Studies[17] = changed;
+            Check.True(!proposal.Matches(book, 7, 10, native, 2, 52), "Incomplete apprenticeship cannot be spent");
+            changed = learned;
+            changed.Teacher++;
+            book.Studies[17] = changed;
+            Check.True(!proposal.Matches(book, 7, 10, native, 2, 52), "Recheck teacher from the completed course");
+            book.Studies[17] = learned;
+
+            var duplicate = learned;
+            duplicate.Town = 18;
+            Check.True(learned.EarlierThan(duplicate), "Tied years pick the lower town ID");
+            duplicate.LearnedYear--;
+            Check.True(duplicate.EarlierThan(learned), "The earliest eligible workshop takes precedence");
+            book.Studies[18] = duplicate;
+            var different = learned;
+            different.Town = 19;
+            different.Tradition = "铁甲重骑";
+            different.Progress = different.LearnedYear = 0;
+            book.Studies[19] = different;
+            book.Focus[7] = 18;
+            book.Focus[8] = 19;
+            book.Focus[9] = 99;
+            book.Sponsored[7] = 52;
+            var pupil = new Town { Id = 20, Realm = 4, Culture = 22, Traditions = native };
+            var teacher = new Town { Id = 17, Realm = 7, Culture = 10, Traditions = native };
+            var prior = new Planner(book, pupil, null);
+            prior.Offer(teacher, Road.Border, false, 40, 0);
+            book.Studies[20] = prior.Current.Study.Advance(25, 52);
+
+            teacher.Traditions = new[] { native[0], learned.Tradition, native[2] };
+            Check.True(!proposal.Matches(book, 7, 10, teacher.Traditions, 2, 52), "Cannot import an already native practice");
+            book.Integrate(learned);
+            Check.True(!book.Studies.ContainsKey(17) && !book.Studies.ContainsKey(18), "Retire all copies of the now-native reward");
+            Check.True(!proposal.Matches(book, 7, 10, native, 2, 52), "A consumed course cannot be replayed");
+            Check.True(!book.Focus.ContainsKey(7) && book.IsFocused(8, 19) && book.IsFocused(9, 99), "Preserve other priorities");
+            Check.True(book.Studies.ContainsKey(19) && book.Studies[19].Progress == 0, "A different course opened this year survives");
+            Check.True(!book.CanSponsor(7, 52) && book.Year == 52, "Adoption does not reset the court or the calendar");
+            var after = new Planner(book, pupil, null);
+            after.Offer(teacher, Road.Border, false, 40, 0);
+            Check.True(after.Current.Open && after.Current.Study.Relay, "Students abroad still learn from the same town");
+            Check.Equal(25, after.Current.Study.Progress, "A foreign student's progress is preserved");
+            Check.Equal(21L, after.Current.Study.Origin, "The source of an ongoing relay remains recorded");
+            var saved = Ledger.Read(book.Save(), new[] { "水利农耕", "铁甲重骑" }, 52);
+            Check.True(!saved.Studies.ContainsKey(17) && saved.Studies.Count == 2 && !saved.CanSponsor(7, 52),
+                "The workshop cannot reappear after reload");
         }
     }
 }

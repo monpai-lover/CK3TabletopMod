@@ -9,6 +9,7 @@ namespace CK3TabletopMod
     internal static partial class CK3CultureExchange
     {
         internal const int CourtProgress = 25;
+        internal const int HybridLimit = 3;
 
         // Append-only save values. Teacher is a city ID, except for Residents (actor ID).
         internal enum Road { Border, Capital, Silk, Residents }
@@ -45,6 +46,12 @@ namespace CK3TabletopMod
                 return Town == other.Town && Host == other.Host && Origin == other.Origin && Tradition == other.Tradition;
             }
 
+            internal bool EarlierThan(Lesson other)
+            {
+                return other.Town == 0 || LearnedYear < other.LearnedYear ||
+                    (LearnedYear == other.LearnedYear && Town < other.Town);
+            }
+
             internal bool Applies(long host, string[] native)
             {
                 return Host == host && Origin != host && native != null && !string.IsNullOrEmpty(Tradition) &&
@@ -60,6 +67,38 @@ namespace CK3TabletopMod
                     if (changed.Learned) changed.LearnedYear = year;
                 }
                 return changed;
+            }
+        }
+
+        // A confirmation belongs to a particular graduate, owner and traditional slot.
+        // The original teacher need not be alive once the town has mastered the craft.
+        internal struct Reform
+        {
+            internal readonly Lesson Study;
+            internal readonly long Realm;
+            internal readonly int Slot, Count;
+            internal readonly string Former;
+
+            internal Reform(Lesson study, long realm, int slot, string former, int count)
+            {
+                Study = study;
+                Realm = realm;
+                Slot = slot;
+                Former = former;
+                Count = count;
+            }
+
+            internal bool Matches(Ledger book, long owner, long host, string[] traditions, int count, int year)
+            {
+                Lesson now;
+                return Realm > 0 && Realm == owner && host > 0 && Count == count && count >= 0 && count < HybridLimit &&
+                    traditions != null && traditions.Length == 3 && Slot >= 0 && Slot < traditions.Length &&
+                    !string.IsNullOrEmpty(Former) && traditions[Slot] == Former && Study.Learned &&
+                    Study.Town > 0 && Study.Teacher > 0 && Study.Origin > 0 &&
+                    Study.LearnedYear >= 0 && Study.LearnedYear <= year && Study.Applies(host, traditions) &&
+                    book.Studies.TryGetValue(Study.Town, out now) && now.Learned && now.SamePractice(Study) &&
+                    now.LearnedYear == Study.LearnedYear && now.Teacher == Study.Teacher &&
+                    now.Road == Study.Road && now.Relay == Study.Relay;
             }
         }
 
@@ -195,6 +234,16 @@ namespace CK3TabletopMod
                     }
                 }
                 if (resident) return;
+                // A neighboring apprentice keeps the original attribution when the
+                // teaching town's workshop becomes one of its culture's native skills.
+                if (continuing && Current.Study.Relay && Current.Study.Teacher == teacher.Id &&
+                    Array.IndexOf(teacher.Traditions, Current.Study.Tradition) >= 0)
+                {
+                    offer.Study.Origin = Current.Study.Origin;
+                    offer.Study.Tradition = Current.Study.Tradition;
+                    offer.Study.Relay = true;
+                    Consider(offer);
+                }
                 Lesson prior;
                 if (ledger.Studies.TryGetValue(teacher.Id, out prior) && prior.Learned &&
                     prior.Applies(teacher.Culture, teacher.Traditions))
@@ -264,6 +313,24 @@ namespace CK3TabletopMod
             {
                 long id;
                 return Focus.TryGetValue(realm, out id) && id == town;
+            }
+
+            // A culture-wide tradition supersedes the local grant only where it
+            // became native. Preserve all other courses and the year's grant limit.
+            internal void Integrate(Lesson adopted)
+            {
+                var retired = new List<long>();
+                foreach (var pair in Focus)
+                {
+                    Lesson local;
+                    if (Studies.TryGetValue(pair.Value, out local) && local.Host == adopted.Host &&
+                        local.Tradition == adopted.Tradition) retired.Add(pair.Key);
+                }
+                foreach (long realm in retired) Focus.Remove(realm);
+                retired.Clear();
+                foreach (Lesson local in Studies.Values)
+                    if (local.Host == adopted.Host && local.Tradition == adopted.Tradition) retired.Add(local.Town);
+                foreach (long town in retired) Studies.Remove(town);
             }
 
             internal string Save()

@@ -77,6 +77,9 @@ namespace CK3TabletopMod
         public long FounderActorId = -1L;
         public string FounderName = string.Empty;
         public int AssimilationPct = 70;
+        // Derived at each census. No pooled game objects are held across loads.
+        internal int Residents, LocalMembers;
+        internal long PrimaryLanguageId;
         public int LiteracyPct = 40;
         public int EthosIdx;
         public string[] Traditions = new string[3];
@@ -130,12 +133,12 @@ namespace CK3TabletopMod
 
         public static readonly string[] CultureEthosEffectsZh =
         {
-            "天命稳固 +1/年 · 直辖上限 +1 · 同文化圈外交 +6",
-            "全城征兵上限 +18% · 战功威望显著提升",
-            "王国税收 +15% · 民众识字率 +8%",
-            "直辖上限 +1 · 全境城邑动荡 -3/年",
-            "全城征兵上限 +22% · 旷野机动与掠阵占优",
-            "宗教宽容 +12 · 识字率 +10% · 动荡 -4/年"
+            "直辖 +1 · 同圈异文化好感 +10 · 天命低于 82 时每年 +1",
+            "征兵上限 +18%",
+            "贡税 +15% · 识字率 +8 点 · 擅长商路传习",
+            "直辖 +1 · 城邑动荡每年 −3",
+            "征兵上限 +22% · 军队可多配战马",
+            "识字率 +10 点 · 城邑动荡每年 −4"
         };
 
         public static readonly string[] CultureTraditionOptions =
@@ -146,16 +149,16 @@ namespace CK3TabletopMod
 
         private static readonly Dictionary<string, string> CultureTraditionEffects = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            { "科举取士", "直辖上限 +1 · 识字率 +8%" },
-            { "府兵寓农", "全城兵额 +15% · 城邑动荡 -2/年" },
-            { "丝路行商", "王国税收 +12% · 外邦外交 +4" },
-            { "书院兴学", "识字率 +12% · 民族同化 +25%" },
-            { "海防船政", "王国税收 +10% · 全城兵额 +8%" },
-            { "羁縻怀柔", "异族城邑动荡 -4/年 · 异邦好感 +5" },
-            { "世家门阀", "封臣与同族好感 +8 · 家族声望提升" },
-            { "铁甲重骑", "全城兵额 +20% · 维护税负 -5%" },
-            { "水利农耕", "王国税收 +10% · 城邑动荡 -2/年" },
-            { "万国译馆", "跨语外交好感 +6 · 识字率 +8%" }
+            { "科举取士", "直辖 +1 · 识字率 +8 点" },
+            { "府兵寓农", "兵额 +15% · 动荡每年 −2" },
+            { "丝路行商", "贡税 +12% · 外交好感 +4 · 擅长商路传习" },
+            { "书院兴学", "识字率 +12 点 · 年同化进度 +3 点" },
+            { "海防船政", "贡税 +10% · 兵额 +8%" },
+            { "羁縻怀柔", "异族动荡最多 −4 · 缓和异圈隔阂" },
+            { "世家门阀", "宗主与藩国间好感 +8" },
+            { "铁甲重骑", "兵额 +20% · 贡税 −5% · 军队增配战马" },
+            { "水利农耕", "贡税 +10% · 动荡每年 −2" },
+            { "万国译馆", "跨语系通使好感 +6 · 识字率 +8 点" }
         };
 
         public static int StateVersion { get; private set; }
@@ -222,83 +225,83 @@ namespace CK3TabletopMod
         private static readonly Dictionary<string, string> DoctrineEffects = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             // 0 神意
-            { "天命", "以德配天，盛世天命稳固，暴政则民心离心" },
-            { "预定", "命数已定，信徒战意坚韧、无畏生死" },
-            { "宇宙循环", "兴衰有常，动荡恢复加快，容忍异见" },
-            { "神谕", "先知降谕，关键决策提升威望与号召" },
-            { "自然之道", "顺应山川四时，城邑民生和谐、少生苛政" },
+            { "天命", "以德配天，议事时援引君主的责任" },
+            { "预定", "命数有定，议事时援引各人的本分" },
+            { "宇宙循环", "岁时更替，议事时参照往复之理" },
+            { "神谕", "议事时以神谕释疑" },
+            { "自然之道", "顺应山川四时，为议事提供依据" },
             // 1 来世
-            { "末日审判", "善恶终报，传教热情高涨、律法森严" },
-            { "轮回", "因果报应，民间安分守己、宽容度提升" },
-            { "祖灵", "慎终追远，宗族凝聚力与家族声望大增" },
-            { "冥界", "敬畏幽冥，重葬礼祭器与武士荣光" },
-            { "寂灭", "超脱尘网，消弭奢靡与宫廷争端" },
+            { "末日审判", "议事时以身后审判劝善" },
+            { "轮回", "议事时以因果相报为据" },
+            { "祖灵", "议事时援引祖先遗训" },
+            { "冥界", "议事时顾及身后仪礼" },
+            { "寂灭", "议事时以淡泊息争" },
             // 2 经典
-            { "口传", "师徒口耳相传，草原与边地传播极快" },
-            { "唯读圣语", "圣典不可轻译，正统统一但识字门槛高" },
-            { "译经", "广译典籍入俗语，大幅提升区域识字率" },
-            { "封经", "经义定型不可篡改，极难分裂出异端" },
+            { "口传", "师徒口授的古训可作议事依据" },
+            { "唯读圣语", "议事引经须循圣语旧本" },
+            { "译经", "领祷经验 4 · 朝圣经验 9" },
+            { "封经", "议事遵从定本，不改经义" },
             // 3 祭祀
-            { "祈祷", "朝夕祷告，稳定城乡民心与信仰纯度" },
-            { "牲祭", "太牢血祭，出征前鼓舞士气与军团战力" },
-            { "斋戒", "克己清修，饥荒与战时损耗减轻" },
-            { "冥想", "禅修悟道，增进学者智慧与君主心性" },
-            { "礼乐教化", "制礼作乐，长久提升天命合法性与文治" },
-            { "朝圣", "四方朝拜圣城，繁荣商路并聚拢财富" },
-            { "圣像艺术", "金碧圣堂，奇观与文化声望卓著" },
-            { "行善济世", "施粥济贫，显著缓和城邑动荡与起义风险" },
+            { "祈祷", "议事可请教众共祷" },
+            { "牲祭", "兵额 +10%，与圣战共计一次" },
+            { "斋戒", "议事以克己清修为据" },
+            { "冥想", "领祷经验 4 · 朝圣经验 9" },
+            { "礼乐教化", "领祷经验 4 · 朝圣经验 9" },
+            { "朝圣", "朝圣耗香火 12，通常为 16" },
+            { "圣像艺术", "议事援引圣像所述的典故" },
+            { "行善济世", "施济耗香火 9，动荡 −9 · 岁礼安民 2" },
             // 4 对待异教
-            { "圣战", "对外扩张战意澎湃，但异教领地动荡加剧" },
-            { "传教热忱", "主动遣使布道，新占城邑改宗迅速" },
-            { "护教", "固守正统，抵御外教渗透能力极强" },
-            { "宽容共存", "兼容并包，异教城邑动荡减半、商贸兴盛" },
-            { "和平主义", "厌战尚和，国内繁荣度与人口增长优异" },
-            { "异端审判", "严厉肃清异端，信仰极纯但易生苛暴" },
-            { "异教税", "容许异教居留并征丁税，充盈国库收入" },
+            { "圣战", "宽容 −30 · 热忱 +36 · 兵额 +10%" },
+            { "传教热忱", "宽容 −12 · 热忱 +24 · 布道多一席" },
+            { "护教", "宽容 −10 · 热忱 +16" },
+            { "宽容共存", "宽容 +32 · 热忱 −16" },
+            { "和平主义", "宽容 +28 · 热忱 −22 · 兵额 −12%" },
+            { "异端审判", "宽容 −34 · 热忱 +32" },
+            { "异教税", "宽容 +14 · 热忱 −4 · 贡税 +8%" },
             // 5 政教
-            { "神授君权", "君权受命于天，王权与正统性获得加持" },
-            { "教权至上", "圣座凌驾世俗，宗教领袖号令天下诸王" },
-            { "政教合一", "君主兼领教权，战时动员与集权极强" },
-            { "政教分离", "俗权治国、教团治心，多元文化稳定共处" },
+            { "神授君权", "议事以君权受命为据" },
+            { "教权至上", "宽容 −8 · 热忱 +12" },
+            { "政教合一", "宽容 −8 · 热忱 +12" },
+            { "政教分离", "宽容 +12 · 热忱 −8" },
             // 6 教会组织
-            { "教阶制", "严密主教体系，跨国协同与统筹力极强" },
-            { "会众自治", "地方教团自主，极难被一击瓦解" },
-            { "神职世袭", "祭司家族世代掌礼，与世家门第紧密共生" },
-            { "什一税", "岁收十一供养圣座，宗教财富与赈济充沛" },
-            { "武僧修会", "武装修士戍边护法，显著增强精锐兵源" },
-            { "萨满", "部族巫祝沟通天地，契合游牧与山林部众" }
+            { "教阶制", "议事参照教阶上下之序" },
+            { "会众自治", "议事听取地方会众的主张" },
+            { "神职世袭", "议事援引祭司家族的旧例" },
+            { "什一税", "岁献 +1 · 与异教税共计贡税 +8%" },
+            { "武僧修会", "兵额 +15%" },
+            { "萨满", "议事可请部族巫祝作证" }
         };
 
         private static readonly Dictionary<string, string> RuleEffects = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            { "一夫一妻", "嫡庶分明，王位继承秩序稳固" },
-            { "纳妾制", "宗室子嗣繁盛，减少绝嗣风险" },
-            { "一夫多妻", "贵族联姻网络广布，易结多方盟约" },
-            { "贵族联姻优先", "世家声望增益，门第阶层壁垒森严" },
-            { "严禁离婚", "王室盟约长久稳固，难以单方撕毁" },
-            { "教廷准许", "须经圣座裁可，维系教权调停威望" },
-            { "七出休妻", "宗法家长制严明，家族秩序井然" },
-            { "合意和离", "民间婚俗开明，减少豪门私怨" },
-            { "神职独身", "教产归属圣座，杜绝神职世袭割据" },
-            { "允许娶妻", "教士融入乡里，传道与育人更亲民" },
-            { "世袭祭司", "礼官宗脉世代相承，典章不易散佚" },
-            { "科举任官", "礼部儒官选贤任能，文治效率卓著" },
-            { "男主外女主内", "传统宗法分工，兵农秩序稳定" },
-            { "男女平等", "贤才不拘性别，名臣与统帅辈出" },
-            { "女祭司尊崇", "女巫与圣女掌礼，宫廷外交柔和长久" },
-            { "严格闺训", "礼防严苛，宗族血统审查极严" },
-            { "禁绝近亲", "杜绝血统隐患，推动跨家族广结姻亲" },
-            { "表亲可婚", "亲上加亲，稳固姑舅世家联盟" },
-            { "宗室通婚", "王室血脉纯化，天命声望凝聚" },
-            { "同姓不婚", "礼法明定异姓通婚，广纳四方豪族" },
-            { "无特别戒律", "饮膳兼容四方，商旅往来无碍" },
-            { "严禁酒肉", "清心寡欲，军纪严明且少生靡费" },
-            { "素食净口", "慈悲戒杀，粮食消耗缓和、民风温和" },
-            { "斋月禁食", "岁时同守斋戒，极大增强信徒认同感" },
-            { "积极宣教", "四方遣使传法，边境改宗速率大增" },
-            { "随商路远播", "商队所至皆闻教义，海陆通商共兴" },
-            { "唯限本族", "信仰与民族紧锁，对外保守但内部极固" },
-            { "典籍教化", "以书院经学化民，识字率与文风俱兴" }
+            { "一夫一妻", "议婚时以一对配偶共同立誓为准" },
+            { "纳妾制", "婚俗案区分正室与侧室礼序" },
+            { "一夫多妻", "婚俗案须顾及各房的权利" },
+            { "贵族联姻优先", "议婚时优先审议世家盟约" },
+            { "严禁离婚", "婚约争议以守誓为先" },
+            { "教廷准许", "解约须由教会裁可" },
+            { "七出休妻", "议离时按宗族礼法审理" },
+            { "合意和离", "议离时听取双方意愿" },
+            { "神职独身", "教职案以独身誓言为准" },
+            { "允许娶妻", "议事承认教士成家" },
+            { "世袭祭司", "教职案援引家传祭职" },
+            { "科举任官", "议事以经学考选教士" },
+            { "男主外女主内", "议礼时沿用旧有家内外分工" },
+            { "男女平等", "议礼时主张男女权责相同" },
+            { "女祭司尊崇", "议礼时尊女祭司掌礼" },
+            { "严格闺训", "议礼时遵从内外礼防" },
+            { "禁绝近亲", "议婚时核查亲属关系" },
+            { "表亲可婚", "议婚时容许表亲结亲" },
+            { "宗室通婚", "议婚时容许宗室间结亲" },
+            { "同姓不婚", "议婚时核对姓氏谱牒" },
+            { "无特别戒律", "施食可循各地饮膳习惯" },
+            { "严禁酒肉", "教会供餐须避酒肉" },
+            { "素食净口", "教会供餐以素食为准" },
+            { "斋月禁食", "议膳时遵从斋月禁食习俗" },
+            { "积极宣教", "热忱 +12 · 布道多一席" },
+            { "随商路远播", "宽容 +8" },
+            { "唯限本族", "只向与主礼者同文化的人布道" },
+            { "典籍教化", "宽容 +6 · 领祷经验 4 · 朝圣经验 9" }
         };
 
         // 8 Cultural Religion Name Pools
@@ -1047,12 +1050,12 @@ namespace CK3TabletopMod
         {
             switch (scriptTypeKey)
             {
-                case "ideograph": return "+1直辖上限 · 同文城-3动荡 · 天命+1/年";
-                case "alphabet":  return "+10%识字率 · +8%王国税收 · 同文外交+12";
-                case "abjad":     return "+12%商路税收 · 传教加速 · 同文外交+12";
+                case "ideograph": return "直辖 +1 · 书面互懂达 70 时动荡 −3 · 天命低于 82 时每年 +1";
+                case "alphabet":  return "贡税 +8%";
+                case "abjad":     return "贡税 +12%";
                 case "syllabary":
-                case "abugida":   return "+35%民族同化 · 城邑-2动荡 · 同文外交+12";
-                default:          return "+6%税收 · 典籍传承";
+                case "abugida":   return "年同化进度 +3 点 · 城邑动荡 −2";
+                default:          return "识字率影响贡税";
             }
         }
 
@@ -1060,15 +1063,16 @@ namespace CK3TabletopMod
         {
             if (rec == null || rec.Doctrines == null) return "传统祭礼";
             List<string> tags = new List<string>(4);
-            if (rec.ToleranceScore >= 70) tags.Add("异教动荡仅+1");
-            else if (rec.ToleranceScore <= 30) tags.Add("异教动荡+8");
-            if (HasReligionDoctrine(rec, "武僧修会")) tags.Add("兵额+15%");
-            if (HasReligionDoctrine(rec, "圣战") || HasReligionDoctrine(rec, "牲祭")) tags.Add("兵额+10%");
-            if (HasReligionDoctrine(rec, "和平主义")) tags.Add("兵额-12%");
-            if (HasReligionDoctrine(rec, "什一税") || HasReligionDoctrine(rec, "异教税")) tags.Add("税收+8%");
-            if (HasReligionDoctrine(rec, "礼乐教化") || HasReligionDoctrine(rec, "神授君权")) tags.Add("天命稳固");
-            if (HasReligionDoctrine(rec, "行善济世") || HasReligionDoctrine(rec, "和平主义")) tags.Add("动荡-2");
-            return tags.Count > 0 ? string.Join(" · ", tags.ToArray()) : "平稳教化";
+            int unrest = rec.ToleranceScore >= 70 ? 1 : rec.ToleranceScore <= 30 ? 8 : 5;
+            tags.Add("异教动荡 +" + unrest);
+            if (HasReligionDoctrine(rec, "行善济世") || HasReligionDoctrine(rec, "和平主义"))
+                tags.Add("有信仰城市动荡 −2");
+            int levy = HasReligionDoctrine(rec, "武僧修会") ? 15 : 0;
+            if (HasReligionDoctrine(rec, "圣战") || HasReligionDoctrine(rec, "牲祭")) levy += 10;
+            if (HasReligionDoctrine(rec, "和平主义")) levy -= 12;
+            if (levy != 0) tags.Add("兵额 " + levy.ToString("+#;-#;0") + "%");
+            if (HasReligionDoctrine(rec, "什一税") || HasReligionDoctrine(rec, "异教税")) tags.Add("贡税 +8%");
+            return string.Join(" · ", tags.ToArray());
         }
 
         public static string GetCultureDerivedBuffSummaryZh(WanguoCultureRecord rec)
@@ -1106,81 +1110,132 @@ namespace CK3TabletopMod
         // Interactive Culture Ethos / Tradition / Hybridize & Adopt-Script APIs
         // =====================================================================
 
+        private static bool ReformReady()
+        {
+            return TabletopConfig.Enabled && TabletopConfig.EnableInstitutions && CK3InstitutionSystem.Ready &&
+                World.world != null && World.world.map_stats != null && !SmoothLoader.isLoading() &&
+                !CK3MapReplaySystem.IsReplaying;
+        }
+
+        private static bool LiveRealm(Kingdom realm)
+        {
+            return World.world != null && World.world.kingdoms != null && realm != null && realm.data != null &&
+                realm.id > 0 && realm.isAlive() && !realm.isRekt() && realm.isCiv() && !realm.wild &&
+                World.world.kingdoms.get(realm.id) == realm;
+        }
+
+        internal static bool CanSetEthnicPolicy(Kingdom realm)
+        {
+            return ReformReady() && LiveRealm(realm) &&
+                (!CK3LordPlaySystem.IsActive || CK3LordPlaySystem.GetPlayerKingdom() == realm);
+        }
+
+        internal static bool CanReformCulture(Culture culture)
+        {
+            if (!ReformReady() || World.world.cultures == null || culture == null || culture.data == null ||
+                culture.id <= 0 || !culture.isAlive() || culture.isRekt() ||
+                World.world.cultures.get(culture.id) != culture) return false;
+            if (!CK3LordPlaySystem.IsActive) return true;
+            Kingdom realm = CK3LordPlaySystem.GetPlayerKingdom();
+            return LiveRealm(realm) && realm.getCulture() == culture;
+        }
+
+        internal static bool CanReformReligion(Religion faith)
+        {
+            if (!ReformReady() || World.world.religions == null || faith == null || faith.data == null ||
+                faith.id <= 0 || !faith.isAlive() || faith.isRekt() ||
+                World.world.religions.get(faith.id) != faith) return false;
+            if (!CK3LordPlaySystem.IsActive) return true;
+            Kingdom realm = CK3LordPlaySystem.GetPlayerKingdom();
+            return LiveRealm(realm) && realm.getReligion() == faith;
+        }
+
         public static bool CycleCultureEthos(Culture c, out string msg)
         {
-            msg = string.Empty;
-            if (c == null || !c.isAlive()) { msg = "文化对象无效"; return false; }
+            return ChangeEthos(c, null, out msg);
+        }
+
+        internal static bool ChangeEthos(Culture c, string choice, out string msg)
+        {
+            msg = "请在本国主文化中改革理念。";
+            if (!CanReformCulture(c)) return false;
             WanguoCultureRecord rec = GetOrCreateCulture(c);
             if (rec == null) return false;
             int prev = rec.EthosIdx;
-            rec.EthosIdx = (rec.EthosIdx + 1) % CultureEthosNamesZh.Length;
-            rec.EthosZh = GetCultureEthosNameZh(rec.EthosIdx) + " · " + CultureEthosPool[Mathf.Clamp(rec.NamingStyle, 0, CultureEthosPool.Length - 1)].Split('·')[0].Trim();
-            int yr = Date.getCurrentYear();
-            AddMetaEvent(rec.Events, yr, "理念革新",
-                string.Format("文化核心理念由「{0}」转向「{1}」（{2}）。",
-                    GetCultureEthosNameZh(prev), GetCultureEthosNameZh(rec.EthosIdx), GetCultureEthosEffectZh(rec.EthosIdx)),
-                c.data != null ? c.data.creator_kingdom_id : -1L);
+            int index = choice == null ? (prev + 1) % CultureEthosNamesZh.Length : Array.IndexOf(CultureEthosNamesZh, choice);
+            if (index < 0 || index == prev) { msg = "请选择新的理念。"; return false; }
+            rec.EthosIdx = index;
+            rec.EthosZh = GetCultureEthosNameZh(index) + " · " + CultureEthosPool[rec.NamingStyle].Split('·')[0].Trim();
+            SyncCultureRecordLive(c, rec);
+            msg = "核心理念由「" + GetCultureEthosNameZh(prev) + "」转向「" + GetCultureEthosNameZh(index) + "」。";
+            AddMetaEvent(rec.Events, Date.getCurrentYear(), "理念革新", msg, c.data.creator_kingdom_id);
             StateVersion++;
             CK3InstitutionSystem.NotifyExternalStateChanged();
-            msg = string.Format("◆ 【{0}】文明理念调整为「{1}」：{2}", rec.Name, GetCultureEthosNameZh(rec.EthosIdx), GetCultureEthosEffectZh(rec.EthosIdx));
             return true;
         }
 
         public static bool CycleCultureTradition(Culture c, int slotIndex, out string msg)
         {
-            msg = string.Empty;
-            if (c == null || !c.isAlive() || slotIndex < 0 || slotIndex >= 3) { msg = "无效的文化传统槽位"; return false; }
-            WanguoCultureRecord rec = GetOrCreateCulture(c);
-            if (rec == null) return false;
-            if (rec.Traditions == null || rec.Traditions.Length != 3) rec.Traditions = BuildDefaultTraditionsForStyle(rec.NamingStyle);
+            return ChangeTradition(c, slotIndex, null, null, out msg);
+        }
 
-            string cur = rec.Traditions[slotIndex];
-            int idx = Array.IndexOf(CultureTraditionOptions, cur);
-            string next = cur;
-            for (int step = 1; step <= CultureTraditionOptions.Length; step++)
-            {
-                string cand = CultureTraditionOptions[(Math.Max(0, idx) + step) % CultureTraditionOptions.Length];
-                bool dup = false;
-                for (int j = 0; j < 3; j++) if (j != slotIndex && rec.Traditions[j] == cand) { dup = true; break; }
-                if (!dup) { next = cand; break; }
-            }
-            rec.Traditions[slotIndex] = next;
-            rec.LiteracyPct = ComputeCultureLiteracy(c, rec);
-            int yr = Date.getCurrentYear();
-            AddMetaEvent(rec.Events, yr, "传统革新",
-                string.Format("第 {0} 槽文化传统由「{1}」改为「{2}」（{3}）。", slotIndex + 1, cur, next, GetCultureTraditionEffectZh(next)),
-                c.data != null ? c.data.creator_kingdom_id : -1L);
-            StateVersion++;
-            CK3InstitutionSystem.NotifyExternalStateChanged();
-            msg = string.Format("◆ 【{0}】文化传统 →「{1}」（{2}）", rec.Name, next, GetCultureTraditionEffectZh(next));
-            return true;
+        internal static bool EditTradition(Culture c, int slot, string choice, out string msg)
+        {
+            return ChangeTradition(c, slot, choice, null, out msg);
+        }
+
+        // Only a completed local apprenticeship can pass a city here. The
+        // exchange also rechecks the original town, ownership and taught skill.
+        internal static bool CompleteHybridization(Culture culture, int slot, string learned, string cityName, out string msg)
+        {
+            msg = "本地尚未习得这项传统。";
+            if (string.IsNullOrEmpty(learned)) return false;
+            return ChangeTradition(culture, slot, learned, cityName ?? "本地", out msg);
         }
 
         public static bool TryHybridizeCulture(Culture c, out string msg)
         {
-            msg = string.Empty;
-            if (c == null || !c.isAlive()) { msg = "文化对象无效"; return false; }
-            WanguoCultureRecord rec = GetOrCreateCulture(c);
-            if (rec == null) return false;
-            if (rec.HybridCount >= 3)
+            return CK3CultureExchange.TryHybridize(c, out msg);
+        }
+
+        private static bool ChangeTradition(Culture c, int slot, string choice, string cityName, out string msg)
+        {
+            bool hybrid = cityName != null;
+            msg = "请在本国主文化中选择传统。";
+            if (slot < 0 || slot >= 3 || !CanReformCulture(c)) return false;
+            if (!hybrid && CK3LordPlaySystem.IsActive)
             {
-                msg = string.Format("【{0}】已经历 {1} 次兼收并蓄融合，文化底蕴臻于大成。", rec.Name, rec.HybridCount);
+                msg = "领主可在传习路线中采纳本地学成的技艺。";
                 return false;
             }
-            rec.HybridCount++;
-            if (rec.Traditions == null || rec.Traditions.Length != 3) rec.Traditions = BuildDefaultTraditionsForStyle(rec.NamingStyle);
-            // Grant inclusive scholarly/diplomatic bonus tradition on hybridization
-            if (!HasCultureTradition(rec, "羁縻怀柔")) rec.Traditions[2] = "羁縻怀柔";
-            else if (!HasCultureTradition(rec, "万国译馆")) rec.Traditions[2] = "万国译馆";
-            rec.AssimilationPct = Math.Min(100, rec.AssimilationPct + 12);
-            rec.LiteracyPct = Math.Min(98, rec.LiteracyPct + 8);
-            int yr = Date.getCurrentYear();
-            AddMetaEvent(rec.Events, yr, "文化融合",
-                string.Format("第 {0} 年推行第 {1} 次兼收融合，汲取异域礼法，同化度与识字率显著提升！", yr, rec.HybridCount),
-                c.data != null ? c.data.creator_kingdom_id : -1L);
+            WanguoCultureRecord rec = GetOrCreateCulture(c);
+            if (rec == null) return false;
+            if (hybrid && rec.HybridCount >= CK3CultureExchange.HybridLimit) { msg = "本文化已完成三次融合。"; return false; }
+            string current = rec.Traditions[slot];
+            if (choice == null)
+            {
+                int index = Array.IndexOf(CultureTraditionOptions, current);
+                for (int i = 1; i <= CultureTraditionOptions.Length; i++)
+                {
+                    string next = CultureTraditionOptions[(index + i) % CultureTraditionOptions.Length];
+                    if (!HasCultureTradition(rec, next)) { choice = next; break; }
+                }
+            }
+            if (Array.IndexOf(CultureTraditionOptions, choice) < 0 || HasCultureTradition(rec, choice))
+            {
+                msg = "这项技艺无效或已经是本土传统。";
+                return false;
+            }
+            rec.Traditions[slot] = choice;
+            if (hybrid) rec.HybridCount++;
+            // Recalculate from the writing system, never from an already modified literacy value.
+            SyncCultureRecordLive(c, rec);
+            msg = hybrid ? "采纳" + cityName + "传习的「" + choice + "」，替换「" + current + "」。" :
+                "第 " + (slot + 1) + " 项传统由「" + current + "」改为「" + choice + "」。";
+            AddMetaEvent(rec.Events, Date.getCurrentYear(), hybrid ? "文化融合" : "传统革新", msg,
+                c.data.creator_kingdom_id);
             StateVersion++;
             CK3InstitutionSystem.NotifyExternalStateChanged();
-            msg = string.Format("◆ 【{0}】推行文化融合成功！已融入「{1}」传统（同化 {2}% · 识字 {3}%）", rec.Name, rec.Traditions[2], rec.AssimilationPct, rec.LiteracyPct);
             return true;
         }
 
@@ -1258,17 +1313,18 @@ namespace CK3TabletopMod
         {
             switch (policy)
             {
-                case EthnicPolicyAutonomy:   return "异族动荡减半 · 异邦外交+6 · 停强制同化 · 异族城税-8%";
-                case EthnicPolicyForceAssim: return "同化速度×2.5（速转主体民族） · 转化期动荡+5";
-                default:                     return "稳步同化直辖异族城邑（每岁累积至100%改归本族）";
+                case EthnicPolicyAutonomy:   return "暂停同化 · 降低异族动荡和异圈隔阂 · 贡税 −8%";
+                case EthnicPolicyForceAssim: return "同化每年基础 +15 · 异族城动荡 +5";
+                default:                     return "同化每年基础 +6 · 满 100 后改变城市文化与语言";
             }
         }
 
         public static void SetEthnicPolicy(Kingdom k, int policy, out string msg)
         {
             msg = string.Empty;
-            if (k == null || !k.isAlive() || k.data == null) { msg = "王国无效"; return; }
+            if (!CanSetEthnicPolicy(k)) { msg = "请在本国颁布民族国策。"; return; }
             int p = Mathf.Clamp(policy, EthnicPolicyIntegrate, EthnicPolicyForceAssim);
+            if (GetEthnicPolicy(k) == p) { msg = "该国策已在施行。"; return; }
             k.data.set(KeyKingdomEthnicPolicy, p);
             StateVersion++;
             CK3InstitutionSystem.NotifyExternalStateChanged();
@@ -1803,63 +1859,61 @@ namespace CK3TabletopMod
             return RuleEffects.TryGetValue(ruleName, out eff) ? eff : "传统教规仪制";
         }
 
+        internal static string FaithPreview(WanguoReligionRecord current, bool rule, int slot, string choice)
+        {
+            var draft = new WanguoReligionRecord
+            {
+                Doctrines = (string[])current.Doctrines.Clone(),
+                Rules = (string[])current.Rules.Clone()
+            };
+            (rule ? draft.Rules : draft.Doctrines)[slot] = choice;
+            RecalcReligionScores(draft);
+            string effect = rule ? GetRuleEffectZh(choice) : GetDoctrineEffectZh(choice);
+            if (draft.ToleranceScore != current.ToleranceScore || draft.ZealScore != current.ZealScore)
+                effect += "\n宽容 " + current.ToleranceScore + " → " + draft.ToleranceScore +
+                    "   热忱 " + current.ZealScore + " → " + draft.ZealScore;
+            return effect;
+        }
+
+        internal static string[] FaithOptions(bool rule, int slot)
+        {
+            string[][] options = rule ? RuleOptions : DoctrineOptions;
+            return slot >= 0 && slot < options.Length ? options[slot] : null;
+        }
+
         public static bool CycleDoctrineReform(Religion r, int slotIndex, out string msg)
         {
-            msg = string.Empty;
-            if (r == null || !r.isAlive() || slotIndex < 0 || slotIndex >= DoctrineOptions.Length)
-            {
-                msg = "无效的教义槽位";
-                return false;
-            }
-            WanguoReligionRecord rec = GetOrCreateReligion(r);
-            if (rec == null) return false;
-
-            string[] opts = DoctrineOptions[slotIndex];
-            string cur = rec.Doctrines[slotIndex];
-            int idx = Array.IndexOf(opts, cur);
-            int nextIdx = (idx + 1) % opts.Length;
-            string next = opts[nextIdx];
-            rec.Doctrines[slotIndex] = next;
-            RecalcReligionScores(rec);
-
-            int yr = Date.getCurrentYear();
-            string slotLbl = DoctrineSlotLabelsZh[slotIndex];
-            AddMetaEvent(rec.Events, yr, "教义改革",
-                string.Format("宗教会议修订「{0}」教义：由「{1}」改为「{2}」。", slotLbl, cur, next),
-                rec.SeeRealmId);
-
-            StateVersion++;
-            msg = string.Format("◆ 已修订【{0}】{1}教义 →「{2}」（{3}）", rec.Name, slotLbl, next, GetDoctrineEffectZh(next));
-            return true;
+            return ChangeFaith(r, false, slotIndex, null, out msg);
         }
 
         public static bool CycleRuleReform(Religion r, int ruleIndex, out string msg)
         {
-            msg = string.Empty;
-            if (r == null || !r.isAlive() || ruleIndex < 0 || ruleIndex >= RuleOptions.Length)
-            {
-                msg = "无效的教规条目";
-                return false;
-            }
+            return ChangeFaith(r, true, ruleIndex, null, out msg);
+        }
+
+        internal static bool ChangeFaith(Religion r, bool rule, int slot, string choice, out string msg)
+        {
+            msg = "请在本国国教中修订教义或教规。";
+            if (!CanReformReligion(r)) return false;
+            string[] options = FaithOptions(rule, slot);
+            if (options == null) { msg = "无效的议题。"; return false; }
             WanguoReligionRecord rec = GetOrCreateReligion(r);
             if (rec == null) return false;
-
-            string[] opts = RuleOptions[ruleIndex];
-            string cur = rec.Rules[ruleIndex];
-            int idx = Array.IndexOf(opts, cur);
-            int nextIdx = (idx + 1) % opts.Length;
-            string next = opts[nextIdx];
-            rec.Rules[ruleIndex] = next;
+            string[] current = rule ? rec.Rules : rec.Doctrines;
+            string previous = current[slot];
+            if (choice == null) choice = options[(Array.IndexOf(options, previous) + 1) % options.Length];
+            if (Array.IndexOf(options, choice) < 0 || choice == previous)
+            {
+                msg = "请选择此议题的另一项主张。";
+                return false;
+            }
+            current[slot] = choice;
             RecalcReligionScores(rec);
-
-            int yr = Date.getCurrentYear();
-            string slotLbl = RuleSlotLabelsZh[ruleIndex];
-            AddMetaEvent(rec.Events, yr, "教规修订",
-                string.Format("颁布新教规「{0}」：由「{1}」改为「{2}」。", slotLbl, cur, next),
-                rec.SeeRealmId);
-
+            string subject = (rule ? RuleSlotLabelsZh : DoctrineSlotLabelsZh)[slot];
+            msg = subject + "由「" + previous + "」改为「" + choice + "」。";
+            AddMetaEvent(rec.Events, Date.getCurrentYear(), rule ? "教规修订" : "教义改革", msg, rec.SeeRealmId);
             StateVersion++;
-            msg = string.Format("◆ 已修订【{0}】{1}教规 →「{2}」（{3}）", rec.Name, slotLbl, next, GetRuleEffectZh(next));
+            CK3InstitutionSystem.NotifyExternalStateChanged();
             return true;
         }
 
@@ -2127,7 +2181,7 @@ namespace CK3TabletopMod
             for (int i = 0; i < ks.Count; i++)
             {
                 Kingdom k = ks[i];
-                if (k != null && k.isAlive() && k.isCiv() && !k.wild && k.getReligion() == r)
+                if (LiveRealm(k) && k.getReligion() == r)
                     res.Add(k);
             }
             res.Sort(CompareKingdomsByPopDesc);
@@ -2161,7 +2215,7 @@ namespace CK3TabletopMod
             for (int i = 0; i < ks.Count; i++)
             {
                 Kingdom k = ks[i];
-                if (k != null && k.isAlive() && k.isCiv() && !k.wild && k.getCulture() == c)
+                if (LiveRealm(k) && k.getCulture() == c)
                     res.Add(k);
             }
             res.Sort(CompareKingdomsByPopDesc);
@@ -2561,7 +2615,7 @@ namespace CK3TabletopMod
 
             // 1. Holy city: creator city if alive, else largest follower city
             City holy = (rec.HolyCityId > 0L && World.world.cities != null) ? World.world.cities.get(rec.HolyCityId) : null;
-            if (holy == null || holy.isRekt() || holy.data == null || !holy.isAlive())
+            if (holy == null || holy.isRekt() || holy.data == null || !holy.isAlive() || !LiveRealm(holy.kingdom))
             {
                 City best = null;
                 int bestPop = -1;
@@ -2570,7 +2624,9 @@ namespace CK3TabletopMod
                     for (int i = 0; i < r.cities.Count; i++)
                     {
                         City c = r.cities[i];
-                        if (c != null && c.data != null && !c.isRekt() && c.isAlive() && c.getPopulationPeople() > bestPop)
+                        if (c != null && c.data != null && !c.isRekt() && c.isAlive() && LiveRealm(c.kingdom) &&
+                            World.world.cities != null && World.world.cities.get(c.id) == c &&
+                            c.getReligion() == r && c.getPopulationPeople() > bestPop)
                         {
                             bestPop = c.getPopulationPeople();
                             best = c;
@@ -2595,7 +2651,7 @@ namespace CK3TabletopMod
                 for (int i = 0; i < r.kingdoms.Count; i++)
                 {
                     Kingdom k = r.kingdoms[i];
-                    if (k != null && !k.isRekt() && k.isAlive() && k.isCiv() && k.getPopulationTotal() > bestP)
+                    if (LiveRealm(k) && k.getReligion() == r && k.getPopulationTotal() > bestP)
                     {
                         bestP = k.getPopulationTotal();
                         seeK = k;
@@ -2614,7 +2670,7 @@ namespace CK3TabletopMod
             }
 
             Actor elected = null;
-            if (holy != null && holy.isAlive() && EligibleHead(holy.leader, r) && !holy.leader.isKing())
+            if (holy != null && holy.isAlive() && EligibleHead(holy.leader, r) && holy.leader.city == holy && !holy.leader.isKing())
             {
                 elected = holy.leader;
             }
@@ -2659,7 +2715,8 @@ namespace CK3TabletopMod
         private static bool EligibleHead(Actor actor, Religion faith)
         {
             return actor != null && actor.data != null && !actor.isRekt() && actor.isAlive() &&
-                actor.isAdult() && actor.religion == faith;
+                actor.isAdult() && actor.religion == faith && World.world != null && World.world.units != null &&
+                World.world.units.get(actor.id) == actor;
         }
 
         // A language keeps its grammar when borrowing a different writing system.
@@ -2732,47 +2789,52 @@ namespace CK3TabletopMod
             rec.GovTendencyZh = CultureGovTendencyPool[s];
             rec.NamingSampleZh = CultureNamingSamplePool[s];
 
-            // Derive PrimaryScript & Literacy from dominant city's language if available
-            Language primaryLang = null;
-            int totalPop = 0;
-            int sameCultPop = 0;
-            if (c.cities != null)
-            {
-                for (int i = 0; i < c.cities.Count; i++)
-                {
-                    City ct = c.cities[i];
-                    if (ct == null || !ct.isAlive()) continue;
-                    if (primaryLang == null) primaryLang = ct.getLanguage();
-                    int cp = Math.Max(1, ct.getPopulationPeople());
-                    totalPop += cp;
-                    long domCid;
-                    string domEth;
-                    int domSt;
-                    float domShare;
-                    string bd;
-                    CK3DynastySystem.GetCityEthnicityStats(ct, out domCid, out domEth, out domSt, out domShare, out bd);
-                    if (domCid == c.id) sameCultPop += Mathf.RoundToInt(cp * domShare);
-                }
-            }
-            if (primaryLang != null)
-            {
-                WanguoLanguageRecord lRec = GetOrCreateLanguage(primaryLang);
-                if (lRec != null)
-                {
-                    rec.PrimaryScriptZh = lRec.ScriptName;
-                    rec.LiteracyPct = lRec.LiteracyPct;
-                }
-            }
-            else
-            {
-                rec.PrimaryScriptZh = NativeScripts[s].Name;
-                rec.LiteracyPct = NativeScripts[s].BaseLiteracy;
-            }
+            // A culture's first city need not speak its most widely used
+            // language. Count residents, including minorities in other towns,
+            // and use the same result for the overview, script and literacy.
+            SurveyResidents(c, rec);
+            Language primary = rec.PrimaryLanguageId > 0 ? World.world.languages.get(rec.PrimaryLanguageId) : null;
+            WanguoLanguageRecord writing = primary != null ? GetOrCreateLanguage(primary) : null;
+            rec.PrimaryScriptZh = writing != null ? writing.ScriptName : NativeScripts[s].Name;
+            rec.LiteracyPct = writing != null ? writing.LiteracyPct : NativeScripts[s].BaseLiteracy;
             rec.LiteracyPct = ComputeCultureLiteracy(c, rec);
+        }
 
-            rec.AssimilationPct = totalPop > 0
-                ? Mathf.Clamp(Mathf.RoundToInt(100f * sameCultPop / totalPop), 15, 100)
-                : 75;
+        private static void SurveyResidents(Culture c, WanguoCultureRecord rec)
+        {
+            rec.Residents = rec.LocalMembers = rec.AssimilationPct = 0;
+            rec.PrimaryLanguageId = 0;
+            if (c.cities == null || World.world == null || World.world.cities == null || World.world.units == null) return;
+            var languages = new Dictionary<long, int>(4);
+            int most = 0;
+            for (int i = 0; i < c.cities.Count; i++)
+            {
+                City town = c.cities[i];
+                if (town == null || town.data == null || !town.isAlive() || town.isRekt() || town.units == null ||
+                    town.getCulture() != c || World.world.cities.get(town.id) != town) continue;
+                for (int j = 0; j < town.units.Count; j++)
+                {
+                    Actor person = town.units[j];
+                    if (person == null || person.data == null || person.asset == null || person.city != town ||
+                        person.kingdom != town.kingdom || !person.isAlive() || person.isRekt() || !person.isSapient() ||
+                        World.world.units.get(person.id) != person) continue;
+                    rec.Residents++;
+                    if (person.culture == c) rec.LocalMembers++;
+                    Language lang = person.language;
+                    if (lang == null || lang.data == null || !lang.isAlive() || lang.isRekt() ||
+                        World.world.languages == null || World.world.languages.get(lang.id) != lang) continue;
+                    int count;
+                    languages.TryGetValue(lang.id, out count);
+                    languages[lang.id] = ++count;
+                    if (count > most || (count == most && lang.id < rec.PrimaryLanguageId))
+                    {
+                        most = count;
+                        rec.PrimaryLanguageId = lang.id;
+                    }
+                }
+            }
+            if (rec.Residents > 0)
+                rec.AssimilationPct = Mathf.RoundToInt(100f * rec.LocalMembers / rec.Residents);
         }
 
         internal static void AddMetaEvent(List<WanguoMetaEvent> list, int year, string kind, string summary, long relId)

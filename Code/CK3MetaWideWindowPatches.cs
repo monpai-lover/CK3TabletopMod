@@ -4,6 +4,8 @@ using HarmonyLib;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.UI;
+using Meta = CK3TabletopMod.CK3WanguoMetaSystem;
+using Folio = CK3TabletopMod.CK3FolioUI;
 
 namespace CK3TabletopMod
 {
@@ -12,7 +14,7 @@ namespace CK3TabletopMod
     ///   1. ClanWindow     -> 《萬國沙盤》世家宽窗（双栏概览 + 可视化代际族谱[活彩点击直跳本人/亡者黑白带殁] + 族内大事记）
     ///   2. CultureWindow  -> 《萬國沙盤》文化宽窗（文明圈/1:1民族/官方文字 + 文化特质/同化识字 + 国家聚落 + 编年史）
     ///   3. ReligionWindow -> 《萬國沙盤》宗教宽窗（宗派大类/圣城/领袖小人框 + 双列7教义&amp;7教规[可一键改革] + 信奉国 + 编年史）
-    ///   4. LanguageWindow -> 《萬國沙盤》语言宽窗（语系/文字体系[可一键文字改革]/通用语排名 + 同文亲属互懂 + 使用国 + 演化史）
+    ///   4. LanguageWindow -> 《萬國沙盤》语言宽窗（语系/文字体系与文字改革/通用语排名 + 同文亲属互懂 + 使用国 + 演化史）
     /// Preserves authentic WorldBox ScrollWindow stone borders, Main Banner, NameInput, MottoInput, and all secondary tabs!
     /// </summary>
     public static partial class CK3MetaWideWindowPatches
@@ -736,7 +738,7 @@ namespace CK3TabletopMod
             string circleName = (rec != null && !string.IsNullOrEmpty(rec.CultureCircleZh)) ? rec.CultureCircleZh : CK3DynastySystem.GetCultureCircleName(style);
             string ethName = (rec != null && !string.IsNullOrEmpty(rec.EthnicityName)) ? rec.EthnicityName : CK3DynastySystem.GetOrAssignEthnicityName(culture, null);
             string primaryScript = (rec != null && !string.IsNullOrEmpty(rec.PrimaryScriptZh)) ? rec.PrimaryScriptZh : "古典文字";
-            Language domLang = ResolveDominantLanguageForCulture(culture);
+            Language domLang = rec != null && rec.PrimaryLanguageId > 0 ? World.world.languages?.get(rec.PrimaryLanguageId) : null;
 
             int popCount = culture.units != null ? culture.units.Count : 0;
             int cityCount = culture.cities != null ? culture.cities.Count : 0;
@@ -756,9 +758,9 @@ namespace CK3TabletopMod
 
             RectTransform ethRow = CK3DeJureNativeWindow.CreateHRow(leftBox, 4f);
             CreateColorSwatch(ethRow, ethCol, 9f, 9f);
-            CK3DeJureNativeWindow.CreateText(ethRow, string.Format("1:1 对应民族：{0}", ethName), 7, CK3DeJureNativeWindow.ColCream, TextAnchor.MiddleLeft, FontStyle.Bold);
+            CK3DeJureNativeWindow.CreateText(ethRow, "民族  " + Folio.Short(ethName, 16), 7, CK3DeJureNativeWindow.ColCream, TextAnchor.MiddleLeft, FontStyle.Bold);
 
-            CK3DeJureNativeWindow.CreateStatRow(leftBox, 0, "官方文字", primaryScript, ColCyan, "iconBooks");
+            CK3DeJureNativeWindow.CreateStatRow(leftBox, 0, domLang != null ? "通行文字" : "传统文字", primaryScript, ColCyan, "iconBooks");
             if (domLang != null && domLang.isAlive())
             {
                 Language capLang = domLang;
@@ -769,7 +771,7 @@ namespace CK3TabletopMod
             }
             else
             {
-                CK3DeJureNativeWindow.CreateStatRow(leftBox, 1, "主导语言", "尚无成文语", CK3DeJureNativeWindow.ColMuted, "iconLanguage");
+                CK3DeJureNativeWindow.CreateStatRow(leftBox, 1, "主导语言", "暂无定居者使用", CK3DeJureNativeWindow.ColMuted, "iconLanguage");
             }
             CK3DeJureNativeWindow.CreateStatRow(leftBox, 0, "文化规模",
                 string.Format("{0}人 · {1}城 · {2}国 · {3}典籍", popCount, cityCount, cultKingdoms.Count, bookCount),
@@ -813,45 +815,38 @@ namespace CK3TabletopMod
                     CK3InstitutionSystem.ToggleScriptMode();
             }, flexibleWidth: true, activeHighlight: CK3InstitutionSystem.ActiveCustomMode == CustomMapMode.Script);
 
-            // Section 2: 《萬國沙盤》文明理念、三条文化传统（实效可改）& 民族国策双列卡
-            CK3DeJureNativeWindow.CreateFlankedSectionTitle(root, "文明理念、文化传统与民族国策（点 [改] 实时革新）", "iconCulture");
+            bool canReform = rec != null && Meta.CanReformCulture(culture);
+            bool lord = CK3LordPlaySystem.IsActive;
+            long viewId = culture.id;
+            var review = new Review(root, sw, "culture",
+                () => SelectedMetas.selected_culture == culture && culture != null && culture.data != null &&
+                    culture.id == viewId && World.world.cultures != null && World.world.cultures.get(viewId) == culture,
+                () => RenderCultureWideWindow(win, sw, culture, true));
+            CK3DeJureNativeWindow.CreateFlankedSectionTitle(root, "文明理念、传统与民族国策", "iconCulture");
+            if (lord) Folio.Body(root, canReform
+                ? "本国可修订理念。待城中学成外来技艺，可将其纳入全文化共享的三项传统。"
+                : "这是他邦的文化。领主可以查看风土与传习路线。", Folio.Culture, 7);
             RectTransform tLeft, tRight;
             CreateTwoColRow(root, 4f, out tLeft, out tRight, 0.56f, 0.44f);
-
             RectTransform tLeftBox = CK3DeJureNativeWindow.CreateNativeBox(tLeft, 4, 2);
             int curEthos = rec != null ? rec.EthosIdx : 0;
-            DrawReformSlotRow(tLeftBox, 0, "核心理念",
-                CK3WanguoMetaSystem.GetCultureEthosNameZh(curEthos),
-                CK3WanguoMetaSystem.GetCultureEthosEffectZh(curEthos),
-                () =>
-                {
-                    string msg;
-                    if (CK3WanguoMetaSystem.CycleCultureEthos(culture, out msg))
-                    {
-                        if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(msg))
-                            TabletopControlUI.Instance.ShowToast(msg);
-                        RenderCultureWideWindow(win, sw, culture, preserveScroll: true);
-                    }
-                });
+            review.Slot(tLeftBox, 0, "核心理念", Meta.GetCultureEthosNameZh(curEthos),
+                Meta.GetCultureEthosEffectZh(curEthos), Folio.Culture,
+                canReform ? Meta.CultureEthosNamesZh : null,
+                choice => Meta.GetCultureEthosEffectZh(Array.IndexOf(Meta.CultureEthosNamesZh, choice)),
+                () => Meta.CanReformCulture(culture) && rec.EthosIdx == curEthos,
+                (string next, out string msg) => Meta.ChangeEthos(culture, next, out msg));
 
-            string[] trads = (rec != null && rec.Traditions != null && rec.Traditions.Length == 3)
-                ? rec.Traditions : new[] { "科举取士", "书院兴学", "水利农耕" };
+            string[] trads = rec != null && rec.Traditions != null && rec.Traditions.Length == 3
+                ? rec.Traditions : new string[3];
             for (int ti = 0; ti < 3; ti++)
             {
-                int capSlot = ti;
-                string tName = !string.IsNullOrEmpty(trads[ti]) ? trads[ti] : "传统技艺";
-                DrawReformSlotRow(tLeftBox, ti + 1, "文化传统" + (ti + 1),
-                    tName, CK3WanguoMetaSystem.GetCultureTraditionEffectZh(tName),
-                    () =>
-                    {
-                        string msg;
-                        if (CK3WanguoMetaSystem.CycleCultureTradition(culture, capSlot, out msg))
-                        {
-                            if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(msg))
-                                TabletopControlUI.Instance.ShowToast(msg);
-                            RenderCultureWideWindow(win, sw, culture, preserveScroll: true);
-                        }
-                    });
+                int slot = ti;
+                string tName = trads[ti] ?? "传统技艺";
+                review.Slot(tLeftBox, ti + 1, "传统 " + (ti + 1), tName, Meta.GetCultureTraditionEffectZh(tName),
+                    Folio.Culture, canReform && !lord ? Meta.CultureTraditionOptions : null, Meta.GetCultureTraditionEffectZh,
+                    () => Meta.CanReformCulture(culture) && rec.Traditions == trads && trads[slot] == tName,
+                    (string next, out string msg) => Meta.EditTradition(culture, slot, next, out msg), trads);
             }
             CK3DeJureNativeWindow.CreateStatRow(tLeftBox, 0, "政制取向", rec != null && !string.IsNullOrEmpty(rec.GovTendencyZh) ? rec.GovTendencyZh : "古典王制", CK3DeJureNativeWindow.ColCream, "iconKings");
             CK3DeJureNativeWindow.CreateStatRow(tLeftBox, 1, "命名风貌", rec != null && !string.IsNullOrEmpty(rec.NamingSampleZh) ? rec.NamingSampleZh : culture.name, ColCyan, "iconBooks");
@@ -861,50 +856,43 @@ namespace CK3TabletopMod
             int lit = rec != null ? Mathf.Clamp(rec.LiteracyPct, 0, 100) : 35;
             Color assimCol = assim >= 65 ? CK3DeJureNativeWindow.ColGreen : (assim >= 35 ? CK3DeJureNativeWindow.ColAmber : CK3DeJureNativeWindow.ColRed);
             Color litCol = lit >= 60 ? ColCyan : (lit >= 30 ? CK3DeJureNativeWindow.ColGold : CK3DeJureNativeWindow.ColMuted);
-            CK3DeJureNativeWindow.CreateStatRow(tRightBox, 0, "文化同化度", assim + "%", assimCol, "iconCulture");
-            CK3DeJureNativeWindow.CreateProgressBar(tRightBox, assim / 100f, assimCol);
+            bool populated = rec != null && rec.Residents > 0;
+            CK3DeJureNativeWindow.CreateStatRow(tRightBox, 0, "城中同文化居民",
+                populated ? rec.LocalMembers + "/" + rec.Residents + " · " + assim + "%" : "暂无居民",
+                populated ? assimCol : CK3DeJureNativeWindow.ColMuted, "iconCulture");
+            if (populated) CK3DeJureNativeWindow.CreateProgressBar(tRightBox, assim / 100f, assimCol);
             CK3DeJureNativeWindow.CreateStatRow(tRightBox, 1, "民众识字率", lit + "%", litCol, "iconBooks");
             CK3DeJureNativeWindow.CreateProgressBar(tRightBox, lit / 100f, litCol);
 
-            // Cultural Hybridization button
-            string hybLabel = (rec != null && rec.HybridCount > 0)
-                ? string.Format("◆ 推行文化融合（已融合{0}次）", rec.HybridCount)
-                : "◆ 推行文化融合（兼收异域传统）";
-            CK3DeJureNativeWindow.CreateIconTextButton(tRightBox, "iconCulture", hybLabel, 0f, 17f, () =>
+            if (rec != null && CK3InstitutionSystem.Ready && TabletopConfig.EnableInstitutions)
             {
-                string msg;
-                CK3WanguoMetaSystem.TryHybridizeCulture(culture, out msg);
-                if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(msg))
-                    TabletopControlUI.Instance.ShowToast(msg);
-                RenderCultureWideWindow(win, sw, culture, preserveScroll: true);
-            }, flexibleWidth: true, activeHighlight: rec == null || rec.HybridCount < 3);
+                Folio.Body(tRightBox, "文化融合   " + rec.HybridCount + " / " + CK3CultureExchange.HybridLimit, Folio.Culture);
+                Folio.Choice(tRightBox, "查看传习与融合", Folio.Culture, review.Check(() => true, () => OpenCulture(culture)));
+            }
 
-            // Leading Kingdom Ethnic Policy quick-selector right inside CultureWindow!
-            if (cultKingdoms.Count > 0 && cultKingdoms[0] != null && cultKingdoms[0].isAlive())
+            // In ruler mode the largest kingdom of the same culture can be a foreign power.
+            Kingdom leadK = lord ? CK3LordPlaySystem.GetPlayerKingdom() : cultKingdoms.Count > 0 ? cultKingdoms[0] : null;
+            if (canReform && Meta.CanSetEthnicPolicy(leadK) && leadK.getCulture() == culture)
             {
-                Kingdom leadK = cultKingdoms[0];
-                int curPol = CK3WanguoMetaSystem.GetEthnicPolicy(leadK);
-                CK3DeJureNativeWindow.CreateText(tRightBox,
-                    string.Format("◆ {0} 民族国策", leadK.name),
-                    6, CK3DeJureNativeWindow.ColGold, TextAnchor.MiddleLeft, FontStyle.Bold);
+                int policy = Meta.GetEthnicPolicy(leadK);
+                long realmId = leadK.id;
+                Folio.Body(tRightBox, Folio.Short(leadK.name) + " · 民族国策", CK3DeJureNativeWindow.ColGold, 7);
                 RectTransform polRow = CK3DeJureNativeWindow.CreateHRow(tRightBox, 2f);
                 for (int pi = 0; pi <= 2; pi++)
                 {
-                    int capP = pi;
-                    CK3DeJureNativeWindow.CreateToggleButton(polRow,
-                        CK3WanguoMetaSystem.GetEthnicPolicyLabelZh(capP),
-                        curPol == capP, 15f, () =>
+                    int target = pi;
+                    Folio.Choice(polRow, Meta.GetEthnicPolicyLabelZh(target), Folio.Culture,
+                        review.Check(() => Meta.CanSetEthnicPolicy(leadK) && leadK.id == realmId &&
+                            leadK.getCulture() == culture && Meta.GetEthnicPolicy(leadK) == policy, () =>
                         {
-                            string pm;
-                            CK3WanguoMetaSystem.SetEthnicPolicy(leadK, capP, out pm);
-                            if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(pm))
-                                TabletopControlUI.Instance.ShowToast(pm);
-                            RenderCultureWideWindow(win, sw, culture, preserveScroll: true);
-                        });
+                            if (target == policy) return;
+                            string message;
+                            Meta.SetEthnicPolicy(leadK, target, out message);
+                            Folio.Toast(message);
+                            RenderCultureWideWindow(win, sw, culture, true);
+                        }), target == policy);
                 }
-                CK3DeJureNativeWindow.CreateText(tRightBox,
-                    CK3WanguoMetaSystem.GetEthnicPolicyEffectZh(curPol),
-                    6, ColCyan, TextAnchor.MiddleLeft);
+                Folio.Body(tRightBox, Meta.GetEthnicPolicyEffectZh(policy), ColCyan, 7);
             }
 
             // Section 3: 本文化国家与代表聚落（双列紧凑卡片）
@@ -977,27 +965,6 @@ namespace CK3TabletopMod
             FinalizeMetaLayout(sw, root, preserveScroll, savedScroll);
         }
 
-        private static Language ResolveDominantLanguageForCulture(Culture culture)
-        {
-            if (culture == null || culture.cities == null || culture.cities.Count == 0) return null;
-            Dictionary<long, int> counts = new Dictionary<long, int>(4);
-            Language best = null;
-            int bestScore = 0;
-            for (int i = 0; i < culture.cities.Count; i++)
-            {
-                City c = culture.cities[i];
-                if (c == null || !c.isAlive()) continue;
-                Language lg = c.language;
-                if (lg == null || !lg.isAlive()) continue;
-                int v;
-                counts.TryGetValue(lg.id, out v);
-                v += Math.Max(1, c.getPopulationPeople());
-                counts[lg.id] = v;
-                if (v > bestScore) { bestScore = v; best = lg; }
-            }
-            return best;
-        }
-
         // =====================================================================
         // 3. ReligionWindow -> 《萬國沙盤》宗教宽窗（圣城/领袖 + 7教义7教规改革）
         // =====================================================================
@@ -1022,8 +989,14 @@ namespace CK3TabletopMod
                     return;
                 }
             }
-            int popCount = religion.units != null ? religion.units.Count : 0;
-            int cityCount = religion.cities != null ? religion.cities.Count : 0;
+            int popCount, cityCount;
+            Actor headLive;
+            bool counted = CK3FaithSystem.TryOverview(religion, rec, out popCount, out cityCount, out headLive);
+            if (!counted)
+            {
+                popCount = religion.units != null ? religion.units.Count : 0;
+                cityCount = religion.cities != null ? religion.cities.Count : 0;
+            }
             int bookCount = religion.books != null ? religion.books.count() : 0;
             List<Kingdom> followerKingdoms = CK3WanguoMetaSystem.GetFollowersKingdoms(religion) ?? new List<Kingdom>();
 
@@ -1045,19 +1018,20 @@ namespace CK3TabletopMod
                 City capHoly = holyCity;
                 string ownerTag = (holyCity.kingdom != null && holyCity.kingdom.isAlive()) ? (" (" + holyCity.kingdom.name + ")") : string.Empty;
                 CK3DeJureNativeWindow.CreateClickableRow(leftBox, 0, "iconCity",
-                    "创教圣城", capHoly.name + ownerTag + " ▸",
+                    "现今圣城", capHoly.name + ownerTag + " ▸",
                     CK3DeJureNativeWindow.ColMuted, CK3DeJureNativeWindow.ColGold,
                     () => JumpToCity(capHoly));
             }
             else
             {
-                CK3DeJureNativeWindow.CreateStatRow(leftBox, 0, "创教圣城",
+                CK3DeJureNativeWindow.CreateStatRow(leftBox, 0, "现今圣城",
                     rec != null && !string.IsNullOrEmpty(rec.HolyCityName) ? (rec.HolyCityName + " [故址]") : "圣地未定",
                     ColDeadName, "iconCity");
             }
 
             CK3DeJureNativeWindow.CreateStatRow(leftBox, 1, "教徒规模",
-                string.Format("{0}人 · {1}城 · {2}国 · {3}经典", popCount, cityCount, followerKingdoms.Count, bookCount),
+                string.Format("{0}人 · {1}{2} · {3}国 · {4}经", popCount, cityCount, counted ? "教区" : "主信城",
+                    followerKingdoms.Count, bookCount),
                 CK3DeJureNativeWindow.ColCream, "iconPopulation");
 
             int tol = rec != null ? Mathf.Clamp(rec.ToleranceScore, 0, 100) : 50;
@@ -1072,11 +1046,10 @@ namespace CK3TabletopMod
 
             // Right Card: Religious Head Portrait + See Realm + Founder
             RectTransform rightBox = CK3DeJureNativeWindow.CreateNativeBox(rightCol, 4, 2);
-            long headId = rec != null ? rec.HeadActorId : -1L;
-            Actor headLive = CK3DynastySystem.TryFindLiveActor(headId);
-            DynastyMemberRecord headRec = CK3DynastySystem.GetMemberRecord(headId);
+            long headId = headLive != null ? headLive.id : 0L;
+            DynastyMemberRecord headRec = headId > 0 ? CK3DynastySystem.GetMemberRecord(headId) : null;
             string headTitle = rec != null && !string.IsNullOrEmpty(rec.HeadTitleZh) ? rec.HeadTitleZh : "大祭司";
-            string headName = headLive != null ? headLive.getName() : (rec != null && !string.IsNullOrEmpty(rec.HeadName) ? rec.HeadName : "教廷虚席");
+            string headName = headLive != null ? headLive.getName() : "领袖虚席";
 
             RectTransform headRow = CK3DeJureNativeWindow.CreateHRow(rightBox, 5f);
             CreateNativeActorPortraitBox(headRow, headLive, headRec, headId, 40f);
@@ -1126,54 +1099,19 @@ namespace CK3TabletopMod
                 CK3DeJureNativeWindow.CreateStatRow(rightBox, 1, "创教先知", string.IsNullOrEmpty(fName) ? "上古先知" : fName, ColDeadName, "iconKings");
             }
 
-            // Section 2: 7 Doctrines & 7 Rules Matrix with interactive [改] reform buttons!
-            CK3DeJureNativeWindow.CreateFlankedSectionTitle(root, "七栏教义矩阵与七条教规（点 [改] 实时改革）", "iconReligion");
+            bool canReform = rec != null && Meta.CanReformReligion(religion);
+            long viewId = religion.id;
+            var review = new Review(root, sw, "religion",
+                () => SelectedMetas.selected_religion == religion && religion != null && religion.data != null &&
+                    religion.id == viewId && World.world.religions != null && World.world.religions.get(viewId) == religion,
+                () => RenderReligionWideWindow(win, sw, religion, true));
+            CK3DeJureNativeWindow.CreateFlankedSectionTitle(root, "教义与教规", "iconReligion");
+            Folio.Body(root, canReform ? "点选修订可比较主张。颁行后，全教各国共同遵守。"
+                : "领主只能修订本国国教。", Folio.Faith, 7);
             RectTransform dCol, rCol;
             CreateTwoColRow(root, 4f, out dCol, out rCol, 0.50f, 0.50f);
-
-            RectTransform docBox = CK3DeJureNativeWindow.CreateNativeBox(dCol, 4, 2);
-            CK3DeJureNativeWindow.CreateText(docBox, "◆ 七栏核心教义", 7, CK3DeJureNativeWindow.ColGold, TextAnchor.MiddleLeft, FontStyle.Bold);
-            string[] docSlots = CK3WanguoMetaSystem.DoctrineSlotLabelsZh;
-            for (int i = 0; i < 7; i++)
-            {
-                string slotLbl = (docSlots != null && i < docSlots.Length) ? docSlots[i] : ("教义" + (i + 1));
-                string curVal = (rec != null && rec.Doctrines != null && i < rec.Doctrines.Length && !string.IsNullOrEmpty(rec.Doctrines[i]))
-                    ? rec.Doctrines[i] : "传统教义";
-                string eff = CK3WanguoMetaSystem.GetDoctrineEffectZh(curVal);
-                int capSlot = i;
-                DrawReformSlotRow(docBox, i, slotLbl, curVal, eff, () =>
-                {
-                    string msg;
-                    if (CK3WanguoMetaSystem.CycleDoctrineReform(religion, capSlot, out msg))
-                    {
-                        if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(msg))
-                            TabletopControlUI.Instance.ShowToast(msg);
-                        RenderReligionWideWindow(win, sw, religion, preserveScroll: true);
-                    }
-                });
-            }
-
-            RectTransform ruleBox = CK3DeJureNativeWindow.CreateNativeBox(rCol, 4, 2);
-            CK3DeJureNativeWindow.CreateText(ruleBox, "◆ 七条戒律教规", 7, CK3DeJureNativeWindow.ColGold, TextAnchor.MiddleLeft, FontStyle.Bold);
-            string[] ruleSlots = CK3WanguoMetaSystem.RuleSlotLabelsZh;
-            for (int i = 0; i < 7; i++)
-            {
-                string slotLbl = (ruleSlots != null && i < ruleSlots.Length) ? ruleSlots[i] : ("教规" + (i + 1));
-                string curVal = (rec != null && rec.Rules != null && i < rec.Rules.Length && !string.IsNullOrEmpty(rec.Rules[i]))
-                    ? rec.Rules[i] : "古制";
-                string eff = CK3WanguoMetaSystem.GetRuleEffectZh(curVal);
-                int capSlot = i;
-                DrawReformSlotRow(ruleBox, i, slotLbl, curVal, eff, () =>
-                {
-                    string msg;
-                    if (CK3WanguoMetaSystem.CycleRuleReform(religion, capSlot, out msg))
-                    {
-                        if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(msg))
-                            TabletopControlUI.Instance.ShowToast(msg);
-                        RenderReligionWideWindow(win, sw, religion, preserveScroll: true);
-                    }
-                });
-            }
+            FaithSlots(review, dCol, religion, rec, false, canReform);
+            FaithSlots(review, rCol, religion, rec, true, canReform);
 
             // Section 3: 信奉国家 (2-column HD flag cards)
             CK3DeJureNativeWindow.CreateFlankedSectionTitle(root, string.Format("信奉国家 ({0})", followerKingdoms.Count), "iconKingdomList");
@@ -1215,7 +1153,7 @@ namespace CK3TabletopMod
                 CK3DeJureNativeWindow.CreateText(txtCol, effectZh, 6, ColCyan, TextAnchor.MiddleLeft);
             }
 
-            CK3DeJureNativeWindow.CreateButton(go.transform, "改", 20f, 16f, onReform);
+            if (onReform != null) CK3DeJureNativeWindow.CreateButton(go.transform, "修订", 27f, 16f, onReform);
         }
 
         // =====================================================================
@@ -1279,37 +1217,38 @@ namespace CK3TabletopMod
                 "◆ 数值加成：" + CK3WanguoMetaSystem.GetScriptGameplayBuffTagZh(rec != null ? rec.ScriptTypeKey : "ideograph"),
                 6, ColCyan, TextAnchor.MiddleLeft, FontStyle.Bold);
 
-            bool canWrite = CK3ScriptWorkshop.CanPublish(language);
+            bool canWrite = rec != null && CK3ScriptWorkshop.CanPublish(language);
+            long viewId = language.id;
+            string writing = rec?.ScriptName;
+            int reforms = rec?.ReformCount ?? 0;
+            Func<bool> same = () => CK3ScriptWorkshop.CanPublish(language) && rec != null &&
+                rec.ScriptName == writing && rec.ReformCount == reforms;
+            var review = new Review(root, sw, "language",
+                () => SelectedMetas.selected_language == language && language != null && language.data != null &&
+                    language.id == viewId && World.world.languages != null && World.world.languages.get(viewId) == language,
+                () => RenderLanguageWideWindow(win, sw, language, true));
             if (canWrite)
             {
-                CK3DeJureNativeWindow.CreateIconTextButton(leftBox, "iconBooks", "◆ 推行文字改革（创制新体 / 提升识字率）", 0f, 17f, () =>
+                Folio.Choice(leftBox, "创制新书体", Folio.Script, review.Check(same, () =>
                 {
                     string msg;
-                    if (CK3WanguoMetaSystem.TriggerScriptReform(language, out msg))
-                    {
-                        if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(msg))
-                            TabletopControlUI.Instance.ShowToast(msg);
-                        RenderLanguageWideWindow(win, sw, language, preserveScroll: true);
-                    }
-                    else if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(msg))
-                    {
-                        TabletopControlUI.Instance.ShowToast(msg);
-                    }
-                }, flexibleWidth: true, activeHighlight: true);
+                    Meta.TriggerScriptReform(language, out msg);
+                    Folio.Toast(msg);
+                    RenderLanguageWideWindow(win, sw, language, true);
+                }));
             }
             else CK3FolioUI.Body(leftBox, "领主只能改革本国官语的文字。", CK3WanguoTheme.ColMuted, 7);
 
             RectTransform scActions = CK3DeJureNativeWindow.CreateHRow(leftBox, 2f);
             if (canWrite)
             {
-                CK3DeJureNativeWindow.CreateIconTextButton(scActions, "iconLanguage", "改用世界通用文", 0f, 16f, () =>
+                Folio.Choice(scActions, "改用世界通用文", Folio.Script, review.Check(same, () =>
                 {
                     string msg;
-                    CK3WanguoMetaSystem.TryAdoptWorldLinguaFrancaScript(language, out msg);
-                    if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(msg))
-                        TabletopControlUI.Instance.ShowToast(msg);
-                    RenderLanguageWideWindow(win, sw, language, preserveScroll: true);
-                }, flexibleWidth: true, activeHighlight: false);
+                    Meta.TryAdoptWorldLinguaFrancaScript(language, out msg);
+                    Folio.Toast(msg);
+                    RenderLanguageWideWindow(win, sw, language, true);
+                }));
             }
             CK3DeJureNativeWindow.CreateIconTextButton(scActions, "iconBooks", "文字图层", 56f, 16f, () =>
             {
@@ -1812,33 +1751,66 @@ namespace CK3TabletopMod
             {
                 WanguoMetaEvent ev = events[i];
                 if (ev == null) continue;
-                string txt = string.Format("<color=#D3B26A>第{0}年</color> [{1}] {2}", ev.Year, ev.Kind ?? "记事", ev.SummaryZh ?? string.Empty);
-                if (ev.RelatedId > 0L && World.world != null)
-                {
-                    Kingdom rk = World.world.kingdoms != null ? World.world.kingdoms.get(ev.RelatedId) : null;
-                    if (rk != null && rk.isAlive())
-                    {
-                        Kingdom capK = rk;
-                        CK3DeJureNativeWindow.CreateClickableRow(box, shown, "iconKingdomList",
-                            txt, capK.name + " ▸", CK3DeJureNativeWindow.ColCream, CK3DeJureNativeWindow.ColGold,
-                            () => JumpToKingdom(capK));
-                        shown++;
-                        continue;
-                    }
-                    Actor ra = CK3DynastySystem.TryFindLiveActor(ev.RelatedId);
-                    if (ra != null)
-                    {
-                        Actor capA = ra;
-                        CK3DeJureNativeWindow.CreateClickableRow(box, shown, "iconKings",
-                            txt, capA.getName() + " ▸", CK3DeJureNativeWindow.ColCream, CK3DeJureNativeWindow.ColGreen,
-                            () => JumpToLiveActor(capA));
-                        shown++;
-                        continue;
-                    }
-                }
-                CreateChronicleTextRow(box, shown, txt);
+                string txt = string.Format("<color=#D3B26A>第{0}年</color> [{1}] {2}", ev.Year,
+                    Folio.Short(ev.Kind ?? "记事", 16), Folio.Short(ev.SummaryZh, 220));
+                if (!EventLink(box, shown, txt, ev)) CreateChronicleTextRow(box, shown, txt);
                 shown++;
             }
+        }
+
+        // ID spaces overlap. In particular a scribe, a language and a city may
+        // all be numbered 17. Resolve the saved reference using the event kind.
+        private static bool EventLink(Transform box, int row, string text, WanguoMetaEvent item)
+        {
+            long id = item.RelatedId;
+            if (id <= 0 || World.world == null || World.world.map_stats == null) return false;
+            string icon, target;
+            UnityAction follow;
+            switch (item.Kind)
+            {
+                case "创教": case "圣城": case "朝圣": case "施济": case "布道": case "教法议事":
+                    City town = World.world.cities?.get(id);
+                    if (town == null || town.data == null || !town.isAlive() || town.isRekt()) return false;
+                    target = town.name;
+                    icon = "iconCity";
+                    follow = () => { if (World.world.cities?.get(id) == town) JumpToCity(town); };
+                    break;
+                case "译馆":
+                    Actor person = CK3DynastySystem.TryFindLiveActor(id);
+                    if (person == null || person.data == null || World.world.units?.get(id) != person) return false;
+                    target = person.getName();
+                    icon = "iconKings";
+                    follow = () => { if (World.world.units?.get(id) == person) JumpToLiveActor(person); };
+                    break;
+                case "刊本":
+                    Language language = World.world.languages?.get(id);
+                    if (language == null || language.data == null || !language.isAlive() || language.isRekt()) return false;
+                    target = language.name;
+                    icon = "iconBooks";
+                    follow = () => { if (World.world.languages?.get(id) == language) OpenLanguage(language, true); };
+                    break;
+                case "供奉": case "教义改革": case "教规修订": case "继任":
+                case "立文": case "书同文": case "文字改革": case "肇化":
+                case "理念革新": case "传统革新": case "文化融合": case "同化": case "传习":
+                    Kingdom kingdom = World.world.kingdoms?.get(id);
+                    if (kingdom == null || kingdom.data == null || !kingdom.isAlive() || kingdom.isRekt()) return false;
+                    target = kingdom.name;
+                    icon = "iconKingdomList";
+                    follow = () => { if (World.world.kingdoms?.get(id) == kingdom) JumpToKingdom(kingdom); };
+                    break;
+                default:
+                    return false;
+            }
+            int token = folioRevision;
+            MapStats map = World.world.map_stats;
+            CK3DeJureNativeWindow.CreateClickableRow(box, row, icon, text, Folio.Short(target, 10) + " ▸",
+                CK3DeJureNativeWindow.ColCream, CK3DeJureNativeWindow.ColGold, () =>
+                {
+                    if (token == folioRevision && box != null && box.gameObject.activeInHierarchy &&
+                        World.world != null && ReferenceEquals(map, World.world.map_stats) && !SmoothLoader.isLoading())
+                        follow();
+                });
+            return true;
         }
 
         private static void CreateChronicleTextRow(Transform parent, int rowIndex, string richText)

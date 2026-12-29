@@ -12,6 +12,7 @@ namespace CK3TabletopMod
     {
         private static long viewCulture, selectedTown;
         private static bool outgoing, choosing;
+        private static Reform? preview;
         private static int generation;
 
         // WorldBox reuses native windows. A button belongs to exactly one rendering
@@ -23,6 +24,7 @@ namespace CK3TabletopMod
             private readonly Ledger book = ledger;
             private readonly bool lord = CK3LordPlaySystem.IsActive;
             private readonly Kingdom player = CK3LordPlaySystem.GetPlayerKingdom();
+            private readonly long ruler = CK3LordPlaySystem.PlayerActorId;
             private readonly Transform header;
             private readonly Culture subject;
             private readonly UnityAction refresh;
@@ -39,11 +41,12 @@ namespace CK3TabletopMod
                 return () =>
                 {
                     if (issue != generation || header == null || !header.gameObject.activeInHierarchy ||
+                        !CK3InstitutionSystem.Ready || CK3MapReplaySystem.IsReplaying ||
                         !Ready() || !ReferenceEquals(book, ledger) || !ScrollWindow.isCurrentWindow("culture") ||
                         SelectedMetas.selected_culture != subject || subject.data == null || !subject.isAlive() || subject.isRekt() ||
-                        subject.id != viewCulture) return;
+                        subject.id != viewCulture || World.world.cultures == null || World.world.cultures.get(viewCulture) != subject) return;
                     if (edit && (year != Date.getCurrentYear() || lord != CK3LordPlaySystem.IsActive ||
-                        player != CK3LordPlaySystem.GetPlayerKingdom()))
+                        (lord && (player != CK3LordPlaySystem.GetPlayerKingdom() || ruler != CK3LordPlaySystem.PlayerActorId))))
                     {
                         Folio.Toast("年份或领主已变，请核对当前师承。");
                         refresh();
@@ -59,10 +62,15 @@ namespace CK3TabletopMod
             generation++;
             viewCulture = selectedTown = 0;
             outgoing = choosing = false;
+            preview = null;
         }
 
         internal static void Build(Transform parent, Culture culture, WanguoCultureRecord rec, UnityAction refresh)
         {
+            // Only the render requested by a slot click may show its confirmation.
+            // Changing tabs, years or towns always discards the pending choice.
+            Reform? proposal = preview;
+            preview = null;
             if (!Ready() || culture == null || culture.data == null || !culture.isAlive() || culture.isRekt() || rec == null || rec.CultureId != culture.id)
             {
                 Folio.Body(parent, "待城邑安定后再访传习所。");
@@ -72,6 +80,9 @@ namespace CK3TabletopMod
             var network = new Network();
             var imports = new List<Route>();
             var exports = new List<Route>();
+            var graduates = new List<long>();
+            bool canReform = rec.HybridCount < HybridLimit && rec.Traditions != null && rec.Traditions.Length == 3 &&
+                CK3WanguoMetaSystem.CanReformCulture(culture);
             int learned = 0;
             foreach (City city in World.world.cities.list)
             {
@@ -79,7 +90,11 @@ namespace CK3TabletopMod
                 if (route.Study.Host == culture.id)
                 {
                     imports.Add(route);
-                    if (route.Study.Learned) learned++;
+                    if (route.Study.Learned)
+                    {
+                        learned++;
+                        if (canReform && city.getCulture() == culture && CanOrder(city)) graduates.Add(city.id);
+                    }
                 }
                 if (route.Study.Origin == culture.id) exports.Add(route);
             }
@@ -92,13 +107,21 @@ namespace CK3TabletopMod
             }
 
             var header = Folio.Panel(parent, Folio.Culture, "风物驿路  ·  " + Folio.Short(culture.name),
-                "第 " + Date.getCurrentYear() + " 年    本地已立坊 " + learned + " 城    旧俗与母语仍由当地保留");
+                "第 " + Date.getCurrentYear() + " 年    本地已立坊 " + learned + " 城    文化融合 " +
+                rec.HybridCount + " / " + HybridLimit);
             var view = new View(header, culture, refresh);
             var tabs = Native.CreateHRow(header, 4f);
             Folio.Choice(tabs, "传入本地   " + imports.Count, Folio.Culture,
                 view.Bind(() => Switch(false, 0, refresh)), !outgoing);
             Folio.Choice(tabs, "传往异乡   " + exports.Count, Folio.Culture,
                 view.Bind(() => Switch(true, 0, refresh)), outgoing);
+            if (graduates.Count > 0 && (outgoing || imports.Count > 1))
+            {
+                graduates.Sort();
+                long next = graduates[(graduates.IndexOf(selectedTown) + 1) % graduates.Count];
+                Folio.Choice(tabs, "可融合   " + graduates.Count + " 城", Native.ColGold,
+                    view.Bind(() => Switch(false, next, refresh)));
+            }
 
             List<Route> routes = outgoing ? exports : imports;
             if (routes.Count == 0)
@@ -107,7 +130,7 @@ namespace CK3TabletopMod
                 if (rec.Traditions != null) Folio.Body(box, "本地传承   " + string.Join("  ·  ", rec.Traditions), Native.ColGold);
                 Folio.Body(box, "异乡成年的居民可在城内传授故乡技艺。邻城、同国都城和相邻丝路商埠也能传入本地尚无的传统。");
                 Folio.Body(box, "交战双方暂停往来，城邑失守时停教停学。");
-                Folio.Body(box, "已立坊的城市也能向同文化的邻城转授所学。每城只设一坊。");
+                Folio.Body(box, "每城只设一坊。学成后可转授邻城，也可选择一项本地传统与之替换。");
                 return;
             }
 
@@ -169,12 +192,16 @@ namespace CK3TabletopMod
             alternatives.RemoveAll(r => r.Study.Tradition == shown.Study.Tradition);
             alternatives.Sort((a, b) => string.CompareOrdinal(a.Study.Tradition, b.Study.Tradition));
             long realmId = target.kingdom.id;
-            var controls = Native.CreateHRow(parent, 4f);
-            Folio.Choice(controls, shown.Focused ? "撤回本国扶持" : "列为本国重点  +4 / 年",
-                Folio.Culture, view.Bind(() => Change(target, realmId, shown, null, refresh), true),
-                shown.Focused, shown.Open || shown.Focused);
-            Folio.Choice(controls, choosing ? "返回本业" : "另择师承  " + alternatives.Count, Native.ColGold,
-                view.Bind(() => { choosing = !choosing; refresh(); }, true), choosing, choosing || alternatives.Count > 0);
+            if (!shown.Study.Learned || choosing || alternatives.Count > 0)
+            {
+                var controls = Native.CreateHRow(parent, 4f);
+                if (!shown.Study.Learned)
+                    Folio.Choice(controls, shown.Focused ? "撤回本国扶持" : "列为本国重点  +4 / 年",
+                        Folio.Culture, view.Bind(() => Change(target, realmId, shown, null, refresh), true),
+                        shown.Focused, shown.Open || shown.Focused);
+                Folio.Choice(controls, choosing ? "返回本业" : "另择师承  " + alternatives.Count, Native.ColGold,
+                    view.Bind(() => { choosing = !choosing; refresh(); }, true), choosing, choosing || alternatives.Count > 0);
+            }
 
             if (choosing)
             {
@@ -189,14 +216,56 @@ namespace CK3TabletopMod
                         view.Bind(() => Change(target, realmId, shown, candidate, refresh), true));
                 }
             }
+            else if (shown.Study.Learned)
+            {
+                if (rec.HybridCount >= HybridLimit)
+                    Folio.Body(parent, "本文化已完成三次融合。保留本坊，可继续享有岁效并向邻城传艺。", Native.ColGold);
+                else if (!canReform || target.getCulture() != culture)
+                    Folio.Body(parent, "领主可在本国主文化中融合学成的技艺。", CK3WanguoTheme.ColMuted);
+                else
+                    ShowReform(parent, culture, rec, target, shown.Study, proposal, view, refresh);
+            }
             else
             {
                 long prior;
                 if (!shown.Focused && shown.Open && ledger.Focus.TryGetValue(realmId, out prior))
                     Folio.Body(parent, "本国目前扶持" + CityName(prior, 10) + "，改扶持本城将撤回该地加成。", Native.ColAmber);
-                Folio.Body(parent, "每国可扶持一城。城中异乡居民、邻城、都城和丝路商队都能传艺。学成立坊后可转授邻城。",
+                Folio.Body(parent, "每国可扶持一城，传习保留原有文化与母语。学成立坊后可向邻城传艺，也可融合为本地传统。",
                     CK3WanguoTheme.ColMuted);
             }
+        }
+
+        private static void ShowReform(Transform parent, Culture culture, WanguoCultureRecord rec, City town,
+            Lesson study, Reform? proposal, View view, UnityAction refresh)
+        {
+            bool confirm = proposal.HasValue && proposal.Value.Study.Town == town.id &&
+                proposal.Value.Matches(ledger, town.kingdom.id, culture.id, rec.Traditions, rec.HybridCount, Date.getCurrentYear());
+            var box = Folio.Panel(parent, Native.ColGold, confirm ? "文化融合  ·  核对新旧传统" : "文化融合  ·  选择要替换的传统");
+            Folio.Body(box, "纳入「" + study.Tradition + "」  " + CK3WanguoMetaSystem.GetCultureTraditionEffectZh(study.Tradition), Folio.Culture);
+            if (!confirm)
+            {
+                var slots = Native.CreateHRow(box, 3f);
+                for (int i = 0; i < rec.Traditions.Length; i++)
+                {
+                    var option = new Reform(study, town.kingdom.id, i, rec.Traditions[i], rec.HybridCount);
+                    Folio.Choice(slots, "替换「" + option.Former + "」", Native.ColGold,
+                        view.Bind(() => { preview = option; refresh(); }, true));
+                }
+                return;
+            }
+
+            Reform chosen = proposal.Value;
+            Folio.Body(box, "失去「" + chosen.Former + "」  " + CK3WanguoMetaSystem.GetCultureTraditionEffectZh(chosen.Former), Native.ColAmber);
+            Folio.Body(box, "本文化各城停止领取此艺的立坊岁效，融合次数将增至 " + (chosen.Count + 1) + " / " + HybridLimit + "。");
+            var row = Native.CreateHRow(box, 4f);
+            Folio.Choice(row, "取消", Native.ColGold, view.Bind(refresh));
+            Folio.Choice(row, "确认融合「" + study.Tradition + "」", Folio.Culture, view.Bind(() =>
+            {
+                string message;
+                Adopt(culture, town, chosen, out message);
+                Folio.Toast(message);
+                refresh();
+            }, true));
         }
 
         private static void Switch(bool showOutgoing, long town, UnityAction refresh)
@@ -363,11 +432,6 @@ namespace CK3TabletopMod
             image.raycastTarget = false;
             image.color = color;
             return rect;
-        }
-
-        private static bool CanOrder(City target)
-        {
-            return ValidCity(target) && !CK3WarSystem.IsCityOccupied(target) && (!CK3LordPlaySystem.IsActive || CK3LordPlaySystem.GetPlayerKingdom() == target.kingdom);
         }
 
         private static void Change(City target, long realmId, Route expected, Route? replacement, UnityAction refresh)

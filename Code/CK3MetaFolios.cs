@@ -19,15 +19,18 @@ namespace CK3TabletopMod
 
         internal static void ClearFolios()
         {
+            folioRevision++;
             SelectPage(-1, Page.Overview);
         }
 
         private static void Tab(Transform row, ScrollWindow sw, long id, Page target,
             string label, Color accent, UnityAction render)
         {
+            int token = folioRevision;
             CK3FolioUI.Choice(row, label, accent, () =>
             {
-                if (sw == null || !sw.isActiveAndEnabled) return;
+                if (token != folioRevision || sw == null || !sw.isActiveAndEnabled ||
+                    row == null || !row.gameObject.activeInHierarchy || ScrollWindow.getCurrentWindow() != sw) return;
                 bool changed = target != page;
                 SelectPage(id, target);
                 render();
@@ -37,6 +40,7 @@ namespace CK3TabletopMod
 
         private static Page Tabs(Transform root, ScrollWindow sw, long id, Page section, UnityAction render)
         {
+            folioRevision++;
             if (!TabletopConfig.EnableInstitutions || !CK3InstitutionSystem.Ready) return Page.Overview;
             if (id != subjectId || (page != section && !(section == Page.Speech && page == Page.Writing)))
                 SelectPage(id, Page.Overview);
