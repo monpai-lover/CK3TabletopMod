@@ -17,6 +17,7 @@ namespace CK3TabletopMod
             TeacherReplacement();
             LanguageAdoption();
             RepeatedMigration();
+            CivicRecruitment();
             EnrollmentLimits();
             SaveSafety();
         }
@@ -274,6 +275,32 @@ namespace CK3TabletopMod
                 Check.True(ledger.Interpreters(50, 20)?.Count == 1 && ledger.Interpreters(50, 30)?.Count == 1,
                     "Repeated moves do not manufacture languages or erase trained skills");
             }
+        }
+
+        private static void CivicRecruitment()
+        {
+            var ledger = new Ledger();
+            ledger.Begin(1, 10, 2, 20, 9, false, false, out _);
+            Check.True(!ledger.AvailableForExchange(1) && !ledger.AvailableForExchange(2),
+                "Automatic teaching respects both people in a player-appointed pair");
+            Check.True(!ledger.Begin(2, 20, 3, 30, 10, true, true, out _) &&
+                !ledger.Begin(3, 30, 2, 20, 10, true, true, out _) && ledger.Current(1).Tutor == 2,
+                "A manual teacher cannot be enrolled as either side of a civic exchange");
+            ledger.Pause(ledger.Current(1));
+            Check.True(!ledger.AvailableForExchange(1) && ledger.AvailableForExchange(2),
+                "A released tutor can volunteer but a paused pupil stays on the register");
+            Check.True(!ledger.Begin(2, 20, 3, 20, 10, true, true, out _) &&
+                ledger.Begin(2, 20, 3, 30, 10, true, true, out _),
+                "A failed local match leaves room for an exchange between towns");
+            ledger = Ledger.Decode(ledger.Encode(), 10);
+            Check.True(ledger.Current(2).Local && ledger.Current(3).Local && ledger.LastExchangeYear == 10 &&
+                !ledger.Begin(4, 40, 5, 50, 10, true, true, out _),
+                "Both civic routes share one annual pair after reload");
+            Check.True(ledger.Begin(4, 40, 5, 50, 11, true, true, out _) &&
+                !ledger.Begin(2, 20, 3, 30, 12, true, true, out _) && ledger.Lessons.Count == 5,
+                "A fresh pair can meet next year without duplicating previous names");
+            Check.Equal(2, Ledger.Rate(10, 10, 1, 3, true, 0) - Ledger.Rate(10, 10, 1, 3, false, 0),
+                "Only people living in the same town receive the local teaching bonus");
         }
 
         private static void EnrollmentLimits()

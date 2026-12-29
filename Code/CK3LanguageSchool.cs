@@ -51,7 +51,7 @@ namespace CK3TabletopMod
 
         private static bool Living(Language language)
         {
-            return language != null && language.isAlive() && !language.isRekt() && language.id > 0;
+            return language != null && language.data != null && language.isAlive() && !language.isRekt() && language.id > 0;
         }
 
         private static Language FindLanguage(long id)
@@ -97,8 +97,9 @@ namespace CK3TabletopMod
             WanguoLanguageRecord a = CK3WanguoMetaSystem.GetOrCreateLanguage(student.language);
             WanguoLanguageRecord b = CK3WanguoMetaSystem.GetOrCreateLanguage(tutor.language);
             if (a == null || b == null) return 0;
+            City home = Residence(student);
             return Ledger.Rate(student.intelligence, tutor.diplomacy, a.NamingStyle, b.NamingStyle,
-                student.city != null && student.city == tutor.city, CK3ScriptWorkshop.PublishedCount(tutor.language.id))
+                home != null && home == Residence(tutor), CK3ScriptWorkshop.PublishedCount(tutor.language.id))
                 + school.TutorSupport(tutor.id, student.language.id);
         }
 
@@ -125,28 +126,122 @@ namespace CK3TabletopMod
             PairResidents(year);
         }
 
-        // A bounded rotating sample of mixed-language towns lets people learn
-        // without a player order. Local exchanges never interrupt named pupils.
+        private static bool LiveTown(City town)
+        {
+            return town != null && town.data != null && town.id > 0 && town.isAlive() && !town.isRekt() &&
+                World.world.cities != null && World.world.cities.get(town.id) == town && CK3CourtAuthority.Live(town.kingdom);
+        }
+
+        private static City Residence(Actor person)
+        {
+            return person != null && LiveTown(person.city) && person.kingdom == person.city.kingdom ? person.city : null;
+        }
+
+        private static bool OpenTown(City town)
+        {
+            return LiveTown(town) && town.units != null && town.units.Count > 0 && !CK3WarSystem.IsCityOccupied(town);
+        }
+
+        private static bool StartExchange(Actor first, Actor second, int year)
+        {
+            if (first.kingdom != second.kingdom || first.language == second.language ||
+                !school.Begin(first.id, first.language.id, second.id, second.language.id, year, true, true, out _))
+                return false;
+            if (first.city != second.city)
+            {
+                string report = CK3FolioUI.Short(first.city.name, 8) + "的" + CK3FolioUI.Short(first.getName(), 8) +
+                    "与" + CK3FolioUI.Short(second.city.name, 8) + "的" + CK3FolioUI.Short(second.getName(), 8) +
+                    "结伴，互教母语。";
+                WanguoLanguageRecord a = CK3WanguoMetaSystem.GetOrCreateLanguage(first.language);
+                WanguoLanguageRecord b = CK3WanguoMetaSystem.GetOrCreateLanguage(second.language);
+                if (a != null) CK3WanguoMetaSystem.AddMetaEvent(a.Events, year, "异地互教", report, first.id);
+                if (b != null) CK3WanguoMetaSystem.AddMetaEvent(b.Events, year, "异地互教", report, second.id);
+            }
+            return true;
+        }
+
+        // Search the resident list, not the town's official language. With
+        // no visitor, remember the first volunteer if the town has no match.
+        private static bool TryTown(City town, int year, ref Actor volunteer)
+        {
+            int count = town.units.Count;
+            int sample = Math.Min(32, count);
+            for (int i = 0; i < sample; ++i)
+            {
+                Actor person = town.units[(int)((year * (sample - 1L) + i) % count)];
+                if (person == null || person.data == null || person.asset == null || person.city != town ||
+                    person.kingdom != town.kingdom || (volunteer != null && person.language == volunteer.language) ||
+                    FindSpeaker(person.id) != person || !person.isSapient() || !school.AvailableForExchange(person.id))
+                    continue;
+                if (volunteer == null) volunteer = person;
+                else if (StartExchange(volunteer, person, year)) return true;
+            }
+            return false;
+        }
+
+        // Volunteers from the same realm and language would visit exactly
+        // the same residents in the capital. One inquiry suffices for them.
+        private static bool AlreadyRepresented(List<Actor> volunteers, int index, bool sameLanguage)
+        {
+            Actor current = volunteers[index];
+            for (int i = 0; i < index; ++i)
+                if (volunteers[i].kingdom == current.kingdom &&
+                    (!sameLanguage || volunteers[i].language == current.language)) return true;
+            return false;
+        }
+
+        // One successful pair per year. The local sample always gets first
+        // choice, including towns under autonomy. Only integration opens up
+        // other towns of the same realm, with preference for its capital.
         private static void PairResidents(int year)
         {
             if (year <= school.LastExchangeYear || World.world.cities == null || !school.HasLocalPlaces()) return;
             List<City> towns = World.world.cities.list;
             if (towns == null || towns.Count == 0) return;
-            for (int i = 0; i < Math.Min(8, towns.Count); ++i)
+            const int townLimit = 8;
+            int sample = Math.Min(townLimit, towns.Count);
+            var volunteers = new List<Actor>(sample);
+            for (int i = 0; i < sample; ++i)
             {
-                City town = towns[(int)((year * 8L + i) % towns.Count)];
-                if (town == null || !town.isAlive() || town.units == null) continue;
-                int count = town.units.Count;
+                City town = towns[(int)((year * (sample - 1L) + i) % towns.Count)];
+                if (!OpenTown(town)) continue;
                 Actor first = null;
-                for (int j = 0; j < Math.Min(32, count); ++j)
+                if (TryTown(town, year, ref first)) return;
+                if (first != null && CK3WanguoMetaSystem.GetEthnicPolicy(first.kingdom) ==
+                    CK3WanguoMetaSystem.EthnicPolicyIntegrate) volunteers.Add(first);
+            }
+            for (int i = 0; i < volunteers.Count; ++i)
+            {
+                if (AlreadyRepresented(volunteers, i, true)) continue;
+                Actor first = volunteers[i];
+                City capital = first.kingdom.capital;
+                if (capital != first.city && OpenTown(capital) && capital.kingdom == first.kingdom &&
+                    TryTown(capital, year, ref first)) return;
+            }
+            // First reuse all sampled volunteers. If a realm had only one
+            // language in the sample, visit at most one extra town there.
+            for (int i = 0; i < volunteers.Count; ++i)
+            {
+                Actor first = volunteers[i];
+                for (int j = 0; j < i; ++j)
+                    if (StartExchange(first, volunteers[j], year)) return;
+            }
+            for (int i = 0; i < volunteers.Count; ++i)
+            {
+                Actor first = volunteers[i];
+                Kingdom realm = first.kingdom;
+                if (realm.cities == null || AlreadyRepresented(volunteers, i, false)) continue;
+                int count = realm.cities.Count;
+                for (int j = 0; j < Math.Min(townLimit, count); ++j)
                 {
-                    Actor next = town.units[(int)((year * 31L + j) % count)];
-                    if (!Speaker(next) || next.city != town || school.HasStudy(next.id) || FindSpeaker(next.id) != next) continue;
-                    if (first == null) { first = next; continue; }
-                    if (first.language.id == next.language.id) continue;
-                    string message;
-                    if (school.Begin(first.id, first.language.id, next.id, next.language.id,
-                        year, true, true, out message)) return;
+                    City other = realm.cities[(int)((year * (townLimit - 1L) + townLimit + j) % count)];
+                    if (other == realm.capital || !OpenTown(other) || other.kingdom != realm) continue;
+                    bool visited = false;
+                    for (int k = i; k < volunteers.Count; ++k)
+                        if (volunteers[k].city == other) { visited = true; break; }
+                    if (visited) continue;
+                    if (TryTown(other, year, ref first)) return;
+                    break;
                 }
             }
         }

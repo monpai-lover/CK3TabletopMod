@@ -345,10 +345,25 @@ namespace CK3TabletopMod
             Ui.Body(details, title + "  " + Ui.Short(person.getName(), 10), Ui.Language);
             Ui.Body(details, (learner ? "智识 " + person.intelligence : "外交 " + person.diplomacy) +
                 "  ·  " + (person.kingdom != null ? Ui.Short(person.kingdom.name, 7) : "旅人"), Theme.ColMuted);
+            City home = Residence(person);
+            if (home != null)
+            {
+                bool occupied = CK3WarSystem.IsCityOccupied(home);
+                Ui.Body(details, "居于 " + Ui.Short(home.name, 8) + (occupied ? " · 失守" : ""),
+                    occupied ? Theme.ColWarn : Theme.ColFg);
+            }
             if (locked) return;
             RectTransform nav = Native.CreateHRow(column, 3f);
             Ui.Choice(nav, "上一位", Ui.Language, view.Bind(() => StepPerson(language, learner, -1)));
             Ui.Choice(nav, "下一位", Ui.Language, view.Bind(() => StepPerson(language, learner, 1)));
+        }
+
+        private static string ExchangeName(Actor student, Actor tutor)
+        {
+            City from = Residence(student);
+            City to = Residence(tutor);
+            if (from == null || to == null) return "民间";
+            return from == to ? "民间同城" : "民间异地";
         }
 
         private static void OtherCourses(Transform parent, Actor student, Lesson shown, Session view)
@@ -379,7 +394,7 @@ namespace CK3TabletopMod
             bool replace = studying && (tutor == null || tutor.id != row.Tutor);
             int score = row == null ? 0 : row.Score;
             RectTransform box = Ui.Panel(parent, Ui.Language, "师承   /   " + Ui.Short(target.name),
-                "两人保留母语，每人同时修一门外语。同城居民有机会自发互教。");
+                "保留母语，每人同时修一门外语。民间互教同城优先，怀柔融汇时也可向本国首都等地求学。");
             RectTransform left, right;
             CK3MetaWideWindowPatches.CreateTwoColRow(box, 6f, out left, out right);
             PersonCard(left, student, true, false, view);
@@ -398,7 +413,7 @@ namespace CK3TabletopMod
             if (row != null)
             {
                 string state = row.FormerNative ? "旧母语" : score == 100 ? "结业" :
-                    replace ? "待换师" : studying ? row.Local ? "民间互教" : "在读" : "已停课";
+                    replace ? "待换师" : studying ? row.Local ? ExchangeName(student, tutor) + "互教" : "在读" : "已停课";
                 Ui.Body(box, state + "   ·   " + Ledger.Rank(score) + " " + score + "%", Ui.Language);
                 Native.CreateProgressBar(box, score / 100f, score >= Ledger.InterpreterLevel ? Ui.Culture : Ui.Language);
                 if (row.FormerNative) Ui.Body(box, "所学语言已成为母语。旧母语仍可用于口译，再次改语时优先保留学过的外语。", Ui.Culture);
@@ -540,8 +555,10 @@ namespace CK3TabletopMod
                 Lesson row = rows[i];
                 Actor actor = FindSpeaker(row.Student);
                 Language target = FindLanguage(row.Target);
+                Actor tutor = row.Active ? FindSpeaker(row.Tutor) : null;
                 string status = row.FormerNative ? "旧母语" : row.Score == 100 ? "精通" :
-                    !row.Active ? "停课" : NativeOf(row.Tutor) != row.Target ? "待换师" : row.Local ? "民间" : "在读";
+                    !row.Active ? "停课" : tutor == null || tutor.language != target ? "待换师" :
+                    row.Local ? ExchangeName(actor, tutor) : "在读";
                 string label = Ui.Short(actor.getName(), 9) + "    /    " + Ui.Short(target.name, 9) +
                     "    ·    " + status + "   " + row.Score + "%";
                 Ui.Choice(panel, label, Ui.Language, view.Bind(() => { Follow(row); studyFirst = true; }),

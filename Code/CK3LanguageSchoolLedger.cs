@@ -21,6 +21,8 @@ namespace CK3TabletopMod
         {
             internal long Student, Native, Target, Tutor;
             internal int Score, LastYear, PracticeYear = -1, SponsorYear = -1;
+            // Local is the original saved flag for civic recruitment. Both
+            // same-town and cross-town exchanges use that shared allowance.
             internal bool Local, FormerNative;
             internal bool Active { get { return Tutor > 0 && Score < 100; } }
         }
@@ -88,11 +90,14 @@ namespace CK3TabletopMod
             return null;
         }
 
-        internal bool HasStudy(long student)
+        // Automatic exchanges only recruit newcomers. A teacher appointed
+        // by the player may have no course of their own yet.
+        internal bool AvailableForExchange(long person)
         {
+            if (person <= 0) return false;
             foreach (Lesson course in lessons)
-                if (course.Student == student) return true;
-            return false;
+                if (course.Student == person || course.Tutor == person) return false;
+            return true;
         }
 
         internal bool HasLocalPlaces()
@@ -120,7 +125,8 @@ namespace CK3TabletopMod
                 message = "请选择母语不同的两人。";
                 return false;
             }
-            if (local && (!mutual || year <= LastExchangeYear || !HasLocalPlaces() || HasStudy(student) || HasStudy(tutor)))
+            if (local && (!mutual || year <= LastExchangeYear || !HasLocalPlaces() ||
+                !AvailableForExchange(student) || !AvailableForExchange(tutor)))
             {
                 message = "本年民间互教未能成班。";
                 return false;
