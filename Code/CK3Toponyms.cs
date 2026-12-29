@@ -168,19 +168,42 @@ namespace CK3TabletopMod
             return changed;
         }
 
+        private static string ResolveSettlementName(City city, int countyIndex)
+        {
+            if (!TabletopConfig.Enabled || !TabletopConfig.EnableInstitutions || city.data == null) return null;
+            DeJureTitle county = GetDeJureCounty(countyIndex);
+            if (county == null || county.ZoneCount <= 0 || !county.Named) return null;
+            return city.data.custom_name ? city.name : SettlementName(county, ToponymStyleOf(city));
+        }
+
         private static bool ApplySettlementName(City city, int countyIndex)
         {
-            if (!TabletopConfig.Enabled || !TabletopConfig.EnableInstitutions || city.data == null || city.data.custom_name)
-                return false;
-            DeJureTitle county = GetDeJureCounty(countyIndex);
-            if (county == null || county.ZoneCount <= 0 || !county.Named) return false;
-            int style = ToponymStyleOf(city);
-            county.ToponymStyle = Anchor(county.ToponymStyle, style);
-            string local = style == county.LocalStyle && !string.IsNullOrEmpty(county.LocalStem)
-                ? county.LocalStem : Local(county.Name, county.ToponymStyle, style, false);
+            string local = ResolveSettlementName(city, countyIndex);
             if (string.IsNullOrEmpty(local) || local == city.name) return false;
             city.setName(local, pTrack: false);
             return true;
+        }
+
+        // The bookmark name has to be available inside buildFirstCivilizationCity,
+        // before WorldBox creates the founding log. Scope it to this founder only.
+        private static Actor _historicalFounder;
+        private static string _historicalCapitalName;
+
+        internal static City BuildHistoricalCapital(CityManager cities, Actor founder, string name)
+        {
+            Actor previousFounder = _historicalFounder;
+            string previousName = _historicalCapitalName;
+            _historicalFounder = founder;
+            _historicalCapitalName = name;
+            try
+            {
+                return cities.buildFirstCivilizationCity(founder);
+            }
+            finally
+            {
+                _historicalFounder = previousFounder;
+                _historicalCapitalName = previousName;
+            }
         }
 
         // Bookmarks create their cities *after* importing the legal map. The first
@@ -249,6 +272,29 @@ namespace CK3TabletopMod
                 if (!_ready || __result == null || SmoothLoader.isLoading()) return;
                 ApplySettlementName(__result, CountyIndexOfZone(__1));
                 InvalidateToponyms();
+            }
+        }
+
+        // buildNewCity assigns the culture and recalculates the centre *after*
+        // newCity. The vanilla generator would overwrite the legal name just before
+        // logNewCity. Keep its culture stamp without recording a temporary spelling.
+        [HarmonyPatch(typeof(City), "generateName", new Type[] { typeof(Actor) })]
+        private static class PatchToponymGeneration
+        {
+            private static bool Prefix(City __instance, Actor __0)
+            {
+                if (__instance == null || __instance.data == null) return true;
+                string local = __0 != null && __0 == _historicalFounder ? _historicalCapitalName : null;
+                if (string.IsNullOrWhiteSpace(local))
+                {
+                    if (!_ready || SmoothLoader.isLoading()) return true;
+                    local = ResolveSettlementName(__instance, CountyIndexOfZone(SettlementZone(__instance)));
+                }
+                if (string.IsNullOrEmpty(local)) return true;
+                if (__instance.data.custom_name) return false;
+                if (local != __instance.name) __instance.setName(local, pTrack: false);
+                if (__instance.culture != null) __instance.data.name_culture_id = __instance.culture.id;
+                return false;
             }
         }
 

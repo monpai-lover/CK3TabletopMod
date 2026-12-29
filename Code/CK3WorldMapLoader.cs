@@ -691,7 +691,22 @@ namespace CK3TabletopMod
                     Kingdom kingdom = world.kingdoms.makeNewCivKingdom(founder, null, false);
                     if (kingdom == null) continue;
 
-                    City capital = world.cities.buildFirstCivilizationCity(founder);
+                    // WorldLog takes a snapshot during construction. Resolve the
+                    // bookmark name before the city first appears in the world.
+                    JArray citiesArr = r["cities"] as JArray;
+                    string capCityName = realmName;
+                    int skipCityIdx = -1;
+                    if (citiesArr != null && citiesArr.Count > 0)
+                    {
+                        JObject c0 = citiesArr[0] as JObject;
+                        if (c0 != null)
+                        {
+                            string n0 = PickLocalizedName(c0, zh);
+                            if (!string.IsNullOrEmpty(n0)) capCityName = n0;
+                            skipCityIdx = 0;
+                        }
+                    }
+                    City capital = CK3InstitutionSystem.BuildHistoricalCapital(world.cities, founder, capCityName);
                     if (capital == null) continue;
 
                     kingdom.setCapital(capital);
@@ -712,21 +727,8 @@ namespace CK3TabletopMod
                         kingdom.data.set("ck3_mandate", gov == CK3InstitutionSystem.GovCelestial ? 82 : 70);
                     }
 
-                    // Capital name & surrounding territory + starter buildings/citizens
-                    JArray citiesArr = r["cities"] as JArray;
-                    string capCityName = realmName;
-                    int skipCityIdx = -1;
-                    if (citiesArr != null && citiesArr.Count > 0)
-                    {
-                        JObject c0 = citiesArr[0] as JObject;
-                        if (c0 != null)
-                        {
-                            string n0 = PickLocalizedName(c0, zh);
-                            if (!string.IsNullOrEmpty(n0)) capCityName = n0;
-                            skipCityIdx = 0;
-                        }
-                    }
-                    capital.setName(capCityName);
+                    // Keep the bookmark authoritative if another city-name patch ran last.
+                    if (capital.name != capCityName) capital.setName(capCityName);
                     CK3InstitutionSystem.RegisterHistoricalToponym(capital, historicalSeats);
                     ClaimNeighborZones(world, capital, capTile.zone, radiusZones: 1);
                     PopulateStarterCity(world, kingdom, capital, capTile, isCapital: true, tier: tier);

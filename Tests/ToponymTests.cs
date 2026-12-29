@@ -1,7 +1,9 @@
 #if CK3_RULE_TESTS
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Text;
+using System.Text.Json;
 using static CK3TabletopMod.CK3ToponymRules;
 
 namespace CK3TabletopMod
@@ -11,6 +13,8 @@ namespace CK3TabletopMod
         internal static void Run()
         {
             RoundTripLocations();
+            FoundingOrder();
+            BookmarkReadings();
             Check.Equal(Unsettled, Anchor(Unsettled, 80), "Unknown culture cannot claim a name");
             Check.Equal(5, Anchor(91, 5), "Invalid old style falls back to a known tradition");
             Check.Equal("白泉", Local("白泉", Unsettled, Unsettled, false), "Bare land has a base name");
@@ -29,6 +33,14 @@ namespace CK3TabletopMod
             Check.True(!Local("Wolfsburg", 0, 1, false).Contains("burgburg"), "Imported stems avoid doubled suffixes");
             Check.True(!Local("丹麦兰", 0, 1, true).EndsWith("兰兰"), "Regional names avoid doubled endings");
             Check.Equal("Al-Quds", Local("耶路撒冷", 2, 3, false), "Historical exonym");
+            Check.Equal("Al-Bunduqiyya", Local("威尼斯", 1, 3, false), "Venice under Arabic speakers");
+            Check.Equal("Al-Bunduqiyya", Local("Venezia", 1, 3, false), "Province and bookmark refer to Venice");
+            Check.Equal("Khai Phong", Local("开封", 0, 7, false), "Vietnamese reading of Kaifeng");
+            Check.Equal("Trapezous", Local("特拉比松", 5, 2, false), "Greek reading of Trebizond");
+            Check.Equal("Kashi", Local("瓦拉纳西", 3, 6, false), "Indic reading of Varanasi");
+            Check.Equal("Munich", Local("München", 0, 1, false), "Accented province key resolves");
+            Check.Equal("Ofen", Local("布达", 5, 1, false), "The placement region is not the city's name");
+            Check.Equal("Kaikyo", Local("Gaeseong", 0, 4, false), "Korean province and historical capital share readings");
             Check.Equal("York", Local("York", 1, 1, false), "Latin names survive");
             Check.Equal("York", Local("York", 1, -1, false), "Abandonment restores the base");
             Check.Equal(Locked, Anchor(Locked, 3), "Player lock survives migration");
@@ -81,6 +93,54 @@ namespace CK3TabletopMod
                 for (int style = 0; style < StyleCount; style++)
                     Check.Equal(2400, readings[style].Count, $"Unique readings on {land} in style {style}");
             }
+        }
+
+        private static void BookmarkReadings()
+        {
+            const string file = "ck3_world_bookmarks.json";
+            var dir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (dir != null && !File.Exists(Path.Combine(dir.FullName, "Data", file))) dir = dir.Parent;
+            if (dir == null) throw new FileNotFoundException(file);
+            using (var doc = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(dir.FullName, "Data", file))))
+            {
+                foreach (var bookmark in doc.RootElement.GetProperty("bookmarks").EnumerateObject())
+                {
+                    var readings = new HashSet<string>[StyleCount];
+                    for (int style = 0; style < StyleCount; style++)
+                        readings[style] = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var realm in bookmark.Value.GetProperty("realms").EnumerateArray())
+                    foreach (var city in realm.GetProperty("cities").EnumerateArray())
+                    {
+                        string name = city.GetProperty("nameZh").GetString();
+                        var forms = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        for (int style = 0; style < StyleCount; style++)
+                        {
+                            // Ask as a different culture so the original spelling cannot hide an omitted entry.
+                            string form = Local(name, (style + 1) % StyleCount, style, false);
+                            Check.True(!string.IsNullOrWhiteSpace(form) && forms.Add(form) && readings[style].Add(form)
+                                       && (style == 0 || form[0] < 0x2e80),
+                                bookmark.Name + " missing or duplicate reading of " + name + " in style " + style);
+                        }
+                    }
+                }
+            }
+        }
+
+        private static void FoundingOrder()
+        {
+            var site = new DeJureTitle { Name = "白泉", Named = true, ZoneCount = 2 };
+            UpdateLocal(site, Unsettled, false);
+            Check.Equal("白泉", SettlementName(site, Unsettled), "Early city creation uses the preassigned name");
+            Check.Equal(Unsettled, site.ToponymStyle, "Missing culture cannot claim the first settlement");
+            Check.Equal("白泉", SettlementName(site, 5), "Founding city keeps the site name");
+            Check.Equal(5, site.ToponymStyle, "Founder recorded before first census");
+            Check.Equal("Whitewell", SettlementName(site, 1), "Second city gets a separate local form immediately");
+            UpdateLocal(site, 1, false);
+            Check.Equal(5, site.ToponymStyle, "Larger second city cannot replace founding culture");
+            Check.Equal("Whitewell", site.LocalStem, "Larger city supplies the map reading");
+            Check.Equal("白泉", SettlementName(site, 5), "Map reading does not overwrite the smaller city");
+            Check.Equal("Shiraizumi", SettlementName(site, 4), "Rebuild before the next census can change local form");
+            Check.Equal("白泉", site.Name, "Rebuilding does not change the geographic name");
         }
 
         private static void RoundTripLocations()

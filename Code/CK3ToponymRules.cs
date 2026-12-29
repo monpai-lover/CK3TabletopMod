@@ -131,16 +131,19 @@ namespace CK3TabletopMod
             "原野泉溪川谷泽林丘田坡台", "山岭关谷丘峰岩崖峡坡涧", "湾港津滩浦岸汀岬澳洲",
             "沙丘井原关台岩坡泉岭", "林溪谷野泉涧坡山岭丘", "岛屿洲礁岬湾港浦澳汀"
         };
-        // Match both the bookmark spelling and the province database's Latin key.
-        // These are game readings, combining customary exonyms with romanizations.
+        // Bookmarks have Chinese city names. Use matching CK3Native province spellings
+        // where possible, but don't copy the region used to position a city (e.g. Paris
+        // is placed via Ile de France). These are gameplay readings, mixing customary
+        // exonyms and phonetic approximations, not claims about a particular year.
         private static readonly Dictionary<string, string[]> Sites = SiteReadings();
 
         private static Dictionary<string, string[]> SiteReadings()
         {
             var sites = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
-            void Add(string zh, string latin, params string[] forms)
+            void Add(string zh, string latin, string han, string west, string greek, string arab,
+                     string japan, string steppe, string indic, string viet)
             {
-                sites[zh] = sites[latin] = forms;
+                sites[zh] = sites[latin] = new[] { han, west, greek, arab, japan, steppe, indic, viet };
             }
             Add("君士坦丁堡", "Constantinople", "拂菻城", "Constantinopolis", "Konstantinoupolis",
                 "Al-Qustantiniyya", "Konstantinoporu", "Istanbul", "Kustuntuniya", "Thanh Constantin");
@@ -166,9 +169,156 @@ namespace CK3TabletopMod
             Add("德里", "Delhi", "德里城", "Dehli", "Delchi", "Dihli", "Derii", "Delhi", "Dilli", "De Li");
             Add("撒马尔罕", "Samarkand", "飒秣建", "Samarcanda", "Marakanda", "Samarqand",
                 "Samarukando", "Semerkant", "Samarkand", "Sa Mac Can");
+
+            // Tang, Song and their neighbours
+            Add("汴州", "Bianzhou", "大梁", "Pien-chou", "Pientzou", "Biyanzhu", "Benshu", "Bianju", "Biyanchau", "Bien Chau");
+            Add("幽州", "Youzhou", "蓟城", "Yu-chou", "Ioutzou", "Yuzhu", "Yushu", "Yuju", "Yuchau", "U Chau");
+            Add("成都", "Chengdu", "锦官城", "Chengtu", "Tsentou", "Shengdu", "Seito", "Chengdu", "Chengadu", "Thanh Do");
+            Add("扬州", "Yangzhou", "广陵", "Yangiu", "Iangtzou", "Yanju", "Yoshu", "Yangju", "Yangchau", "Duong Chau");
+            Add("太原", "Taiyuan", "晋阳", "Tai-yuan", "Taiouan", "Taywan", "Taigen", "Tayuan", "Taiyuvan", "Thai Nguyen");
+            Add("开封", "Kaifeng", "汴京", "Kai-feng", "Kaipheng", "Kayfang", "Kaiho", "Kayfeng", "Kaiphang", "Khai Phong");
+            Add("建康", "Jiankang", "金陵", "Nanking", "Tziankang", "Jiyankang", "Kenko", "Jiankang", "Jayankang", "Kien Khang");
+            Add("福州", "Fuzhou", "榕城", "Foochow", "Foutzou", "Fuzhu", "Fukushu", "Fuju", "Fuchau", "Phuc Chau");
+            Add("燕京", "Yanjing", "燕都", "Cambaluc", "Iantzing", "Khan Baliq", "Enkei", "Khanbalik", "Yanajing", "Yen Kinh");
+            Add("蓟州", "Jizhou", "渔阳", "Chi-chou", "Tzitzou", "Jizhu", "Kishu", "Jiju", "Jichau", "Ke Chau");
+            Add("兴庆", "Xingqing", "兴州", "Hsing-ching", "Singtsing", "Shinshing", "Kokei", "Irgai", "Shingching", "Hung Khanh");
+            Add("敦煌", "Dunhuang", "沙州", "Tun-huang", "Tounouang", "Dunhwan", "Tonko", "Shachu", "Dunahuang", "Don Hoang");
+            Add("兰州", "Lanzhou", "金城郡", "Lan-chou", "Lantzou", "Lanzhu", "Ranshu", "Lanju", "Lanchau", "Lan Chau");
+            Add("平安京", "Heian-kyo", "京都", "Miaco", "Kioto", "Kyutu", "Heian-kyo", "Kyoto", "Kiyoto", "Binh An Kinh");
+            Add("难波", "Naniwa", "浪速", "Naniwa", "Nanioua", "Naniwah", "Namba", "Naniva", "Naaniva", "Nan Ba");
+            Add("筑紫", "Tsukushi", "筑紫野", "Tsukusi", "Tsoukousi", "Tsukush", "Tsukushi", "Chikushi", "Chukushi", "Truc Tu");
+            Add("武藏", "Musashi", "武藏野", "Mousashi", "Mousasi", "Musash", "Musashi", "Musasi", "Mushashi", "Vu Tang");
+            Add("庆州", "Gyeongju", "金城", "Kyongju", "Kiongtzou", "Kyungju", "Keishu", "Kyongjoo", "Gyeongju", "Khanh Chau");
+            Add("开京", "Kaegyong", "松岳", "Kaesong", "Kaisong", "Kaysung", "Kaikyo", "Gaeseong", "Kaesang", "Khai Kinh");
+            Add("平壤", "Pyongyang", "西京", "Pyengyang", "Piongkiang", "Byungyang", "Heijo", "Pyongyang", "Piyongyang", "Binh Nhuong");
+            Add("逻些", "Rasa", "逻娑", "Lhasa", "Lasa", "Lahsa", "Rasa", "Juu", "Lahasa", "La Ta");
+            Add("拉萨", "Lhasa", "逻些", "Lhassa", "Lasa", "Lahsa", "Rasa", "Juu", "Lahasa", "La Tat");
+            Add("昌都", "Chamdo", "察木多", "Chamdo", "Tsamnto", "Jamdu", "Chamu-do", "Chamdu", "Chamda", "Xuong Do");
+            Add("山南", "Shannan", "雅砻", "Yarlung", "San Nan", "Shanan", "Sannan", "Yarlang", "Yarlunga", "Son Nam");
+            Add("大理", "Dali", "羊苴咩", "Tali-fu", "Ntali", "Dali", "Dairi", "Daly", "Dalika", "Dai Ly");
+            Add("昆明", "Kunming", "拓东", "Yunnan-fu", "Kounmingk", "Kunmingh", "Konmei", "Kunmin", "Kunming", "Con Minh");
+            Add("吴哥", "Angkor", "禄兀", "Angkor", "Angkoron", "Ankur", "Ankoru", "Angkur", "Nagara", "Ang Ko");
+            Add("吴哥南境", "South Angkor", "吴哥南郊", "South Angkor", "Notio Angkor",
+                "Janub Ankur", "Minami Ankoru", "Guney Angkor", "Dakshina Nagara", "Nam Ang Ko");
+            Add("蒲甘", "Bagan", "蒲甘故都", "Pagan", "Paganon", "Baghan", "Bagan", "Pakan", "Arimaddana", "Bo Cam");
+            Add("卑谬", "Prome", "室利差呾罗", "Prome", "Promeia", "Barum", "Pi", "Pyay", "Sri Ksetra", "Ty Mieu");
+            Add("升龙", "Thang Long", "大罗", "Kecho", "Thanglon", "Tang Lung", "Shoryu", "Tang Long", "Udita Naga", "Thang Long");
+            Add("红河", "Red River", "元江", "Red River", "Erythros Potamos",
+                "An-Nahr al-Ahmar", "Koga", "Kizil Irmak", "Lohita Nadi", "Song Hong");
+
+            // Silk Road, steppe and western Asia
+            Add("喀什噶尔", "Kashgar", "疏勒", "Cascar", "Kasgara", "Kashghar", "Kashugaru", "Qeshqer", "Kashigar", "Kha Thap");
+            Add("高昌", "Qocho", "西州", "Kara-Khoja", "Kotsou", "Qara Khwaja", "Kosho", "Qochu", "Gaochang", "Cao Xuong");
+            Add("阿得", "Itil", "阿提尔", "Atil", "Atilon", "Al-Khazar", "Ichiru", "Itil", "Atala", "A Dac");
+            Add("萨克尔", "Sarkel", "白寨", "Sarkel", "Sarkelon", "Sarkal", "Sarukeru", "Sari Kal", "Sarakela", "Ta Khac");
+            Add("伏尔加", "Volga", "伏尔迦", "Volga", "Rha", "Nahr Itil", "Voruga", "Idil", "Volga Nadi", "Von Ga");
+            Add("保加尔", "Bolghar", "不里阿耳", "Bolgar", "Boulgaron", "Bulghar", "Borugaru", "Bolghar", "Bulgara", "Bao Gia Nhi");
+            Add("喀山", "Kazan", "喀赞", "Casan", "Kazani", "Kazan", "Kazan-shi", "Qazan", "Kajana", "Kha Son");
+            Add("草原", "Uly Dala", "大草原", "Great Steppe", "Skythia", "Dasht-i Qipchaq", "Sogen", "Uly Dala", "Trinabhumi", "Thao Nguyen");
+            Add("布哈拉", "Bukhara", "捕喝", "Bocara", "Boukhara", "Bukhara", "Buhara", "Buxoro", "Bukhara Sharif", "Bo Ha La");
+            Add("木鹿", "Merv", "末禄", "Merv", "Antiocheia Margiane", "Marw", "Meruvu", "Mary", "Margiana", "Moc Loc");
+            Add("麦加", "Mecca", "天方", "Mecca", "Mekke", "Makkah", "Mekka", "Makka", "Maka", "Me Ca");
+            Add("麦地那", "Medina", "麦底纳", "Medina", "Medini", "Al-Madinah", "Madina", "Medine", "Madina Munawwara", "Me Di Na");
+            Add("伊斯法罕", "Isfahan", "亦思法杭", "Ispahan", "Aspadana", "Esfahan", "Isufahan", "Isfahan", "Isphahan", "Y Tu Pha Han");
+            Add("内沙布尔", "Nishapur", "尼沙普尔", "Nishapur", "Nisapour", "Naysabur", "Nishapuru", "Nisabur", "Nishapura", "Ne Sa Bu");
+            Add("喀布尔", "Kabul", "迦布罗", "Cabul", "Kaboura", "Kabul", "Kaburu", "Kabil", "Kubha", "Ca Bun");
+            Add("加兹尼", "Ghazni", "伽色尼", "Ghazna", "Gazni", "Ghaznah", "Gazuni", "Gazne", "Gajini", "Gia Ni");
+            Add("雷伊", "Rayy", "剌夷", "Rey", "Rhagai", "Ar-Rayy", "Rei", "Ray", "Rayi", "Ray Y");
+            Add("大不里士", "Tabriz", "桃里寺", "Tauris", "Tauriza", "Tabriz", "Taburizu", "Tebriz", "Tabariz", "Ta Brit");
+
+            // Mediterranean and North Africa
+            Add("突尼斯", "Tunis", "突尼丝", "Tunis", "Tunes", "Tunis al-Khadra", "Chunisu", "Tunus", "Tunisa", "Tu Nit");
+            Add("巴勒莫", "Palermo", "巴勒摩", "Palermo", "Panormos", "Balarm", "Parerumo", "Palermu", "Palerma", "Pa Lec Mo");
+            Add("非斯", "Fes", "菲斯", "Fez", "Phes", "Fas", "Fesu", "Fes", "Fasa", "Phet");
+            Add("丹吉尔", "Tangier", "坦吉尔", "Tangiers", "Tingis", "Tanja", "Tanjiru", "Tanca", "Tanjira", "Tang Gie");
+            Add("科尔多瓦", "Cordoba", "哥多华", "Corduba", "Kordove", "Qurtuba", "Korudoba", "Kurtuba", "Kordova", "Co Do Va");
+            Add("托莱多", "Toledo", "托雷多", "Toletum", "Toleto", "Tulaytula", "Toredo", "Toledo", "Toledoa", "To Le Do");
+            Add("塞维利亚", "Sevilla", "塞维亚", "Seville", "Hispalis", "Ishbiliya", "Sebiria", "Isbiliye", "Seviliya", "Xe Vi La");
+            Add("格拉纳达", "Granada", "格拉那达", "Granada", "Granata", "Gharnata", "Guranada", "Girnata", "Garanada", "Gra Na Da");
+            Add("特拉比松", "Trebizond", "特拉布宗", "Trebizond", "Trapezous", "Tarabuzun", "Torabuzon", "Trabzon", "Tarabajun", "Tra Bi Don");
+            Add("那不勒斯", "Naples", "拿坡里", "Naples", "Neapolis", "Nabuli", "Napori", "Napoli", "Nepoli", "Na Po Li");
+            Add("希腊", "Hellas", "希腊地", "Greece", "Hellas", "Al-Yunan", "Girisha", "Yunanistan", "Yavana", "Hy Lap");
+            Add("普雷斯拉夫", "Preslav", "普列斯拉夫", "Preslav", "Preslava", "Brislav", "Puresurafu", "Eski Istanbul", "Praslav", "Pre Xlap");
+            Add("索非亚", "Sofia", "索菲亚", "Serdica", "Serdike", "Sufiya", "Sofia", "Sofya", "Sophiya", "Xo Phi A");
+            Add("保加利亚", "Bulgaria", "保加利", "Bulgaria", "Boulgaria", "Bulghariya", "Burugaria", "Bulgaristan", "Balgariya", "Bun Ga Ri");
+            Add("阿克苏姆", "Aksum", "阿克森", "Axum", "Axomis", "Aksoum", "Akusumu", "Aksum", "Akshuma", "Ac Xum");
+            Add("贡德尔", "Gondar", "贡达尔", "Gondar", "Gontar", "Gundar", "Gondaru", "Gonder", "Gondara", "Gon Da");
+            Add("高", "Gao", "加奥", "Gawo", "Gaou", "Kawkaw", "Gao", "Gaw", "Gavao", "Cao");
+            Add("卡内姆", "Kanem", "加奈姆", "Kanem", "Kanemou", "Kanim", "Kanemu", "Kanam", "Kanema", "Ca Nem");
+
+            // South Asia
+            Add("曲女城", "Kanyakubja", "羯若鞠阇", "Kannauj", "Kanogiza", "Qannawj", "Kannyakuja", "Kanaoj", "Kanyakubja", "Khuc Nu");
+            Add("乌贾因", "Ujjain", "邬阇衍那", "Oujein", "Ozene", "Ujjayn", "Ujjain", "Uceyn", "Ujjayini", "U Gian");
+            Add("木尔坦", "Multan", "茂罗三部卢", "Multan", "Malli", "Al-Multan", "Murutan", "Multen", "Mulasthana", "Moc Tan");
+            Add("高达", "Gauda", "乔荼", "Gaur", "Gaouda", "Gawr", "Gauda", "Gor", "Gauda Desa", "Cao Da");
+            Add("瓦拉纳西", "Varanasi", "波罗奈", "Benares", "Baranasi", "Banaras", "Baranashi", "Benaras", "Kashi", "Ba La Nai");
+            Add("卡利安尼", "Kalyani", "迦梨耶尼", "Kalyan", "Kaliane", "Kalyani", "Karyani", "Kalian", "Kalyana", "Ca Ly Ni");
+            Add("代干", "Deccan", "德干", "Deccan", "Dakhine", "Ad-Dakkan", "Dekkan", "Dekan", "Dakshinapatha", "De Can");
+            Add("朱罗曼陀罗", "Cholamandalam", "朱罗曼荼罗", "Coromandel", "Koromantelon",
+                "Maabar", "Koromanderu", "Korumandel", "Cholamandalam", "Chu La");
+            Add("马杜赖", "Madurai", "摩菟来", "Madura", "Modoura", "Madura'i", "Madurai", "Maduray", "Mathurai", "Ma Du Rai");
+
+            // Western, northern and eastern Europe
+            Add("图卢兹", "Toulouse", "土鲁斯", "Toulouse", "Tolosa", "Tulusha", "Turuzu", "Tulus", "Tuluj", "Tu Lu Do");
+            Add("里昂", "Lyon", "里翁", "Lugdunum", "Lougdounon", "Liyun", "Riyon", "Lyon", "Liyon", "Li Ong");
+            Add("鲁昂", "Rouen", "卢昂", "Rouen", "Rotomagos", "Ruwan", "Ruan", "Ruen", "Ruana", "Ru Ang");
+            Add("法兰克福", "Frankfurt", "法兰克渡", "Franconofurt", "Frangkfourti",
+                "Frankfurt", "Furankufuruto", "Frankfort", "Phrenkphart", "Phran Phuot");
+            Add("亚琛", "Aachen", "阿亨", "Aix-la-Chapelle", "Akisgranon", "Akhin", "Ahen", "Aachen", "Akhen", "A Chen");
+            Add("慕尼黑", "Munich", "明兴", "Munich", "Monacho", "Miyunikh", "Myunhen", "Munih", "Myunikh", "Muy Nich");
+            Add("威尼斯", "Venice", "威尼西亚", "Venice", "Venetia", "Al-Bunduqiyya", "Venezia", "Venedik", "Venis", "Ve Ni");
+            Add("米兰", "Milan", "米拉诺", "Mediolanum", "Mediolanon", "Milanu", "Mirano", "Milano", "Milan", "Mi Lan");
+            Add("莱昂", "Leon", "利昂", "Legion", "Legeon", "Layun", "Reon", "Leyon", "Leon", "Le On");
+            Add("布尔戈斯", "Burgos", "布尔戈士", "Burgi", "Bourgos", "Burghush", "Burugosu", "Burgos", "Burgosa", "Bu Got");
+            Add("威尔特", "Wiltshire", "威尔特郡", "Wiltshire", "Ouiltoun", "Wiltshir", "Wirutosha", "Viltshir", "Viltashir", "Uyn So");
+            Add("都柏林", "Dublin", "都伯林", "Dublin", "Douvlino", "Dublinah", "Daburin", "Dablin", "Dabaleen", "Do Ba Linh");
+            Add("西兰", "Sjaelland", "西兰岛", "Zealand", "Zilandia", "Shiland", "Sheran", "Zelanda", "Jiland", "Tay Lan");
+            Add("日德兰", "Jylland", "日德兰半岛", "Jutland", "Ioutlandia", "Yutland", "Yutorando", "Yutlandiya", "Jataland", "Giu Lan");
+            Add("乌普萨拉", "Uppsala", "乌普沙拉", "Upsala", "Oupsala", "Ubsala", "Uppusara", "Uppsala", "Upasala", "Up Xa La");
+            Add("基辅", "Kyiv", "基夫", "Kyiv", "Kioava", "Kuyaba", "Kiiu", "Kiyev", "Kiv", "Kiep");
+            Add("诺夫哥罗德", "Novgorod", "诺夫哥罗得", "Holmgard", "Nemogardas", "Nufgharad", "Novugorodo", "Novgorod", "Navagarh", "Nov Go Rot");
+            Add("斯摩棱斯克", "Smolensk", "斯摩连斯克", "Smolensko", "Smolenskon", "Ismulinsk", "Sumorensuku", "Smolensk", "Samolensk", "Xmo Len");
+            Add("布拉格", "Prague", "布拉哈", "Prague", "Praga", "Barag", "Puraha", "Prag", "Praag", "Pra Ha");
+            Add("纽伦堡", "Nuremberg", "纽伦贝格", "Nuremberg", "Nuremvergi", "Nurimbirgh", "Nyurunberuku", "Nurnberg", "Nyurambarg", "Nu Rem Bec");
+            Add("巴塞罗那", "Barcelona", "巴塞隆纳", "Barcelona", "Barkelon", "Barshaluna", "Baruserona", "Barselona", "Barsilona", "Ba Xe Lo Na");
+            Add("埃斯泰尔戈姆", "Esztergom", "埃斯特加姆", "Strigonium", "Strigonion", "Istirghum", "Esuterugomu", "Estergon", "Esteergom", "Et Te Gom");
+            Add("布达", "Buda", "布陀", "Ofen", "Vouda", "Budun", "Buda", "Budin", "Budaa", "Bu Da");
+            Add("克拉科夫", "Krakow", "克拉考", "Cracow", "Krakovia", "Krakuf", "Kurakufu", "Krakov", "Krakav", "Kra Cop");
+            Add("格涅兹诺", "Gniezno", "格涅斯诺", "Gnesen", "Gnieznon", "Ghniznu", "Gunezuno", "Gniezno", "Gnezana", "Gnie Do");
+            Add("切尔尼戈夫", "Chernihiv", "切尔尼希夫", "Chernihiv", "Tzernigov", "Tshirniguf", "Cherunihiu", "Chernigov", "Chernihav", "Che Nhi Gov");
+            Add("弗拉基米尔", "Vladimir", "弗拉迪米尔", "Vladimir", "Vladimiros", "Filadimir", "Urajimiru", "Vladimer", "Vladimira", "Vla Di Mia");
+
+            // Additional province keys and common alternative spellings.
             sites["Rome"] = sites["Roma"];
-            sites["Antioch"] = sites["Antiocheia"];
             sites["Londinium"] = sites["London"];
+            sites["Antioch"] = sites["Antiocheia"];
+            sites["Byzantion"] = sites["Constantinople"];
+            sites["Gaeseong"] = sites["Kaegyong"];
+            sites["Kaesong"] = sites["Kaegyong"];
+            sites["Kyoto"] = sites["Heian-kyo"];
+            sites["Pagan"] = sites["Bagan"];
+            sites["Thăng Long"] = sites["Thang Long"];
+            sites["Ghazna"] = sites["Ghazni"];
+            sites["Ujjayini"] = sites["Ujjain"];
+            sites["Tangiers"] = sites["Tangier"];
+            sites["Fez"] = sites["Fes"];
+            sites["Córdoba"] = sites["Cordoba"];
+            sites["Seville"] = sites["Sevilla"];
+            sites["Napoli"] = sites["Naples"];
+            sites["Trabzon"] = sites["Trebizond"];
+            sites["München"] = sites["Munich"];
+            sites["Munchen"] = sites["Munich"];
+            sites["Venezia"] = sites["Venice"];
+            sites["Milano"] = sites["Milan"];
+            sites["León"] = sites["Leon"];
+            sites["Sjælland"] = sites["Sjaelland"];
+            sites["Jutland"] = sites["Jylland"];
+            sites["Kiev"] = sites["Kyiv"];
+            sites["Praha"] = sites["Prague"];
+            sites["Nürnberg"] = sites["Nuremberg"];
+            sites["Nurnberg"] = sites["Nuremberg"];
+            sites["Kraków"] = sites["Krakow"];
+            sites["Chernigov"] = sites["Chernihiv"];
             return sites;
         }
 
@@ -212,6 +362,15 @@ namespace CK3TabletopMod
             title.LocalStyle = style;
             title.LocalStem = Local(title.Name, title.ToponymStyle, style, regional);
             return true;
+        }
+
+        // Record the first settlement before the next census elects the largest
+        // city. A second settlement can read the same name in its own language.
+        internal static string SettlementName(DeJureTitle county, int style)
+        {
+            county.ToponymStyle = Anchor(county.ToponymStyle, style);
+            return style == county.LocalStyle && !string.IsNullOrEmpty(county.LocalStem)
+                ? county.LocalStem : Local(county.Name, county.ToponymStyle, style, false);
         }
 
         internal static int Anchor(int original, int local)
