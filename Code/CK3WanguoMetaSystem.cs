@@ -663,22 +663,9 @@ namespace CK3TabletopMod
             {
                 int curYear = Date.getCurrentYear();
 
-                // 1. Refresh Religions (holy city owner, religious head succession)
-                if (World.world.religions != null && World.world.religions.list != null)
-                {
-                    List<Religion> list = World.world.religions.list;
-                    for (int i = 0; i < list.Count; i++)
-                    {
-                        Religion r = list[i];
-                        if (r == null || !r.isAlive()) continue;
-                        WanguoReligionRecord rec = GetOrCreateReligion(r);
-                        if (rec == null) continue;
-                        rec.Name = r.name ?? rec.Name;
-                        RefreshReligionHeadAndHolyCity(r, rec, curYear, logSuccession: true);
-                    }
-                }
-
-                // 2. Refresh Languages (literacy & lingua franca rank)
+                // The annual faith census refreshes religious heads and holy cities
+                // with the same living members that determine the year's offerings.
+                // 1. Refresh Languages (literacy & lingua franca rank)
                 if (World.world.languages != null && World.world.languages.list != null)
                 {
                     List<Language> list = World.world.languages.list;
@@ -694,7 +681,7 @@ namespace CK3TabletopMod
                     RefreshLinguaFrancaRanks();
                 }
 
-                // 3. Refresh Cultures (assimilation, literacy, primary script)
+                // 2. Refresh Cultures (assimilation, literacy, primary script)
                 if (World.world.cultures != null && World.world.cultures.list != null)
                 {
                     List<Culture> list = World.world.cultures.list;
@@ -706,7 +693,7 @@ namespace CK3TabletopMod
                     }
                 }
 
-                // 4. Real Ethnic Assimilation & Cultural/Script Mandate Stability Tick!
+                // 3. Real Ethnic Assimilation & Cultural/Script Mandate Stability Tick!
                 TickCityEthnicAssimilation(curYear);
 
                 StateVersion++;
@@ -888,7 +875,7 @@ namespace CK3TabletopMod
                 Rules = BuildDefaultRules(style, typeKey, r.id)
             };
             RecalcReligionScores(rec);
-            RefreshReligionHeadAndHolyCity(r, rec, curYear, logSuccession: false);
+            RefreshReligionHeadAndHolyCity(r, rec, curYear, false, r.units);
 
             string founderTxt = !string.IsNullOrEmpty(rec.FounderName) ? rec.FounderName : "先贤";
             string cityTxt = !string.IsNullOrEmpty(rec.HolyCityName) ? ("于圣城「" + rec.HolyCityName + "」") : string.Empty;
@@ -2529,7 +2516,8 @@ namespace CK3TabletopMod
             rec.ZealScore = Mathf.Clamp(zeal, 5, 100);
         }
 
-        private static void RefreshReligionHeadAndHolyCity(Religion r, WanguoReligionRecord rec, int curYear, bool logSuccession)
+        internal static void RefreshReligionHeadAndHolyCity(Religion r, WanguoReligionRecord rec,
+            int curYear, bool logSuccession, List<Actor> members)
         {
             if (r == null || rec == null || World.world == null) return;
 
@@ -2594,14 +2582,14 @@ namespace CK3TabletopMod
             {
                 elected = holy.leader;
             }
-            if (elected == null && r.units != null && r.units.Count > 0)
+            if (elected == null && members != null && members.Count > 0)
             {
                 int bestScore = -1;
-                int limit = r.units.Count;
+                int limit = members.Count;
                 // Sample up to 80, extending the search only when no eligible adult was found.
                 for (int i = 0; i < limit && (i < 80 || elected == null); i++)
                 {
-                    Actor u = r.units[i];
+                    Actor u = members[i];
                     if (!EligibleHead(u, r)) continue;
                     int sc = u.intelligence * 3 + u.diplomacy * 2 + (u.hasTrait("wise") ? 30 : 0) + Math.Min(40, u.getAge() / 2);
                     if (u.isCityLeader()) sc += 15;

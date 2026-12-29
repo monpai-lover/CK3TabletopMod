@@ -115,6 +115,14 @@ namespace CK3TabletopMod
             return groups;
         }
 
+        private static List<Actor> CurrentMembers(Religion religion, Dictionary<Religion, List<Actor>> dirty = null)
+        {
+            if (!religion.isDirtyUnits()) return religion.units;
+            List<Actor> members;
+            (dirty ?? DirtyMembers(religion)).TryGetValue(religion, out members);
+            return members;
+        }
+
         // The engine's list of religion.cities only contains dominant faiths.
         // Group living people by residence so that minorities have their own congregations too.
         private sealed class Census
@@ -126,13 +134,12 @@ namespace CK3TabletopMod
             internal readonly Actor Head, Celebrant;
             internal int Members, FreeAdults;
 
-            internal Census(Religion religion, WanguoReligionRecord rec, int year,
-                Dictionary<Religion, List<Actor>> dirty = null)
+            internal Census(Religion religion, WanguoReligionRecord rec, int year)
+                : this(religion, rec, year, CurrentMembers(religion)) { }
+
+            internal Census(Religion religion, WanguoReligionRecord rec, int year, List<Actor> people)
             {
                 Holy = rec.HolyCityId > 0 ? World.world.cities.get(rec.HolyCityId) : null;
-                List<Actor> people = religion.units;
-                if (religion.isDirtyUnits())
-                    (dirty ?? DirtyMembers(religion)).TryGetValue(religion, out people);
                 int count = people == null ? 0 : people.Count;
                 // Rotate the lead worshipper without sorting or drawing from WorldBox's RNG.
                 int start = count == 0 ? 0 : (int)((religion.id % count + (long)year) % count);
@@ -193,7 +200,9 @@ namespace CK3TabletopMod
                 WanguoReligionRecord rec = CK3WanguoMetaSystem.GetOrCreateReligion(religion);
                 if (rec == null) continue;
                 if (dirty == null && religion.isDirtyUnits()) dirty = DirtyMembers(null);
-                var census = new Census(religion, rec, year, dirty);
+                List<Actor> members = CurrentMembers(religion, dirty);
+                CK3WanguoMetaSystem.RefreshReligionHeadAndHolyCity(religion, rec, year, true, members);
+                var census = new Census(religion, rec, year, members);
                 long seat = Live(census.Holy) ? census.Holy.id : 0;
                 bool changed = fund.LastYear >= 0 && (seat != fund.HolyCity || fund.State != census.State);
                 Actor singer = census.Celebrant;
