@@ -1219,10 +1219,9 @@ namespace CK3TabletopMod
 
             bool canWrite = rec != null && CK3ScriptWorkshop.CanPublish(language);
             long viewId = language.id;
-            string writing = rec?.ScriptName;
-            int reforms = rec?.ReformCount ?? 0;
+            int edition = rec?.ScriptVersion ?? 0;
             Func<bool> same = () => CK3ScriptWorkshop.CanPublish(language) && rec != null &&
-                rec.ScriptName == writing && rec.ReformCount == reforms;
+                rec.ScriptVersion == edition && ReferenceEquals(rec, Meta.GetOrCreateLanguage(language));
             var review = new Review(root, sw, "language",
                 () => SelectedMetas.selected_language == language && language != null && language.data != null &&
                     language.id == viewId && World.world.languages != null && World.world.languages.get(viewId) == language,
@@ -1237,7 +1236,8 @@ namespace CK3TabletopMod
                     RenderLanguageWideWindow(win, sw, language, true);
                 }));
             }
-            else CK3FolioUI.Body(leftBox, "领主只能改革本国官语的文字。", CK3WanguoTheme.ColMuted, 7);
+            else CK3FolioUI.Body(leftBox, CK3ScriptWorkshop.PublishRestriction(language) ?? "暂无可改革的书体。",
+                CK3WanguoTheme.ColMuted, 7);
 
             RectTransform scActions = CK3DeJureNativeWindow.CreateHRow(leftBox, 2f);
             if (canWrite)

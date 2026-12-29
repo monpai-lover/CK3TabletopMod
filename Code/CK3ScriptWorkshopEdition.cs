@@ -16,6 +16,9 @@ namespace CK3TabletopMod
 
         internal readonly long LanguageId;
         internal int Active { get; private set; } = -1;
+        // Session only. A paused title can be resumed with the same progress,
+        // but a proof or a court quote from before the switch has expired.
+        internal int Revision { get; private set; }
         private readonly int[] progress = new int[Count];
         private int proofs;
         private int lastYear = -1;
@@ -61,17 +64,19 @@ namespace CK3TabletopMod
 
         internal bool Begin(int topic, int year)
         {
-            if (year < 0 || topic < 0 || topic >= Count || topic == Active || progress[topic] == 100)
+            if (year < 0 || year < lastYear || year < patronYear ||
+                topic < 0 || topic >= Count || topic == Active || progress[topic] == 100)
                 return false;
             // No banking time while idle or applying the previous title's work twice.
-            lastYear = Math.Max(year, lastYear);
+            lastYear = year;
             Active = topic;
+            Revision++;
             return true;
         }
 
         internal bool Advance(int year, int points)
         {
-            if (Active < 0 || year <= lastYear || points <= 0) return false;
+            if (Active < 0 || year <= lastYear || year < patronYear || points <= 0) return false;
             long elapsed = (long)year - lastYear;
             lastYear = year;
             AddPoints(elapsed * points);
@@ -128,7 +133,7 @@ namespace CK3TabletopMod
 
         internal bool CanSponsor(int year)
         {
-            return year >= 0 && year > patronYear && SponsorTopic >= 0;
+            return year >= 0 && year >= lastYear && year > patronYear && SponsorTopic >= 0;
         }
 
         internal bool Sponsor(int year, out int topic)
@@ -146,6 +151,7 @@ namespace CK3TabletopMod
         {
             progress[Active] = (int)Math.Min(100L, progress[Active] + amount);
             if (progress[Active] == 100) Active = -1;
+            Revision++;
         }
 
         internal string Save()
@@ -176,7 +182,8 @@ namespace CK3TabletopMod
             for (int i = 0; i < Count; i++)
             {
                 int value = n[2 + i];
-                if (value < 0 || value > 100 || (i == result.Active && value == 100)) return null;
+                if (value < 0 || value > 100 || (i == result.Active && value == 100) ||
+                    ((result.proofs & (1 << i)) != 0 && value < ProofPoints)) return null;
                 result.progress[i] = value;
             }
             return result;

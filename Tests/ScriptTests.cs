@@ -55,6 +55,7 @@ namespace CK3TabletopMod
             Check.Equal(9, saved.PublishedCount * ScriptEdition.LiteracyPerBook, "All literacy bonuses earned");
             Check.True(!saved.CanSponsor(17), "Completed library receives no more grants");
             Check.Equal(-1, saved.SponsorTopic, "No completed title is quoted");
+            PausedManuscripts();
 
             Check.Equal(0, ScriptEdition.WordAt(3, 0, 2, false), "Arabic starts at the right edge");
             Check.Equal(0, ScriptEdition.WordAt(5, 0, 0, false), "Mongolian columns start at the left edge");
@@ -83,8 +84,47 @@ namespace CK3TabletopMod
 
             foreach (string bad in new[] { null, "", "bad|line", "-1|0|0|0|0|0|5|-1", "1|3|0|0|0|0|5|-1",
                 "1|0|100|0|0|0|5|-1", "1|1|-1|0|0|0|5|-1", "1|2|0|101|0|0|5|-1", "1|2|0|0|0|8|5|-1",
-                "1|0|0|0|0|0|999|-1", "1|0|0|0|0|0|5|999" })
+                "1|0|0|0|0|0|999|-1", "1|0|0|0|0|0|5|999", "1|0|25|24|0|3|5|-1" })
                 Check.True(ScriptEdition.Read(bad, 5) == null, "Bad work order rejected: " + bad);
+        }
+
+        private static void PausedManuscripts()
+        {
+            // The original eight-field save format includes a proof mask for
+            // all three manuscripts, including work paused before publication.
+            const string row = "17|2|25|0|55|5|40|40";
+            ScriptEdition press = ScriptEdition.Read(row, 40);
+            Check.True(press != null && press.Save() == row, "Legacy unfinished manuscripts round-trip");
+            Check.True(!press.CanProof(2) && !press.CanSponsor(40), "Both credits retained for active manuscript");
+            int quote = press.Revision;
+            Check.True(press.Begin(0, 40) && !press.CanProof(0), "Paused manuscript retains proof credit");
+            Check.True(press.Begin(2, 40) && press.Revision != quote, "Switching back invalidates an old quote");
+            Check.Equal(row, press.Save(), "Session revisions never affect save compatibility");
+            Check.True(press.Begin(1, 40) && press.Proof(1, press.MissingWord(1)),
+                "An unproofed title earns its own bonus in the same year");
+            Check.True(!press.Advance(40, 34) && !press.CanSponsor(40), "Switching grants no annual work or second patron");
+            Check.Equal(25, press.Progress(1), "Only proofreading applied to the newly started title");
+            string before = press.Save();
+            int topic;
+            Check.True(!press.Begin(0, 39) && !press.Sponsor(39, out topic) && !press.Advance(39, 10),
+                "Backdated orders and work are rejected");
+            Check.Equal(before, press.Save(), "Rejected orders do not change saved state");
+
+            // A grant may land just before the delayed annual stage. Reloading
+            // then should apply annual production once, independently of aid.
+            Check.True(press.Sponsor(41, out topic) && topic == 1, "Next year's grant applies before the annual tick");
+            press = ScriptEdition.Read(press.Save(), 41);
+            Check.True(!press.Begin(0, 40) && !press.CanSponsor(41), "Cannot backdate a switch after a grant");
+            Check.True(press.Advance(41, 10) && !press.Advance(41, 10), "Pending annual work applied exactly once");
+            Check.Equal(65, press.Progress(1), "Annual and proof points remain separate from patronage");
+            Check.Equal(25, press.Progress(0), "First paused manuscript unchanged");
+            Check.Equal(55, press.Progress(2), "Third paused manuscript unchanged");
+            press = ScriptEdition.Read(press.Save(), 41);
+            for (int i = 0; i < ScriptEdition.Count; i++)
+            {
+                Check.True(press.Begin(i, 41) && !press.CanProof(i), "Each proof remains claimed after reload");
+                Check.True(!press.CanSponsor(41) && !press.Advance(41, 10), "No duplicated year after resuming");
+            }
         }
     }
 }

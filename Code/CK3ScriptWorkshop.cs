@@ -35,12 +35,14 @@ namespace CK3TabletopMod
             MapStats stats = World.world.map_stats;
             if (ReferenceEquals(stats, loadedStats)) return;
             if (loadedStats != null) OnWorldCleared();
+            // Do not bind an empty ledger while the map's year is unavailable.
+            int year = Date.getCurrentYear();
+            if (year < 0) return;
             loadedStats = stats;
             if (stats.custom_data == null) return;
             string raw;
             stats.custom_data.get(SaveKey, out raw, string.Empty);
             if (string.IsNullOrEmpty(raw) || raw.Length > Capacity * 97) return;
-            int year = Date.getCurrentYear();
             foreach (string row in raw.Split(';'))
             {
                 ScriptEdition book = ScriptEdition.Read(row, year);
@@ -78,8 +80,8 @@ namespace CK3TabletopMod
         {
             ScriptEdition existing = Find(language.id);
             if (existing != null) return existing;
-            if (World.world == null || World.world.map_stats == null || language.id <= 0 ||
-                Presses.Count >= Capacity) return null;
+            if (World.world == null || loadedStats == null || !ReferenceEquals(World.world.map_stats, loadedStats) ||
+                language.id <= 0 || Presses.Count >= Capacity) return null;
             return Presses[language.id] = new ScriptEdition(language.id);
         }
 
@@ -96,7 +98,7 @@ namespace CK3TabletopMod
 
         internal static bool HasEdition(Language language, int topic)
         {
-            if (language == null || language.data == null || !language.isAlive() || language.isRekt()) return false;
+            if (!Live(language)) return false;
             ScriptEdition edition = Find(language.id);
             return edition != null && edition.Progress(topic) == 100;
         }
@@ -116,22 +118,39 @@ namespace CK3TabletopMod
                 realm.isCiv() && !realm.wild && World.world.kingdoms.get(realm.id) == realm;
         }
 
-        // Free play may direct any workshop. A lord can inspect another
-        // language's readers, but only edit the court's current official tongue.
-        internal static bool CanPublish(Language language)
+        private static Actor Ruler(Kingdom realm)
         {
-            if (!Live(language)) return false;
-            if (!CK3LordPlaySystem.IsActive) return true;
-            Kingdom realm = CK3LordPlaySystem.GetPlayerKingdom();
-            return LiveRealm(realm) && realm.getLanguage() == language;
+            if (!LiveRealm(realm) || World.world.units == null || !realm.hasKing()) return null;
+            Actor king = realm.king;
+            return king != null && king.data != null && king.id > 0 && king.isAlive() && !king.isRekt() &&
+                king.kingdom == realm && World.world.units.get(king.id) == king ? king : null;
         }
 
-        private static Language PatronLanguage(Kingdom realm)
+        // Only player commands go through this gate. Existing projects keep
+        // printing during a succession, including those of other countries.
+        private static string Restriction(Language language, out Kingdom court, out Actor ruler)
         {
-            if (!LiveRealm(realm) || SmoothLoader.isLoading() ||
-                (CK3LordPlaySystem.IsActive && CK3LordPlaySystem.GetPlayerKingdom() != realm)) return null;
-            Language language = realm.getLanguage();
-            return Live(language) ? language : null;
+            court = null;
+            ruler = null;
+            if (CK3MapReplaySystem.IsReplaying) return "地图回放中，仅可对读字帖。";
+            if (!CK3InstitutionSystem.Ready || SmoothLoader.isLoading()) return "刊坊尚未就绪，暂可对读字帖。";
+            if (!Live(language)) return "当前语言无法刊印。";
+            if (Date.getCurrentYear() < 0) return "尚未开年，暂缓刊印。";
+            if (!CK3LordPlaySystem.IsActive) return null;
+            court = CK3LordPlaySystem.GetPlayerKingdom();
+            ruler = Ruler(court);
+            if (ruler == null || ruler.id != CK3LordPlaySystem.PlayerActorId) return "王位空悬或正值交接，请待新君就位。";
+            return court.getLanguage() == language ? null : "领主只能为本国官语改字、开版或校勘。";
+        }
+
+        internal static string PublishRestriction(Language language)
+        {
+            return Restriction(language, out _, out _);
+        }
+
+        internal static bool CanPublish(Language language)
+        {
+            return PublishRestriction(language) == null;
         }
 
         internal static bool CanSponsor(Kingdom realm)
@@ -140,28 +159,59 @@ namespace CK3TabletopMod
             return CanSponsor(realm, out preview, out key);
         }
 
+        private struct Order
+        {
+            internal Language Language;
+            internal WanguoLanguageRecord Record;
+            internal ScriptEdition Press;
+            internal int Topic;
+        }
+
+        private static bool CheckOrder(Kingdom realm, out Order order, out string reason)
+        {
+            order = new Order();
+            reason = "尚无可委印的官方语言。";
+            if (SmoothLoader.isLoading() || !LiveRealm(realm)) return false;
+            order.Language = realm.getLanguage();
+            if (order.Language == null) return false;
+            Kingdom court;
+            reason = Restriction(order.Language, out court, out _);
+            if (reason != null) return false;
+            if (court != null && court != realm) { reason = "领主只能动用本国私库。"; return false; }
+            if (court == null && Ruler(realm) == null) { reason = "王位空悬，暂缓委印。"; return false; }
+            order.Press = Find(order.Language.id);
+            if (order.Press == null && Presses.Count >= Capacity)
+            {
+                reason = "刊坊已满，无法开设新坊。";
+                return false;
+            }
+            order.Topic = order.Press != null ? order.Press.SponsorTopic : 0;
+            if (order.Topic < 0) { reason = "本语三册均已刊行。"; return false; }
+            if (order.Press != null && !order.Press.CanSponsor(Date.getCurrentYear()))
+            {
+                reason = "本语刊坊今年已受资助。";
+                return false;
+            }
+            order.Record = CK3WanguoMetaSystem.GetOrCreateLanguage(order.Language);
+            if (order.Record == null || order.Record.LanguageId != order.Language.id)
+            {
+                reason = "官语字样尚未核定。";
+                return false;
+            }
+            return true;
+        }
+
         internal static bool CanSponsor(Kingdom realm, out string preview, out string key)
         {
             key = null;
-            Language language = PatronLanguage(realm);
-            if (language == null) { preview = "尚无可委印的官方语言。"; return false; }
-            ScriptEdition press = Find(language.id);
-            if (press == null && Presses.Count >= Capacity)
-            {
-                preview = "刊坊已满，无法开设新坊。";
-                return false;
-            }
-            int topic = press != null ? press.SponsorTopic : 0;
-            if (topic < 0) { preview = "本语三册均已刊行。"; return false; }
-            if (press != null && !press.CanSponsor(Date.getCurrentYear()))
-            {
-                preview = "本语刊坊今年已受资助。";
-                return false;
-            }
-            int prior = press != null ? press.Progress(topic) : 0;
+            Order order;
+            if (!CheckOrder(realm, out order, out preview)) return false;
+            int prior = order.Press != null ? order.Press.Progress(order.Topic) : 0;
             int next = Math.Min(100, prior + ScriptEdition.PatronPoints);
-            preview = "《" + Titles[topic] + "》" + prior + "% → " + next + "%";
-            key = language.id + "|" + topic;
+            preview = "《" + Titles[order.Topic] + "》" + prior + "% → " + next + "%  ·  " +
+                CK3FolioUI.Short(order.Record.ScriptName, 10);
+            key = order.Language.id + "|" + order.Topic + "|" + (order.Press != null ? order.Press.Revision : -1) +
+                "|" + order.Record.ScriptVersion + "|" + order.Record.ScriptName;
             return true;
         }
 
@@ -169,21 +219,17 @@ namespace CK3TabletopMod
         // the order once per language per year, even across shared courts.
         internal static bool TrySponsor(Kingdom realm, out string msg)
         {
-            Language language = PatronLanguage(realm);
-            if (language == null)
-            {
-                msg = "尚无可委印的官方语言。";
-                return false;
-            }
+            Order order;
+            if (!CheckOrder(realm, out order, out msg)) return false;
             int year = Date.getCurrentYear();
-            ScriptEdition press = OpenPress(language);
+            ScriptEdition press = order.Press ?? OpenPress(order.Language);
             int topic;
             if (press == null || !press.Sponsor(year, out topic))
             {
                 msg = "此语的刊坊今年已受资助，或已无可刊之书。";
                 return false;
             }
-            msg = Result(language, press, topic, year);
+            msg = Result(order.Language, press, topic, year);
             return true;
         }
 

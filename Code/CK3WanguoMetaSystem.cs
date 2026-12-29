@@ -47,6 +47,9 @@ namespace CK3TabletopMod
         public int NamingStyle;
         public string FamilyZh = string.Empty;
         public string ScriptName = string.Empty;
+        // A second change can restore the original name and ReformCount.
+        // Earlier print orders still expire. No need to persist UI revisions.
+        internal int ScriptVersion;
         public string ScriptTypeKey = "ideograph";
         public string ScriptTypeZh = string.Empty;
         public string ScriptEffectZh = string.Empty;
@@ -623,6 +626,7 @@ namespace CK3TabletopMod
                             rec.Name = l.name ?? rec.Name;
                             rec.FamilyZh = LanguageFamiliesZh[s];
                             rec.ScriptName = spec.Name;
+                            rec.ScriptVersion++;
                             rec.ScriptTypeKey = spec.TypeKey;
                             rec.ScriptTypeZh = spec.TypeZh;
                             rec.ScriptEffectZh = spec.EffectZh;
@@ -1269,6 +1273,7 @@ namespace CK3TabletopMod
             string oldScript = self.ScriptName;
             self.ParentScript = oldScript;
             self.ScriptName = topRec.ScriptName;
+            self.ScriptVersion++;
             self.ScriptTypeKey = topRec.ScriptTypeKey;
             self.ScriptTypeZh = topRec.ScriptTypeZh;
             self.ScriptEffectZh = topRec.ScriptEffectZh;
@@ -1943,6 +1948,7 @@ namespace CK3TabletopMod
             }
 
             rec.ReformCount++;
+            rec.ScriptVersion++;
             if (rec.ReformCount == 1)
             {
                 rec.ScriptName = ReformedScriptNames[s];
@@ -1983,6 +1989,7 @@ namespace CK3TabletopMod
                 l.data != null ? l.data.creator_kingdom_id : -1L);
 
             StateVersion++;
+            CK3InstitutionSystem.NotifyExternalStateChanged();
             msg = string.Format("◆ 【{0}】文字改革成功：「{1}」→「{2}」（识字率 {3}%）", rec.Name, oldScript, rec.ScriptName, rec.LiteracyPct);
             return true;
         }

@@ -81,13 +81,16 @@ namespace CK3TabletopMod
 
         private sealed class Reading
         {
-            internal readonly bool CanEdit;
+            internal readonly string ReadOnly;
+            internal bool CanEdit { get { return ReadOnly == null; } }
             private readonly Transform header;
             private readonly Language language;
             private readonly WanguoLanguageRecord record;
             private readonly ScriptEdition press;
-            private readonly int issue, year, topic, active, progress;
+            private readonly int issue, year, topic, revision, scriptVersion, namingStyle;
+            private readonly long languageId, courtId, rulerId;
             private readonly Kingdom court;
+            private readonly Actor ruler;
             private readonly UnityAction refresh;
 
             internal Reading(Transform header, Language language, WanguoLanguageRecord record,
@@ -99,12 +102,26 @@ namespace CK3TabletopMod
                 this.press = press;
                 this.refresh = refresh;
                 issue = ++generation;
+                languageId = language.id;
                 topic = selectedTopic;
                 year = Date.getCurrentYear();
-                active = press != null ? press.Active : -1;
-                progress = press != null ? press.Progress(topic) : 0;
-                court = CK3LordPlaySystem.GetPlayerKingdom();
-                CanEdit = CanPublish(language);
+                revision = press != null ? press.Revision : -1;
+                scriptVersion = record.ScriptVersion;
+                namingStyle = record.NamingStyle;
+                ReadOnly = Restriction(language, out court, out ruler);
+                courtId = court != null ? court.id : -1;
+                rulerId = ruler != null ? ruler.id : -1;
+            }
+
+            private bool CanSign()
+            {
+                Kingdom current;
+                Actor king;
+                return CanEdit && year == Date.getCurrentYear() && Restriction(language, out current, out king) == null &&
+                    current == court && king == ruler && (king == null || (king.id == rulerId && current.id == courtId)) &&
+                    record == CK3WanguoMetaSystem.GetOrCreateLanguage(language) && record.LanguageId == languageId &&
+                    record.ScriptVersion == scriptVersion && record.NamingStyle == namingStyle &&
+                    press == Find(languageId) && (press == null || press.Revision == revision);
             }
 
             internal UnityAction Bind(UnityAction action, bool edit = false)
@@ -112,13 +129,15 @@ namespace CK3TabletopMod
                 return () =>
                 {
                     if (issue != generation || header == null || !header.gameObject.activeInHierarchy ||
-                        !Live(language) || SelectedMetas.selected_language != language ||
+                        !ScrollWindow.isCurrentWindow("language") ||
+                        !Live(language) || language.id != languageId || SelectedMetas.selected_language != language ||
                         !ReferenceEquals(loadedStats, World.world.map_stats) || selectedTopic != topic) return;
-                    if (record.ScriptName != readingScript ||
-                        (edit && (!CanEdit || !CanPublish(language) || court != CK3LordPlaySystem.GetPlayerKingdom() ||
-                        year != Date.getCurrentYear() || press != Find(language.id) ||
-                        (press != null && (press.Active != active || press.Progress(topic) != progress)))))
-                        Page.Toast("刊坊或委印人已有变动，请核对新进度。");
+                    if (record.ScriptName != readingScript || (edit && !CanSign()))
+                    {
+                        proofing = false;
+                        wrongWord = -1;
+                        Page.Toast("校样、进度或委印人已有变动，请核对后重试。");
+                    }
                     else
                         action();
                     refresh();
@@ -201,7 +220,7 @@ namespace CK3TabletopMod
             if (proofing)
             {
                 string tip = wrongWord >= 0 ? "这枚是「" + phrase.Glosses[wrongWord] + "」，再找找看。"
-                    : "点选字版校勘，每册首次校对成功可加 " + Math.Min(ScriptEdition.ProofPoints, 100 - press.Progress(topic)) + " 点。";
+                    : "点选字版校勘。答对加 " + Math.Min(ScriptEdition.ProofPoints, 100 - press.Progress(topic)) + " 点，每册只奖励一次。";
                 PaperText(paper, tip, wrongWord >= 0 ? Theme.ColBookRubric : Theme.ColBookInkBody);
             }
             else
@@ -279,18 +298,23 @@ namespace CK3TabletopMod
             if (!printed)
             {
                 if (progress > 0) Native.CreateProgressBar(orders, progress / 100f, Page.Script);
-                IndexEditions(false);
-                bool borrowed = CanBorrow(rec, topic);
-                int pace = Pace(language, borrowed);
-                int years = (100 - progress + pace - 1) / pace;
-                string timing = (active ? "刊刻中" : "开工后") + "每年 +" + pace + "，约需 " + years + " 年。";
-                Page.Body(orders, timing + (borrowed ? "已借同文字版，含 +6。" : "城邑与著书越多，刊刻越快。"));
+                if (CK3InstitutionSystem.Ready && !CK3MapReplaySystem.IsReplaying)
+                {
+                    IndexEditions(false);
+                    bool borrowed = CanBorrow(rec, topic);
+                    int pace = Pace(language, borrowed);
+                    int years = (100 - progress + pace - 1) / pace;
+                    string timing = (active ? "刊刻中" : "开工后") + "每年 +" + pace + "，约需 " + years + " 年。";
+                    Page.Body(orders, timing + (borrowed ? "已借同文字版，含 +6。" : "城邑与著书越多，刊刻越快。"));
+                }
                 if (view.CanEdit && !active && press != null && press.Active >= 0)
                     Page.Body(orders, "改刻将暂停《" + Titles[press.Active] + "》，已有进度保留。", Page.Script);
 
                 RectTransform row = Native.CreateHRow(orders, 3f);
                 if (!view.CanEdit)
-                    Page.Body(row, "此处可对读。领主只能为本国官语开版和校勘。", Theme.ColMuted);
+                    Page.Body(row, view.ReadOnly, Theme.ColMuted);
+                else if (press == null && Presses.Count >= Capacity)
+                    Page.Body(row, "刊坊已满，无法开设新坊。", Theme.ColMuted);
                 else if (!active)
                 {
                     string order = progress > 0 ? "接续刊刻" : press != null && press.Active >= 0 ? "改刻此册" : "开版刊刻";
@@ -315,7 +339,7 @@ namespace CK3TabletopMod
             Page.Body(orders, (printed ? "现有效果  ·  " : "刊行后  ·  ") + Benefits[topic] +
                 "，识字率 +" + ScriptEdition.LiteracyPerBook + "%，学此语每年 +1。", Page.Script);
             Page.Body(orders, "本语识字率 " + rec.LiteracyPct + "%（上限 98%） ·  已刊 " + (press != null ? press.PublishedCount : 0) +
-                "/3 册。改换文字仍保留刊本。", Theme.ColMuted);
+                "/3 册。换字保留稿件和刊本。", Theme.ColMuted);
         }
 
         private static Text PaperText(Transform parent, string value, Color ink, int size = 8)
