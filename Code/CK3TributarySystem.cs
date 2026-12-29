@@ -17,20 +17,9 @@ namespace CK3TabletopMod
         public float PowerRatio;
     }
 
-    public sealed class PendingFactionUltimatum
+    public sealed partial class PendingFactionUltimatum
     {
         internal readonly MapStats SourceMap = World.world?.map_stats;
-        internal bool ArrestFailed;
-        public long LiegeId;
-        public string LiegeName;
-        public int FactionType;
-        public string FactionName;
-        public long LeaderId;
-        public string LeaderName;
-        public List<long> MemberIds = new List<long>(8);
-        public string DemandSummaryZh;
-        public float PowerRatio;
-        public int Year;
     }
 
     public sealed class AnnualTributePact
@@ -2167,6 +2156,34 @@ namespace CK3TabletopMod
         // =====================================================================
         // T2: 4 Feudal Factions & Ultimatums (4 大封建派系最后通牒)
         // =====================================================================
+
+        private const string FactionKey = "ck3_urgent_faction_v1";
+        private const string FactionDatesKey = "ck3_urgent_delays_v1";
+
+        internal static void RestoreDispatch(SaveCustomData saved, int year)
+        {
+            ActivePlayerFactionUltimatum = null;
+            saved.get(FactionDatesKey, out string dates, string.Empty);
+            CK3CourtDispatches.ReadDelays(dates, year, FactionCooldownUntilYear, VassalSubsidyCalmUntilYear);
+            saved.get(FactionKey, out string raw, string.Empty);
+            var item = CK3CourtDispatches.Faction(raw, year);
+            if (item == null) return;
+            Kingdom liege = World.world.kingdoms.get(item.LiegeId);
+            Kingdom leader = World.world.kingdoms.get(item.LeaderId);
+            if (!CK3CourtAuthority.Live(liege) || !CurrentFactionMember(liege, leader)) return;
+            item.LiegeName = liege.name;
+            item.LeaderName = leader.name;
+            item.FactionName = FactionName(item.FactionType);
+            item.DemandSummaryZh = FactionDemandSummary(item.FactionType);
+            ActivePlayerFactionUltimatum = item;
+        }
+
+        internal static void SaveDispatch(SaveCustomData saved, int year)
+        {
+            saved.set(FactionKey, CK3CourtDispatches.Write(ActivePlayerFactionUltimatum));
+            saved.set(FactionDatesKey, CK3CourtDispatches.WriteDelays(
+                FactionCooldownUntilYear, VassalSubsidyCalmUntilYear, year));
+        }
 
         public static string FactionName(int factionType)
         {

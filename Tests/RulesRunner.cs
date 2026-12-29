@@ -42,6 +42,7 @@ namespace CK3TabletopMod
             Run("Cavalry", CavalryTests.Run);
             Run("De jure register and border tools", BorderTests.Run);
             Run("Court petitions", CourtTests.Run);
+            Run("Urgent cases and cooldowns", DispatchTests.Run);
             Run("Court calendar and treasury", CourtCalendarTests.Run);
             Run("Terrain and historical maps", TerrainTests.Run);
             Run("Civilization saves", MetaArchiveTests.Run);

@@ -21,6 +21,7 @@
     <Compile Include="../Code/CK3BorderShape.cs" />
     <Compile Include="../Code/CK3BorderStep.cs" />
     <Compile Include="../Code/CK3CourtCalendar.cs" />
+    <Compile Include="../Code/CK3CourtDispatches.cs" />
     <Compile Include="../Code/CK3CourtDocketRules.cs" />
     <Compile Include="../Code/CK3TerrainSurvey.cs" />
     <Compile Include="../Code/CK3TerrainIndex.cs" />

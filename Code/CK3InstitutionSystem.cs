@@ -385,6 +385,14 @@ namespace CK3TabletopMod
             _ready = loaded || GenerateFresh(zc);
             if (!_ready)
                 Debug.LogWarning("[CK3TabletopMod] Could not construct a consistent de jure map.");
+            SaveCustomData saved = World.world.map_stats.custom_data;
+            if (saved != null && World.world.kingdoms != null)
+            {
+                int year = Date.getCurrentYear();
+                CK3UprisingEventSystem.RestoreDispatch(saved, year);
+                CK3TributarySystem.RestoreDispatch(saved, year);
+                CK3WarSystem.RestoreDispatch(saved, year);
+            }
             CK3DynastySystem.OnWorldReadySync();
             CK3CourtDramaSystem.EnsureLoaded();
             CK3CourtDocket.EnsureLoaded();
@@ -506,6 +514,10 @@ namespace CK3TabletopMod
                 CK3PersonalDiplomacySystem.FlushToMapStats();
                 CK3UprisingEventSystem.FlushToMapStats();
                 CK3WarSystem.FlushToMapStats();
+                int year = Date.getCurrentYear();
+                CK3UprisingEventSystem.SaveDispatch(cd);
+                CK3TributarySystem.SaveDispatch(cd, year);
+                CK3WarSystem.SaveDispatch(cd);
                 CK3DecreeSystem.FlushToMapStats();
                 CK3CourtDramaSystem.FlushToMapStats();
                 CK3CourtDocket.FlushToMapStats();

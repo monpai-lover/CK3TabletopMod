@@ -62,19 +62,9 @@ namespace CK3TabletopMod
         public int ReparationsPerYear;
     }
 
-    public sealed class WarUltimatum
+    public sealed partial class WarUltimatum
     {
         internal readonly MapStats SourceMap = World.world?.map_stats;
-        public long SenderId;
-        public long TargetId;
-        public string SenderName;
-        public string TargetName;
-        public int CbKind;
-        public long DemandCityId;
-        public string DemandCityName;
-        public int DemandGold;
-        public int SentYear;
-        public string DemandSummaryZh;
     }
 
     /// <summary>
@@ -1447,39 +1437,53 @@ namespace CK3TabletopMod
                 DemandCity(target, World.world.cities?.get(order.DemandCityId));
         }
 
+        private const string DemandKey = "ck3_urgent_war_v1";
+
+        internal static void SaveDispatch(SaveCustomData saved)
+        {
+            saved.set(DemandKey, CK3CourtDispatches.Write(PendingPlayerUltimatum));
+        }
+
+        internal static void RestoreDispatch(SaveCustomData saved, int year)
+        {
+            PendingPlayerUltimatum = null;
+            saved.get(DemandKey, out string raw, string.Empty);
+            var u = CK3CourtDispatches.Ultimatum(raw, year);
+            if (u == null) return;
+            Kingdom sender = World.world.kingdoms.get(u.SenderId);
+            Kingdom target = World.world.kingdoms.get(u.TargetId);
+            if (!CurrentUltimatum(u, sender, target)) return;
+            DescribeUltimatum(u, sender, target, u.DemandCityId > 0 ? World.world.cities.get(u.DemandCityId) : null);
+            PendingPlayerUltimatum = u;
+        }
+
+        private static void DescribeUltimatum(WarUltimatum u, Kingdom sender, Kingdom target, City city)
+        {
+            u.SenderName = sender.name;
+            u.TargetName = target.name;
+            u.DemandCityName = city != null ? city.name : string.Empty;
+            if (u.CbKind == CK3PersonalDiplomacySystem.CbSubjugation)
+                u.DemandSummaryZh = CK3InstitutionSystem.L("奉表称臣为附庸", "Submit as Tributary Vassal");
+            else if (city != null)
+                u.DemandSummaryZh = string.Format(CK3InstitutionSystem.L("割让边城「{0}」", "Cede city {0}"), city.name);
+            else
+                u.DemandSummaryZh = CK3InstitutionSystem.L("一次奉纳 40 金", "One-time payment of 40 gold");
+        }
+
         private static WarUltimatum BuildUltimatum(Kingdom sender, Kingdom target, int cbKind)
         {
-            WarUltimatum u = new WarUltimatum
+            bool submits = cbKind == CK3PersonalDiplomacySystem.CbSubjugation;
+            City city = submits ? null : FindBestUltimatumCity(sender, target);
+            var u = new WarUltimatum
             {
                 SenderId = sender.id,
                 TargetId = target.id,
-                SenderName = sender.name,
-                TargetName = target.name,
                 CbKind = cbKind,
-                DemandCityId = -1L,
-                DemandCityName = string.Empty,
-                DemandGold = 0,
+                DemandCityId = city != null ? city.id : -1L,
+                DemandGold = submits || city != null ? 0 : 40,
                 SentYear = Date.getCurrentYear()
             };
-
-            if (cbKind == CK3PersonalDiplomacySystem.CbSubjugation)
-            {
-                u.DemandSummaryZh = CK3InstitutionSystem.L("奉表称臣为附庸", "Submit as Tributary Vassal");
-                return u;
-            }
-
-            City bestCity = FindBestUltimatumCity(sender, target);
-            if (bestCity != null && target.countCities() > 1)
-            {
-                u.DemandCityId = bestCity.id;
-                u.DemandCityName = bestCity.name;
-                u.DemandSummaryZh = string.Format(CK3InstitutionSystem.L("割让边城「{0}」", "Cede city {0}"), bestCity.name);
-            }
-            else
-            {
-                u.DemandGold = 40;
-                u.DemandSummaryZh = CK3InstitutionSystem.L("一次奉纳 40 金", "One-time payment of 40 gold");
-            }
+            DescribeUltimatum(u, sender, target, city);
             return u;
         }
 

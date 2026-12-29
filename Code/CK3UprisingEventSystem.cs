@@ -6,21 +6,9 @@ using UnityEngine.UI;
 
 namespace CK3TabletopMod
 {
-    public sealed class CK3UprisingEventData
+    public sealed partial class CK3UprisingEventData
     {
         internal readonly MapStats SourceMap = World.world?.map_stats;
-        internal bool IntrigueFailed;
-        public int Id;
-        public long KingdomId;
-        public long CityId;
-        public string KingdomName;
-        public string CityName;
-        public string TitleZh;
-        public string BodyZh;
-        public string KindTag;
-        public string LeaderName;
-        public int UnrestScore;
-        public int SpawnedYear;
     }
 
     // The court, lord HUD and legacy controls all dispatch these decisions.
@@ -134,6 +122,31 @@ namespace CK3TabletopMod
             CityUnrestMap.Clear();
             _unrestLoaded = false;
             _lastEventYear = -10;
+            _nextId = 1;
+        }
+
+        private const string RevoltKey = "ck3_urgent_revolt_v1";
+        private const string RevoltYearKey = "ck3_urgent_revolt_year_v1";
+
+        internal static void RestoreDispatch(SaveCustomData saved, int year)
+        {
+            PendingEvent = null;
+            saved.get(RevoltYearKey, out int last, -10);
+            _lastEventYear = last >= 0 && last <= year ? last : -10;
+            saved.get(RevoltKey, out string raw, string.Empty);
+            var item = CK3CourtDispatches.Uprising(raw, year);
+            if (item == null || World.world.cities == null || !Locate(item, out Kingdom k, out City c)) return;
+            item.KingdomName = k.name;
+            item.CityName = c.name;
+            PendingEvent = item;
+            _lastEventYear = Math.Max(_lastEventYear, item.SpawnedYear);
+            _nextId = item.Id + 1;
+        }
+
+        internal static void SaveDispatch(SaveCustomData saved)
+        {
+            saved.set(RevoltKey, CK3CourtDispatches.Write(PendingEvent));
+            saved.set(RevoltYearKey, _lastEventYear);
         }
 
         private static void EnsureUnrestLoaded()
