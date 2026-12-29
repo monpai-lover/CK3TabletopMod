@@ -90,8 +90,10 @@ namespace CK3TabletopMod
             Actor moving = m.Riding ? m.Owner : horse;
             Vector2 delta = moving.current_position - m.Position;
             bool attacking = now - m.ImpactAt < Rules.ImpactTime || now - m.StrikeAt < Rules.StrikeTime;
+            if (m.Riding) UpdateBow(m, now);
             if (recoil || moving.under_forces) delta = default(Vector2);
-            m.Motion.Advance(delta.x, delta.y, elapsed, attacking || now - m.ChangedAt < Rules.MountTime);
+            bool aiming = m.DrawAt >= 0 || now - m.LooseAt < Rules.LooseTime;
+            m.Motion.Advance(delta.x, delta.y, elapsed, aiming || attacking || now - m.ChangedAt < Rules.MountTime);
             if (m.Riding)
             {
                 if (recoil || attacking || now - m.HitAt < Rules.HurtTime ||
@@ -156,6 +158,72 @@ namespace CK3TabletopMod
             if (!actor._stats_dirty) return true;
             EquipmentAsset weapon = actor.getWeaponAsset();
             return weapon != null && weapon.attack_type == WeaponType.Melee;
+        }
+
+        private static EquipmentAsset CurrentWeapon(Actor rider)
+        {
+            return rider._stats_dirty || rider._attack_asset == null ? rider.getWeaponAsset() : rider._attack_asset;
+        }
+
+        private static Rules.Armament ArmamentOf(Actor rider)
+        {
+            EquipmentAsset w = CurrentWeapon(rider);
+            return w == null ? Rules.Armament.Lance :
+                Rules.Weapon(w.attack_type == WeaponType.Range, w.group_id, w.equipment_subtype, w.projectile);
+        }
+
+        private static void UpdateBow(Mount m, double now)
+        {
+            Actor rider = m.Owner;
+            if (ArmamentOf(rider) != Rules.Armament.Bow)
+            {
+                m.DrawAt = -1;
+                m.LooseAt = -100;
+                return;
+            }
+            BaseSimObject target = rider.attack_target;
+            if (now - m.ChangedAt < Rules.MountTime || now - m.LooseAt < Rules.LooseTime ||
+                now - m.HitAt < Rules.HurtTime || rider.under_forces || rider.attack_timer > Rules.DrawTime ||
+                !rider.has_attack_target || target == null || !target.isAlive())
+            {
+                m.DrawAt = -1;
+                return;
+            }
+            // Anticipate the last two tiles of approach or the end of native
+            // cooldown. Never alter attack_timer, ammo, range or pathfinding.
+            Vector2 aim = target.current_position - rider.current_position;
+            float reach = rider.getAttackRange() + 2;
+            if (aim.sqrMagnitude > reach * reach)
+            {
+                m.DrawAt = -1;
+                return;
+            }
+            if (m.DrawAt < 0) m.DrawAt = now;
+            m.Motion.Aim(aim.x);
+        }
+
+        // Both normal AI volleys and manually aimed shots arrive here from
+        // CombatActionLibrary.attackRangeAction. Observe completed spawns only.
+        [HarmonyPatch(typeof(ProjectileManager), nameof(ProjectileManager.spawn))]
+        private static class BowShot
+        {
+            private static void Postfix(BaseSimObject pInitiator, string pAssetID, Vector3 pTargetPosition, Projectile __result)
+            {
+                if (__result == null || Owners.Count == 0 || CK3MapReplaySystem.IsReplaying ||
+                    CK3NativeEngine.IsActive || string.IsNullOrEmpty(pAssetID)) return;
+                Actor rider = pInitiator as Actor;
+                Mount m = Assignment(rider);
+                if (m == null || !m.Riding || World.world.isPaused() || m.LooseAt == Now) return;
+                EquipmentAsset w = CurrentWeapon(rider);
+                if (w == null || w.projectile != pAssetID ||
+                    Rules.Weapon(w.attack_type == WeaponType.Range, w.group_id, w.equipment_subtype, w.projectile) != Rules.Armament.Bow)
+                    return;
+                m.LooseAt = Now;
+                m.DrawAt = -1;
+                m.Motion.Aim(pTargetPosition.x - rider.current_position.x);
+                m.Run.Interrupt();
+                m.Pursuing = false;
+            }
         }
 
         private static bool EnemyInfantry(Actor rider, Actor target)

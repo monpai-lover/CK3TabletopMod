@@ -1,7 +1,7 @@
-"""Draw the original 48x32 cavalry atlas for CK3CavalryAnimation.
+"""Draw the original 48x32 cavalry atlases for CK3CavalryAnimation.
 
 Run with Python 3 + Pillow. --preview DIR also emits enlarged, looping animation
-proofs for checking hoof contacts, spear reach, mounting and camera mirroring.
+proofs for checking hoof contacts, spear reach, mounting and shooting.
 Coordinates below use a top-left origin, ground is y=28, Unity pivot is (24,3).
 """
 import argparse
@@ -41,6 +41,13 @@ LIVERIES = (
     ("sable",    "161523", "312837", "645270", "201926", "706183"),
 )
 MOUNTED_ROWS = (3, 4, 5, 6, 7, 8, 9, 12, 13, 14)
+# A ranged rider uses the normal weapon layer. These six strips share the
+# exact horse, helmet, cloak, boots and saddle path of their lancer cousins.
+RANGED_ROWS = (3, 4, 5, 8, 9, 12)
+RANGED_NAMES = ("bow_idle", "bow_walk", "bow_canter", "bow_hit", "bow_mount", "bow_dismount")
+# The horse keeps its own gait during a shot. All three gaits use just five
+# distinct shoulder anchors, so draw and release strips can be shared.
+SHOULDERS = ((23, 10), (23, 9), (26, 10), (26, 11), (26, 12))
 GROUND = 28
 # (horizontal offset from shoulder/hip, height above track, folded knee)
 # Each pair has distinct leads. The limbs gather under the belly *after* the
@@ -58,10 +65,10 @@ DISMOUNT = ((0,0,0),(0,-1,2),(-1,-1,3),(-3,1,3),(-6,4,2),(-8,7,1),(-9,9,2),(-9,8
 
 
 class Frame:
-    def __init__(self, action, i):
+    def __init__(self, action, i, ranged=False):
         self.art = Image.new("RGBA", (W, H))
         self.pen = ImageDraw.Draw(self.art)
-        self.i, self.action = i, action
+        self.i, self.action, self.ranged = i, action, ranged
         self.phase = i * pi / 4
         self.riding = 3 <= action <= 9 or action in (12, 13, 14)
         self.run = action in (2, 5, 6, 14)
@@ -278,6 +285,12 @@ class Frame:
         self.dots(SILVER,(cx+1,cy+1))
         self.stroke(BRONZE,[(cx-1,cy+1),(cx-1,cy+2)])
         self.dots(RUSSET,(cx+1,cy+2))
+        if self.ranged:
+            self.shoulder = sx, sy
+            self.stroke(INK, [(sx-1,sy),(sx,sy+2),(sx+2,sy+2)], 3)
+            self.stroke(MAIL, [(sx-1,sy),(sx,sy+2),(sx+2,sy+2)])
+            self.dots(LIGHT,(sx-1,sy))
+            return
         # Near arm and lance. Keep the horizontal lance above the blaze.
         angle = 0.49 if self.run else 0.73
         lift = 0
@@ -337,6 +350,83 @@ class Frame:
                 if i < 3:
                     self.dots(WHITE if i == 0 else BRONZE,(px-dx,py-dy))
 
+    def bow(self, shoulder, pose="carry"):
+        """A transparent weapons-layer sprite. Facing right, just like the horse."""
+        sx, sy = shoulder
+        i = self.i
+        # A strapped, brass-bound leather quiver with three feathered shafts.
+        for j in range(3):
+            ax, ay = sx - 11 + j*2, sy - 5 - (j%2)
+            self.stroke(INK, [(ax,ay), (sx-6,sy+2)], 2)
+            self.stroke(OAK, [(ax,ay), (sx-6,sy+2)])
+            self.dots(SILVER, (ax+1,ay+1))
+            self.dots(WHITE, (ax,ay), (ax,ay+1))
+        self.shape(DARK, (sx-10,sy-1),(sx-6,sy-3),(sx-3,sy+3),(sx-5,sy+4))
+        self.stroke(BRONZE, [(sx-9,sy-1),(sx-7,sy-2)])
+        self.stroke(OAK, [(sx-7,sy),(sx-5,sy+2)])
+        self.dots(GOLD, (sx-9,sy-1), (sx-5,sy+3))
+
+        # Grip extension, elevation, cant and draw length are independent.
+        # The off hand takes a shaft from the quiver before nocking it.
+        if pose == "draw":
+            reach = (7,7,7,8,9,9,10,10)[i]
+            rise = (3,2,1,1,0,-1,-1,-1)[i]
+            tilt = (2,2,1,1,0,0,0,0)[i]
+            pull = (0,0,0,0,1,2,4,6)[i]
+        elif pose == "loose":
+            reach = (10,11,10,10,9,8,7,7)[i]
+            rise = (-1,-1,-1,0,0,1,2,3)[i]
+            tilt = (0,0,0,0,1,1,2,2)[i]
+            pull = (1,-1,1,0,0,0,0,0)[i]
+        else:
+            reach = 7 if not self.hit else 7 - self.rear // 3
+            rise = (2 if self.run else 3) - self.rear // 2
+            tilt = 2
+            if self.hit:
+                tilt -= self.rear // 2
+            elif self.action in (9,12):
+                tilt = (0,0,1,1,2,2,2,2)[i if self.action == 9 else N-1-i]
+            pull = 0
+        x, y = sx + reach, sy + rise
+        hand = (x,y)
+        nock = (x-3-pull, y-1)
+        top, bottom = (x-3+tilt,y-6), (x-3-tilt,y+6)
+        # The long, braced arm is behind the string and the drawing arm.
+        arm = [(sx+1,sy), (sx+reach//2,sy+(1 if rise >= 1 else 0)), hand]
+        self.stroke(INK, arm, 3)
+        self.stroke(MAIL, arm)
+        self.stroke(SILVER, [arm[1], hand])
+        # Recurved tips, horn limbs and a wrapped grip.
+        limbs = [top, (x-3+tilt,y-5), (x-1+tilt,y-4), (x+tilt//2,y-2),
+                 hand, (x-tilt//2,y+2), (x-1-tilt,y+4), (x-3-tilt,y+5), bottom]
+        self.stroke(INK, limbs, 3)
+        self.stroke(GOLD, limbs)
+        self.dots(LIGHT, top, bottom, limbs[2], limbs[6])
+        self.dots(LIGHT, (x-1,y), (x,y))
+
+        if pose == "draw":
+            fingers = ((sx-5,sy-3), (sx-4,sy-4))[i] if i < 2 else nock
+            elbow = (sx-3,sy+1) if i < 2 or i >= 6 else (sx,sy+2)
+        elif pose == "loose":
+            fingers = (sx+(-1,-2,-2,-1,0,1,2,2)[i], sy+(-2,-2,-1,0,1,2,2,2)[i])
+            elbow = (sx-3 if i < 4 else sx-1, sy+(0 if i < 3 else 3))
+        else:
+            fingers, elbow = (sx+2,sy+2), (sx-1,sy+3)
+        self.stroke(INK, [(sx-1,sy),elbow,fingers], 3)
+        self.stroke(MAIL, [(sx-1,sy),elbow,fingers])
+        self.dots(SILVER, elbow)
+        self.stroke(SILVER, [top,nock,bottom])
+        # No detached arrow in a release frame. WorldBox owns the projectile.
+        if pose == "draw" and i > 0:
+            ax, ay = fingers
+            tx, ty = ax + 14, ay + (3 if i == 1 else -1 if i < 5 else 0)
+            self.stroke(INK, [(ax,ay),(tx,ty)], 2)
+            self.stroke(LIGHT, [(ax,ay),(tx-1,ty)])
+            self.dots(WHITE, (tx,ty), (tx-1,ty-1), (ax,ay-1))
+            self.dots(SILVER, (tx-1,ty+1), (ax+1,ay-1))
+        self.dots(GOLD, fingers)
+        return self.art
+
     def draw(self):
         if self.run or self.action == 11 or self.impact:
             for j in range(6):
@@ -358,6 +448,20 @@ class Frame:
         return self.art
 
 
+def dyes_for(block):
+    original = block.get_flattened_data() if hasattr(block, "get_flattened_data") else list(block.getdata())
+    sources = [ImageColor.getcolor(c,"RGBA") for c in (DEEP, TEAL, CYAN, BLOOD, SCARLET)]
+    if not all(c in original for c in sources):
+        raise ValueError("Mounted art no longer uses the expected cloth colors")
+    for name, *dyes in LIVERIES:
+        colors = dict(zip(sources, [ImageColor.getcolor("#"+s,"RGBA") for s in dyes]))
+        tinted = Image.new("RGBA", block.size)
+        tinted.putdata([colors.get(pixel, pixel) for pixel in original])
+        if tinted.getchannel("A").tobytes() != block.getchannel("A").tobytes():
+            raise ValueError(f"Livery changed silhouette for {name}")
+        yield tinted
+
+
 def liveries(atlas):
     # Only mounted clips need a recolor. Each pose keeps its original gutter
     # and pivot so a change of employer cannot interrupt an animation.
@@ -365,18 +469,91 @@ def liveries(atlas):
     block = Image.new("RGBA", (w,h))
     for i, row in enumerate(MOUNTED_ROWS):
         block.paste(atlas.crop((0,row*H,w,(row+1)*H)), (0,i*H))
-    original = block.get_flattened_data() if hasattr(block, "get_flattened_data") else list(block.getdata())
-    sources = [ImageColor.getcolor(c,"RGBA") for c in (DEEP, TEAL, CYAN, BLOOD, SCARLET)]
-    if not all(c in original for c in sources):
-        raise ValueError("Mounted art no longer uses the expected cloth colors")
     texture = Image.new("RGBA", (4*w,3*h))
-    for slot, (name, *dyes) in enumerate(LIVERIES):
-        colors = dict(zip(sources, [ImageColor.getcolor("#"+s,"RGBA") for s in dyes]))
-        tinted = Image.new("RGBA", block.size)
-        tinted.putdata([colors.get(pixel, pixel) for pixel in original])
-        if tinted.getchannel("A").tobytes() != block.getchannel("A").tobytes():
-            raise ValueError(f"Livery changed silhouette for {name}")
+    for slot, tinted in enumerate(dyes_for(block)):
         texture.paste(tinted, ((slot%4)*w, (slot//4)*h))
+    return texture
+
+
+def ranged_atlas(preview):
+    """13 rider blocks, then 6 carried strips and 5 pairs of shooting strips."""
+    rows = len(RANGED_ROWS)
+    w, h = W*N, H*rows
+    body = Image.new("RGBA", (w,h))
+    texture = Image.new("RGBA", (4*w,4*h))
+    riders, overlays, shots = {}, {}, {}
+
+    def checked(sheet, tile, row, col):
+        bounds = tile.getbbox()
+        if not bounds or min(bounds[0], bounds[1], W-bounds[2], H-bounds[3]) < 1:
+            raise ValueError(f"Ranged frame {row}:{col} has no transparent gutter")
+        block, strip = divmod(row, rows)
+        sheet.paste(tile, (block%4*w + col*W, block//4*h + strip*H))
+
+    start = (len(LIVERIES)+1)*rows
+    for row, action in enumerate(RANGED_ROWS):
+        unique = set()
+        for col in range(N):
+            rider = Frame(action,col,True)
+            riders[row,col] = rider
+            checked(body, rider.draw(), row, col)
+            gear = Frame(action,col).bow(rider.shoulder)
+            overlays[row,col] = gear
+            checked(texture, gear, start+row, col)
+            unique.add(Image.alpha_composite(rider.art, gear).tobytes())
+        if len(unique) != N:
+            raise ValueError(f"Repeated mounted frame in {RANGED_NAMES[row]}")
+    texture.paste(body,(0,0))
+    for slot, tinted in enumerate(dyes_for(body), start=1):
+        texture.paste(tinted, ((slot%4)*w, (slot//4)*h))
+    for anchor, shoulder in enumerate(SHOULDERS):
+        for phase, pose in enumerate(("draw", "loose")):
+            unique = set()
+            for col in range(N):
+                gear = Frame(3,col).bow(shoulder,pose)
+                unique.add(gear.tobytes())
+                shots[shoulder,pose,col] = gear
+                checked(texture, gear, start+rows+anchor*2+phase, col)
+            if len(unique) != N:
+                raise ValueError(f"Repeated {pose} frame at {shoulder}")
+    anchors = tuple(sorted({riders[row,col].shoulder for row in range(3) for col in range(N)}))
+    if anchors != tuple(sorted(SHOULDERS)):
+        raise ValueError(f"Bow anchors no longer align with the horse gaits: {anchors}")
+
+    if preview:
+        def proof(row, stride, pose=None, col=0):
+            rider = riders[row,stride]
+            gear = overlays[row,stride] if not pose else shots[rider.shoulder,pose,col]
+            art = Image.alpha_composite(rider.art, gear)
+            cell = Image.new("RGB",(W,H),"#b6c584")
+            cell.paste(art, mask=art)
+            return cell
+
+        def gif(name, frames, ms):
+            enlarged = [f.resize((W*8,H*8),Image.Resampling.NEAREST) for f in frames]
+            enlarged[0].save(preview/(name+".gif"), save_all=True, append_images=enlarged[1:],
+                             duration=ms, loop=0)
+
+        contact = Image.new("RGB", (w,H*(rows+2)), "#b6c584")
+        for row, name in enumerate(RANGED_NAMES):
+            frames = [proof(row,i) for i in range(N)]
+            gif(name, frames, DURATIONS[RANGED_ROWS[row]])
+            for i, frame in enumerate(frames):
+                contact.paste(frame, (i*W,row*H))
+        for phase, pose in enumerate(("draw","loose")):
+            for i in range(N):
+                contact.paste(proof(0,0,pose,i), (i*W,(rows+phase)*H))
+        for row, name in enumerate(("bow_shot","bow_shot_walk","bow_shot_canter")):
+            frames = []
+            durations = [50]*N + [40]*N + [50]*N
+            t = 0
+            for step, ms in enumerate(durations):
+                stride = (t//DURATIONS[RANGED_ROWS[row]])%N
+                pose = "draw" if step < N else "loose" if step < 2*N else None
+                frames.append(proof(row,stride,pose,step%N))
+                t += ms
+            gif(name,frames,durations)
+        contact.resize((w*4,contact.height*4),Image.Resampling.NEAREST).save(preview/"archery.png")
     return texture
 
 
@@ -416,6 +593,9 @@ def bake(preview, check=False):
     publish(output, atlas, check)
     cloth = liveries(atlas)
     publish(output.with_name("CK3Liveries.png"), cloth, check)
+    ranged = ranged_atlas(preview)
+    publish(output.with_name("CK3RangedCavalry.png"), ranged, check)
+    print(f"Ranged cavalry: 624 mounted poses + 128 bow overlays, {ranged.width} x {ranged.height}")
     print(f"{len(LIVERIES)} liveries x {len(MOUNTED_ROWS)*N} mounted poses, {cloth.width} x {cloth.height}")
     print(f"{len(unique)} original frames in {len(NAMES)} clips, {atlas.width} x {atlas.height}")
     if preview:

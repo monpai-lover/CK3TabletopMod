@@ -39,6 +39,7 @@ namespace CK3TabletopMod
             internal Rules.Run Run;
             internal Rules.Stride Motion;
             internal double ChangedAt = -100, HitAt = -100, StrikeAt = -100, ImpactAt = -100, DeathAt = -1;
+            internal double DrawAt = -1, LooseAt = -100;
             internal double FollowAt, AgeAt;
             internal double SampleAt;
             internal float FollowScale = 1;
@@ -72,7 +73,8 @@ namespace CK3TabletopMod
             internal bool DrawPair(double now)
             {
                 return (Riding || now - ChangedAt < Rules.MountTime) && Alive && HasOwner &&
-                    Owner.is_visible && !Owner.isInsideSomething();
+                    Owner.is_visible && !Owner.isInsideSomething() &&
+                    (rangedSheet != null || ArmamentOf(Owner) == Rules.Armament.Lance);
             }
         }
 
@@ -178,7 +180,10 @@ namespace CK3TabletopMod
             }
             m = Assignment(actor);
             if (m == null) return L("未配马", "No mount");
+            Rules.Armament arms = ArmamentOf(actor);
             string state = !m.Riding ? L("已下马", "On foot") :
+                arms == Rules.Armament.Bow ? (m.DrawAt >= 0 ? L("引弓", "Drawing bow") : L("弓骑", "Horse archer")) :
+                arms == Rules.Armament.OtherRanged ? L("骑乘远射", "Mounted ranged") :
                 m.Charging(Now) ? L("冲锋", "Charging") :
                 m.Pursuing ? L("伏枪", "Lowering lance") :
                 m.Run.ReadyAt > Now ? L("回气", "Recovering") : L("骑乘", "Mounted");
@@ -296,6 +301,8 @@ namespace CK3TabletopMod
             m.FollowScale = 1;
             m.FollowTarget = null;
             m.ChangedAt = -100;
+            m.DrawAt = -1;
+            m.LooseAt = -100;
             m.Run.Interrupt();
         }
 
@@ -480,7 +487,9 @@ namespace CK3TabletopMod
             ManualOrder(m);
             rider.data.removeBool(FootKey);
             SetMounted(m, true);
-            message = L("已上马。直线助跑三格后，正面近战命中可击飞敌军步兵。", "Mounted. Ride forward three tiles and hit enemy infantry head-on to launch them.");
+            message = ArmamentOf(rider) == Rules.Armament.Lance
+                ? L("已上马。直线助跑三格后，正面近战命中可击飞敌军步兵。", "Mounted. Ride forward three tiles and hit enemy infantry head-on to launch them.")
+                : L("已上马。骑射沿用武器的射程与射速，换用近战武器后可冲锋。", "Mounted. Keep your weapon's range and rate of fire. Equip a melee weapon to charge.");
             return true;
         }
 
@@ -515,7 +524,8 @@ namespace CK3TabletopMod
             m.Riding = ride;
             m.Horse.data.set(MountedKey, ride);
             m.ChangedAt = m.SampleAt = Now;
-            m.StrikeAt = m.HitAt = m.ImpactAt = -100;
+            m.StrikeAt = m.HitAt = m.ImpactAt = m.LooseAt = -100;
+            m.DrawAt = -1;
             m.Motion = new Rules.Stride { Right = ride ? m.Owner.flip : m.Motion.Right };
             m.Pursuing = false;
             m.FollowScale = 1;

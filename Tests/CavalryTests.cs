@@ -62,9 +62,63 @@ namespace CK3TabletopMod
             Check.Equal(12, Rules.LiveryCount, "Every selectable tint has a sheet block");
         }
 
+        private static void CheckArchers()
+        {
+            Check.Equal(Rules.Armament.Lance, Rules.Weapon(false, "bow", null, "arrow"), "Require a ranged attack");
+            Check.Equal(Rules.Armament.Bow, Rules.Weapon(true, "bow", "bow", "arrow"), "Native bow");
+            Check.Equal(Rules.Armament.Bow, Rules.Weapon(true, null, "bow", "fire_arrow"), "Bow subtype");
+            Check.Equal(Rules.Armament.Bow, Rules.Weapon(true, null, null, "arrow"), "Default arrow");
+            Check.Equal(Rules.Armament.OtherRanged, Rules.Weapon(true, "staff", null, "arrow"), "Staff retains native art");
+            Check.Equal(Rules.Armament.OtherRanged, Rules.Weapon(true, "firearm", null, "bullet"), "Keep native firearm");
+            Check.Equal(Rules.Armament.OtherRanged, Rules.Weapon(true, null, null, null), "Unknown ranged asset");
+            Check.Equal(-1, Rules.RangedPose(-1), "Invalid pose");
+            Check.Equal(-1, Rules.BowOverlay(-1, 0, 0), "Missing overlay");
+            Check.Equal(-1, Rules.BowOverlay(Rules.RangedPoses, 0, 0), "End of archer pose table");
+            Check.Equal(752, Rules.RangedFrames, "Body and equipment frame count");
+            var covered = new bool[Rules.RangedFrames];
+            int poses = 0;
+            for (int i = 0; i < Rules.Rows * Rules.Columns; i++)
+            {
+                Clip clip = (Clip)(i / Rules.Columns);
+                bool supported = clip == Clip.MountedIdle || clip == Clip.Ride || clip == Clip.Canter ||
+                    clip == Clip.Recoil || clip == Clip.Mount || clip == Clip.Dismount;
+                int pose = Rules.RangedPose(i);
+                Check.Equal(supported ? poses++ : -1, pose, "Ranged pose at frame " + i);
+                if (pose < 0) continue;
+                for (int dye = 0; dye <= Rules.LiveryCount; dye++) covered[dye * Rules.RangedPoses + pose] = true;
+                int carry = Rules.BowOverlay(pose, -1, -1);
+                covered[carry] = true;
+                Check.Equal(Rules.RangedBodies + pose, carry, "Matching gear on the rider");
+                if (pose >= 3 * Rules.Columns)
+                {
+                    Check.Equal(carry, Rules.BowOverlay(pose, .2, .1), "Mount, dismount and recoil take precedence");
+                    continue;
+                }
+                int x = Rules.ShoulderX[pose], y = Rules.ShoulderY[pose];
+                int anchor = x == 23 && y == 10 ? 0 : x == 23 && y == 9 ? 1 : x == 26 ? y - 8 : -1;
+                Check.True(anchor >= 0 && anchor < 5, "Shoulder anchor");
+                int start = Rules.RangedBodies + Rules.RangedPoses + 2 * anchor * Rules.Columns;
+                bool aligned = true;
+                for (int col = 0; col < Rules.Columns; col++)
+                {
+                    double phase = (col + .5) / Rules.Columns;
+                    int draw = Rules.BowOverlay(pose, phase * Rules.DrawTime, -1);
+                    int loose = Rules.BowOverlay(pose, 4, phase * Rules.LooseTime);
+                    covered[draw] = covered[loose] = true;
+                    aligned &= draw == start + col && loose == start + Rules.Columns + col;
+                }
+                Check.True(aligned, "Draw and loose both track this hoof position");
+                Check.Equal(start + Rules.Columns - 1, Rules.BowOverlay(pose, 12, -1), "Hold until a real shot");
+                Check.Equal(carry, Rules.BowOverlay(pose, -1, Rules.LooseTime), "Return to carry after release");
+            }
+            Check.Equal(Rules.RangedPoses, poses, "All ranged poses remapped");
+            Check.True(System.Array.TrueForAll(covered, frame => frame), "Every packed archer sprite is reachable");
+        }
+
         internal static void Run()
         {
             CheckLiveries();
+            CheckArchers();
             Check.Equal(0, Rules.Allowance(3, true, true), "A tiny formation does not create mounts");
             Check.Equal(1, Rules.Allowance(4, false, false), "First ordinary squad");
             Check.Equal(2, Rules.Allowance(20, false, false), "One ordinary mount per ten");

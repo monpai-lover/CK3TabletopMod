@@ -83,6 +83,66 @@ namespace CK3TabletopMod
             return -1;
         }
 
+        internal enum Armament { Lance, Bow, OtherRanged }
+
+        internal static Armament Weapon(bool ranged, string group, string subtype, string projectile)
+        {
+            if (!ranged) return Armament.Lance;
+            if (group == "firearm" || group == "staff") return Armament.OtherRanged;
+            return group == "bow" || subtype == "bow" || projectile == "arrow"
+                ? Armament.Bow : Armament.OtherRanged;
+        }
+
+        // CK3RangedCavalry.png packs 13 six-strip bodies, six carried bow
+        // strips, then draw/release pairs for the five shoulder positions.
+        internal const int RangedClips = 6, RangedAcross = 4, RangedDown = 4;
+        internal const int RangedPoses = RangedClips * Columns;
+        internal const int RangedBodies = (LiveryCount + 1) * RangedPoses;
+        internal const int RangedFrames = RangedBodies + RangedPoses + 5 * 2 * Columns;
+        internal const float DrawTime = .4f, LooseTime = .32f;
+
+        internal static int RangedPose(int frame)
+        {
+            if (frame < 0) return -1;
+            int column = frame % Columns;
+            switch ((Clip)(frame / Columns))
+            {
+                case Clip.MountedIdle: return column;
+                case Clip.Ride: return Columns + column;
+                case Clip.Canter: return 2 * Columns + column;
+                case Clip.Recoil: return 3 * Columns + column;
+                case Clip.Mount: return 4 * Columns + column;
+                case Clip.Dismount: return 5 * Columns + column;
+                default: return -1;
+            }
+        }
+
+        // Top-left pixel coordinates match Frame.rider in bake_cavalry.py.
+        internal static readonly byte[] ShoulderX =
+        {
+            23,23,23,23,23,23,23,23, 23,23,23,23,23,23,23,23, 26,26,26,26,26,26,26,26,
+            22,21,19,21,21,23,23,23, 15,17,20,22,24,24,24,23, 23,25,25,23,19,16,16,14
+        };
+        internal static readonly byte[] ShoulderY =
+        {
+            10,10,10,9,9,10,10,10, 10,10,9,9,10,10,9,9, 10,11,11,12,11,11,10,10,
+            10,9,8,9,9,10,10,10, 18,18,17,15,12,10,10,10, 10,10,10,12,15,17,20,18
+        };
+
+        internal static int BowOverlay(int pose, double drawAge, double looseAge)
+        {
+            if (pose < 0 || pose >= RangedPoses) return -1;
+            bool released = looseAge >= 0 && looseAge < LooseTime;
+            // Recoil and saddle changes have their own weapon poses. Holding
+            // a full draw never releases an arrow without a native shot.
+            if (pose >= 3 * Columns || (!released && !(drawAge >= 0))) return RangedBodies + pose;
+            int y = ShoulderY[pose];
+            int anchor = ShoulderX[pose] == 23 ? 10 - y : y - 8;
+            double t = released ? looseAge / LooseTime : drawAge / DrawTime;
+            int col = (int)Math.Min(Columns - 1, t * Columns);
+            return RangedBodies + RangedPoses + (anchor * 2 + (released ? 1 : 0)) * Columns + col;
+        }
+
         internal static int Allowance(int soldiers, bool steppe, bool armored)
         {
             if (soldiers < 4) return 0;

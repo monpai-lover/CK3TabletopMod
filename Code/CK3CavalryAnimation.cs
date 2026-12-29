@@ -12,7 +12,8 @@ namespace CK3TabletopMod
         private static readonly Sprite[] Frames = new Sprite[Rules.Rows * Rules.Columns];
         private static readonly Sprite[] Portrait = new Sprite[Rules.Columns];
         private static readonly Sprite[] LiveryFrames = new Sprite[Rules.LiveryCount * Rules.PosesPerLivery];
-        private static Texture2D sheet, liverySheet;
+        private static readonly Sprite[] RangedSprites = new Sprite[Rules.RangedFrames];
+        private static Texture2D sheet, liverySheet, rangedSheet;
         private static bool loadFailed;
         private static bool AtlasReady { get { return sheet != null; } }
 
@@ -90,6 +91,7 @@ namespace CK3TabletopMod
                 Slice(sheet, Frames, file, Rules.Rows, 1, 1);
                 Array.Copy(Frames, Portrait, Portrait.Length);
                 LoadLiveries();
+                LoadRanged();
                 return true;
             }
             catch (Exception e)
@@ -98,6 +100,23 @@ namespace CK3TabletopMod
                 ReleaseAtlas();
                 Debug.LogWarning("[CK3TabletopMod] Warhorse atlas unavailable. " + e.Message);
                 return false;
+            }
+        }
+
+        private static void LoadRanged()
+        {
+            try
+            {
+                string file = Path.Combine(Main.ModFolderPath, "Data", "CK3RangedCavalry.png");
+                rangedSheet = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                Slice(rangedSheet, RangedSprites, file, Rules.RangedClips, Rules.RangedAcross, Rules.RangedDown);
+            }
+            catch (Exception e)
+            {
+                // DrawPair keeps native ranged units visible if an older
+                // installation lacks this sheet. Lancers stay independent.
+                ReleaseSheet(ref rangedSheet, RangedSprites);
+                Debug.LogWarning("[CK3TabletopMod] Using native ranged equipment. " + e.Message);
             }
         }
 
@@ -124,7 +143,7 @@ namespace CK3TabletopMod
         {
             int blockWidth = Rules.FrameWidth * Rules.Columns;
             int blockHeight = Rules.FrameHeight * rows;
-            if (!texture.LoadImage(File.ReadAllBytes(file), frames == LiveryFrames) ||
+            if (!texture.LoadImage(File.ReadAllBytes(file), frames != Frames) ||
                 texture.width != blockWidth * across || texture.height != blockHeight * down)
                 throw new InvalidDataException("Invalid " + Path.GetFileName(file));
             texture.name = Path.GetFileNameWithoutExtension(file);
@@ -165,6 +184,7 @@ namespace CK3TabletopMod
             Array.Clear(Portrait, 0, Portrait.Length);
             ReleaseSheet(ref sheet, Frames);
             ReleaseSheet(ref liverySheet, LiveryFrames);
+            ReleaseSheet(ref rangedSheet, RangedSprites);
         }
 
         private static void ReleaseSheet(ref Texture2D texture, Sprite[] frames)
@@ -178,44 +198,85 @@ namespace CK3TabletopMod
             texture = null;
         }
 
-        private static Sprite SpriteFor(Mount m, bool withRider, double now)
+        private static Sprite SpriteFor(Mount m, bool withRider, double now, Rules.Armament weapon, out int rangedPose)
         {
+            bool ranged = withRider && weapon != Rules.Armament.Lance && rangedSheet != null;
+            rangedPose = -1;
             int index;
             if (m.DeathAt >= 0)
                 index = Rules.Frame(Clip.Fall, now - m.DeathAt);
             else if (withRider && now - m.ChangedAt < Rules.MountTime)
                 index = Rules.Frame(m.Riding ? Clip.Mount : Clip.Dismount, now - m.ChangedAt);
-            else if (withRider && now - m.ImpactAt < Rules.ImpactTime)
+            else if (withRider && !ranged && now - m.ImpactAt < Rules.ImpactTime)
                 index = Rules.Frame(Clip.Impact, now - m.ImpactAt);
-            else if (withRider && now - m.StrikeAt < Rules.StrikeTime)
+            else if (withRider && !ranged && now - m.StrikeAt < Rules.StrikeTime)
                 index = Rules.Frame(Clip.Strike, now - m.StrikeAt);
             else if (now - m.HitAt < Rules.HurtTime)
                 index = Rules.Frame(withRider ? Clip.Recoil : Clip.Hurt, now - m.HitAt);
             else if (!m.Motion.Moving)
                 index = Rules.Frame(withRider ? Clip.MountedIdle : Clip.Idle, now + (m.HorseId % 31) * .07);
-            else if (withRider && m.Pursuing && !m.Charging(now))
+            else if (withRider && !ranged && m.Pursuing && !m.Charging(now))
                 index = Rules.Frame(Clip.LowerLance, m.Run.Preparation);
             else
             {
                 Clip gait;
-                if (withRider && m.Charging(now)) gait = Clip.Charge;
+                if (withRider && !ranged && m.Charging(now)) gait = Clip.Charge;
                 else if (m.Motion.Fast) gait = withRider ? Clip.Canter : Clip.Gallop;
                 else gait = withRider ? Clip.Ride : Clip.Walk;
                 index = Rules.Frame(gait, m.Motion.Phase);
             }
-            if (withRider && liverySheet != null)
+            if (withRider && (ranged || liverySheet != null))
             {
+                int dye = 0;
                 Kingdom realm = m.Owner.kingdom;
                 ColorAsset colors = realm != null && realm.isAlive() ? realm.getColor() : null;
                 if (colors != null)
                 {
                     Color c = colors.getColorMain();
-                    int dye = Rules.Livery(c.r, c.g, c.b);
+                    dye = Rules.Livery(c.r, c.g, c.b);
+                }
+                if (ranged)
+                {
+                    rangedPose = Rules.RangedPose(index);
+                    if (rangedPose >= 0) return RangedSprites[dye * Rules.RangedPoses + rangedPose];
+                }
+                else if (dye > 0)
+                {
                     int pose = Rules.LiveryPose(index);
-                    if (dye > 0 && pose >= 0) return LiveryFrames[(dye - 1) * Rules.PosesPerLivery + pose];
+                    if (pose >= 0) return LiveryFrames[(dye - 1) * Rules.PosesPerLivery + pose];
                 }
             }
             return Frames[index];
+        }
+
+        // QuantumSpriteLibrary.drawUnitItems shares the actor's rotation. A
+        // bow overlay uses the identical pivot, frame size, position and scale
+        // as the horse, so the string can move independently of hoof contacts.
+        private static void DrawEquipment(ActorRenderData data, int i, Mount m, Rules.Armament weapon,
+            int pose, double now)
+        {
+            if (pose < 0) { data.has_item[i] = false; return; }
+            Vector3 p = data.positions[i], scale = data.scales[i];
+            if (weapon == Rules.Armament.Bow)
+            {
+                int bow = Rules.BowOverlay(pose, m.DrawAt < 0 ? -1 : now - m.DrawAt, now - m.LooseAt);
+                data.has_item[i] = true;
+                data.item_sprites[i] = RangedSprites[bow];
+                data.item_scale[i] = scale;
+            }
+            else
+            {
+                if (!data.has_item[i]) return;
+                // Keep native firearms and staves. Their art faces left, so
+                // mirror it relative to the right-facing saddle.
+                Vector3 itemScale = data.item_scale[i];
+                itemScale.x = -Math.Abs(itemScale.x);
+                data.item_scale[i] = itemScale;
+                p.x += (Rules.ShoulderX[pose] + 2.5f - 24) * scale.x / 1.4f * (m.Motion.Right ? 1 : -1);
+                p.y += (29 - Rules.ShoulderY[pose] - 2.5f) * scale.y / 1.4f;
+            }
+            p.z -= .01f;
+            data.item_pos[i] = p;
         }
 
         private static Mount EffectTarget(Actor actor, double now)
@@ -286,9 +347,10 @@ namespace CK3TabletopMod
                         continue;
                     }
                     if (!horse && !pair) continue;
-                    Sprite frame = SpriteFor(m, !horse, now);
+                    Rules.Armament weapon = horse ? Rules.Armament.Lance : ArmamentOf(a);
+                    int rangedPose;
+                    Sprite frame = SpriteFor(m, !horse, now, weapon, out rangedPose);
                     data.main_sprites[i] = data.main_sprite_colored[i] = frame;
-                    data.has_item[i] = false;
                     double age = real - Math.Max(m.DamageAt, m.HighlightAt);
                     if (age >= 0 && age < .3)
                     {
@@ -302,6 +364,7 @@ namespace CK3TabletopMod
                     data.positions[i] = p;
                     // WorldBox's stock sprites face left. This sheet faces right.
                     data.rotations[i] = new Vector3(0, m.Motion.Right ? 0 : 180, 0);
+                    DrawEquipment(data, i, m, weapon, rangedPose, now);
                     if (!horse && data.shadows[i])
                     {
                         Vector3 s = data.shadow_scales[i];
