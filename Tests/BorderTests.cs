@@ -52,8 +52,46 @@ namespace CK3TabletopMod
             return read;
         }
 
+        private static void Projection()
+        {
+            var full = new List<int>();
+            for (int z = 0; z < 192 * 96; z++) full.Add(z);
+            var rectangle = new CK3BorderShape(192, full);
+            Check.Equal(96, rectangle.Fill.Count, "one strip per row");
+            Check.Equal(4, rectangle.Edges.Count, "no internal borders");
+            var random = new Random(7991);
+            for (int i = 0; i < 28; i++)
+            {
+                int w = random.Next(1,36), h = random.Next(1,21);
+                var cells = new HashSet<int>();
+                for (int z = 0; z < w*h; z++)
+                    if (random.Next(3) > 0) cells.Add(z);
+                var shape = new CK3BorderShape(w, cells);
+                var painted = new HashSet<int>();
+                int area = 0, outline = 0, expected = 0;
+                foreach (var r in shape.Fill)
+                    for (int x = r.X; x < r.EndX; x++)
+                    {
+                        area++;
+                        painted.Add(r.Y*w+x);
+                    }
+                foreach (var edge in shape.Edges)
+                    outline += edge.EndX-edge.X+edge.EndY-edge.Y;
+                foreach (int z in cells)
+                {
+                    if (z % w == 0 || !cells.Contains(z-1)) expected++;
+                    if (z % w == w-1 || !cells.Contains(z+1)) expected++;
+                    if (!cells.Contains(z+w)) expected++;
+                    if (!cells.Contains(z-w)) expected++;
+                }
+                Check.True(area == cells.Count && painted.SetEquals(cells), "projection never paints a hole");
+                Check.Equal(expected, outline, "island and lake perimeter with row wrapping");
+            }
+        }
+
         internal static void Run()
         {
+            Projection();
             var virgin = Reload(Map(2, 1, 0, 0));
             Check.Equal(0, virgin.Titles[2].Count, "untouched ocean stays distinct from retired land");
             Check.Equal(6, Plan(virgin, BorderTool.Found, -1, 1).Created, "new island in a virgin ocean");
@@ -70,8 +108,22 @@ namespace CK3TabletopMod
             Check.Equal(.5f, saved.Titles[1][0].Cy, "march centroid Y");
             Check.Equal(2, saved.Titles[1][0].TotalChildCount, "built children");
             var e = Plan(r, BorderTool.Extend, 0, 3);
+            Check.True(e.SameChange(Plan(r, BorderTool.Extend, 0, 3)), "fresh confirmation");
+            Check.True(!e.SameChange(Plan(Reload(r), BorderTool.Extend, 0, 3)), "reject identical new world");
+            var changed = Plan(r, BorderTool.Extend, 0, 3);
+            changed.After.Titles[2][0].Parent = -1;
+            Check.True(!e.SameChange(changed), "parent drift invalidates a preview");
             Check.Equal(7, e.AreaAfter, "land expands");
             Check.Equal(5, e.After.Titles[0][1].ZoneCount, "neighbor shrinks");
+            Check.True(e.SingleSource == 1 && e.Sources == 1 && e.FreeLand == 0, "donor and preview");
+            Func<int, int, bool> canal = (a,b) => (a%6 < 3) == (b%6 < 3);
+            Check.True(CK3BorderPlan.Prepare(r, BorderTool.Extend, 0, 0, 3, 0, z => true, out _, canal) == null,
+                "a canal blocks annexation even with adjacent shore zones");
+            var banks = Map(6,2, 1,1,1,0,0,0, 1,1,1,0,0,0);
+            var dry = CK3BorderPlan.Prepare(banks, BorderTool.Found, 0, -1, 3, 2, z => true, out _, canal);
+            Check.True(dry != null && dry.Created == 6 && dry.FreeLand == dry.Cells.Count && dry.Sources == 0,
+                "independent new shore hierarchy");
+            Check.True(dry.After.At(5, 3) != dry.After.At(5, 2), "new shore not attached across the canal");
             Check.Equal(6, r.Titles[0][0].ZoneCount, "preview does not edit live data");
             Check.Equal(2, (int)r.County[3], "preview does not mutate map");
             e.After.Titles[0][0].History.Add(new TitleHistoryEntry { Year = 1111 });
@@ -99,6 +151,22 @@ namespace CK3TabletopMod
             Check.True(!combined.After.Active(0,2), "no ghost territory");
             Check.Equal(0L, combined.After.Titles[0][2].HolderId, "retired titles have no holder");
             Check.Equal(1, combined.Retired, "one retired ID");
+            var interim = split.After.Copy();
+            Check.True(interim.Rebuild(), "live interim map");
+            interim.Titles[0][0].Name = "西澜";
+            interim.Titles[0][1].HolderId = 810;
+            interim.Titles[0][1].History.Add(new TitleHistoryEntry { Year = 1071 });
+            var restored = CK3BorderPlan.Undo(r, interim);
+            Check.True(restored.County.AsSpan().SequenceEqual(r.County), "undo restores geography");
+            Check.Equal("西澜", restored.Titles[0][0].Name, "undo preserves rename");
+            Check.Equal(810L,restored.Titles[0][1].HolderId, "undo preserves new ruler");
+            Check.Equal(1,restored.Titles[0][1].History.Count, "undo preserves succession");
+            Check.True(!restored.Active(0,2) && restored.Titles[0][2].Destroyed, "undone new grant retired");
+            Check.Equal(3,Plan(Reload(restored), BorderTool.Found, -1, 0).Selected, "no reuse even after undo");
+            Check.True(CK3BorderPlan.Undo(interim, r) == null, "unsafe title truncation rejected");
+            var undoCombine = CK3BorderPlan.Undo(split.After, combined.After);
+            Check.True(undoCombine.Active(0,2), "undo merge brings back the original title");
+            Check.True(undoCombine.County.AsSpan().SequenceEqual(split.After.County), "undo merged borders");
             var removed = Plan(r, BorderTool.Erase, 0, 1);
             Check.Equal(-1, removed.Selected, "erased deselects");
             Check.Equal(1, removed.After.At(0,3), "unaffected ID never shifts");

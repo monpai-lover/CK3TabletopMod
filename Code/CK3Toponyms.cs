@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Text;
 using HarmonyLib;
 using UnityEngine;
 using static CK3TabletopMod.CK3ToponymRules;
@@ -92,6 +91,42 @@ namespace CK3TabletopMod
             return changed;
         }
 
+        // A tiny county on a mainland is not necessarily an island. Follow at
+        // most four connected land zones, independently of ownership or borders.
+        private static readonly int[] IslandCells = new int[4];
+
+        private static bool IsSmallIsland(ZoneCalculator zones, int x, int y)
+        {
+            int width = zones.zones_total_x;
+            TileZone start = zones.map[x, y];
+            if (start.tiles_with_ground <= 0) return false;
+            bool water = start.tiles_with_liquid > 8;
+            IslandCells[0] = y * width + x;
+            int count = 1;
+            for (int i = 0; i < count; i++)
+            {
+                int cx = IslandCells[i] % width, cy = IslandCells[i] / width;
+                for (int direction = 0; direction < 4; direction++)
+                {
+                    int nx = cx + (direction == 0 ? 1 : direction == 1 ? -1 : 0);
+                    int ny = cy + (direction == 2 ? 1 : direction == 3 ? -1 : 0);
+                    if (nx < 0 || ny < 0 || nx >= width || ny >= zones.zones_total_y) continue;
+                    TileZone zone = zones.map[nx, ny];
+                    if (zone == null) continue;
+                    if (zone.tiles_with_ground < CK3TerrainSurvey.MinimumLand)
+                    {
+                        water |= zone.tiles_with_liquid > 8;
+                        continue;
+                    }
+                    int cell = ny * width + nx;
+                    if (Array.IndexOf(IslandCells, cell, 0, count) >= 0) continue;
+                    if (count == IslandCells.Length) return false;
+                    IslandCells[count++] = cell;
+                }
+            }
+            return water;
+        }
+
         private static Land TerrainAt(DeJureTitle title)
         {
             ZoneCalculator zones = World.world != null ? World.world.zone_calculator : null;
@@ -100,6 +135,7 @@ namespace CK3TabletopMod
             if (x < 0 || y < 0 || x >= zones.zones_total_x || y >= zones.zones_total_y) return Land.Plain;
             TileZone zone = zones.map[x, y];
             if (zone == null || zone.tiles == null) return Land.Plain;
+            if (title.ZoneCount <= IslandCells.Length && IsSmallIsland(zones, x, y)) return Land.Island;
             if (zone.tiles_with_liquid > 8) return Land.Coast;
             int mountains = 0, sand = 0, trees = 0;
             foreach (WorldTile tile in zone.tiles)
@@ -169,26 +205,32 @@ namespace CK3TabletopMod
 
         private static readonly string[] ToponymStyleLabelsEn = { "Han", "West", "Greek", "Arab", "Japan", "Steppe", "Indic", "Viet" };
 
+        internal static string ToponymStyleLabel(int style)
+        {
+            if (style < 0 || style >= StyleCount) return "—";
+            return UseHanzi ? CK3DynastySystem.GetNamingStyleLabelZh(style) : ToponymStyleLabelsEn[style];
+        }
+
         internal static string DescribeToponyms(int tier, int index)
         {
             DeJureTitle title = GetDeJureTitle(tier, index);
             if (title == null || title.ZoneCount <= 0 || !title.Named) return string.Empty;
             bool zh = UseHanzi;
             if (title.ToponymStyle == Locked)
-                return zh ? "手定地名  " + title.Name + "\n各文化沿用此名，重建时保留。"
-                          : "Fixed name  " + title.Name + "\nAll cultures keep this name when rebuilding.";
-            var text = new StringBuilder(184);
-            text.Append(zh ? "本名 " : "Base ").Append(title.Name).Append("　");
-            if (title.ToponymStyle == Unsettled) text.Append(zh ? "首城沿用本名" : "First settlers keep this name");
-            else if (title.LocalStyle < 0) text.Append(zh ? "未定居" : "Unsettled");
-            else text.Append(zh ? "当地 " : "Local ").Append(title.LocalStem);
-            for (int style = 0; style < StyleCount; style++)
+                return zh ? "手定名已锁定，易俗和重建都沿用此名。" : "All cultures keep your chosen name when rebuilding.";
+            if (title.ToponymStyle == Unsettled)
             {
-                text.Append(style % 2 == 0 ? "\n" : "　");
-                text.Append(zh ? CK3DynastySystem.GetNamingStyleLabelZh(style) : ToponymStyleLabelsEn[style]).Append(' ')
-                    .Append(Local(title.Name, title.ToponymStyle, style, tier > TierCounty));
+                if (tier > TierCounty)
+                    return zh ? "定居后，境内最大城的文化决定当地叫法。" : "The largest settlement sets the local reading.";
+                return zh ? "首城沿用本名，其他文化有各自的叫法。" : "The first settlement keeps the base name.";
             }
-            return text.ToString();
+            string founding = ToponymStyleLabel(title.ToponymStyle);
+            if (title.LocalStyle < 0)
+                return zh ? founding + "旧名  ·  暂无城镇" : "Unsettled. The " + founding + " name is preserved.";
+            if (title.LocalStyle == title.ToponymStyle)
+                return zh ? founding + "定名  ·  当地沿用本名" : "The original " + founding + " name is still used locally.";
+            return zh ? founding + "旧名  ·  当地称 " + title.LocalStem
+                      : "Origin " + founding + "  ·  Local name " + title.LocalStem;
         }
 
         // A city can be destroyed and rebuilt during the same year without changing

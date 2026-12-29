@@ -38,10 +38,21 @@ namespace CK3TabletopMod
             if (instance != this) return;
             Finish(false);
             instance = null;
+            ReleaseIcon(BorderId, borderIcon);
+            ReleaseIcon(HorseId, horseIcon);
             if (borderIcon != null) Destroy(borderIcon);
             if (horseIcon != null) Destroy(horseIcon);
             if (icons != null) Destroy(icons);
             if (previewInk != null) Destroy(previewInk);
+        }
+
+        private static void ReleaseIcon(string id, Sprite icon)
+        {
+            var sprites = SpriteTextureLoader._cached_sprites;
+            string path = "ui/Icons/" + id;
+            Sprite cached;
+            if (sprites != null && sprites.TryGetValue(path, out cached) && ReferenceEquals(cached, icon))
+                sprites.Remove(path);
         }
 
         private void LoadIcons()
@@ -71,9 +82,13 @@ namespace CK3TabletopMod
             if (add) power = new GodPower { id = id, name = id };
             power.type = PowerActionType.PowerSpecial;
             power.sprite_icon = sprite;
-            power.path_icon = "iconKingdomList";
+            power.path_icon = id;
+            // GodPower.getIconSprite reads this path even if sprite_icon is set.
+            SpriteTextureLoader._cached_sprites["ui/Icons/" + id] = sprite;
             power.click_power_action = action;
-            power.click_interval = .10f;
+            // These are discrete clicks. PlayerControl subtracts simulation time
+            // from a positive interval only on clicks, so it can stall on pause.
+            power.click_interval = 0f;
             power.allow_unit_selection = false;
             power.unselect_when_window = true;
             power.show_tool_sizes = false;
@@ -95,6 +110,11 @@ namespace CK3TabletopMod
                 if (!tab._power_buttons.Contains(button)) PowerButtonCreator.AddButtonToTab(button, tab);
             }
             button.godPower = power;
+            if (button.icon != null)
+            {
+                button.icon.sprite = power.sprite_icon;
+                button.icon.overrideSprite = power.sprite_icon;
+            }
             return button;
         }
 
@@ -165,7 +185,12 @@ namespace CK3TabletopMod
 
         internal static void Open(int initialTier, int index)
         {
-            if (!CanEdit() || instance == null || World.world.selected_buttons == null) return;
+            if (!CanEdit() || instance == null || World.world.selected_buttons == null)
+            {
+                CK3FolioUI.Toast(Inst.L("请在正常地图中启用制度，退出回放和选点后再修界。",
+                    "Enable institutions and leave replay or map selection before editing."));
+                return;
+            }
             instance.EnsureButtons();
             if (instance.borderButton == null || instance.borderPower == null)
             {
@@ -173,7 +198,18 @@ namespace CK3TabletopMod
                 return;
             }
             CK3DeJureNativeWindow.Close();
-            World.world.selected_buttons.setSelectedPower(instance.borderButton, instance.borderPower, false);
+            // Use the toolbar's selection path. setSelectedPower edits the
+            // power attached to the current button and does nothing with none.
+            var selector = World.world.selected_buttons;
+            if (selector.selectedButton != instance.borderButton)
+                selector.clickPowerButton(instance.borderButton);
+            if (World.world.selected_power != instance.borderPower)
+            {
+                CK3FolioUI.Toast(Inst.L("未能选中修界神力，请从王国工具栏重试。",
+                    "Select the border tool from the kingdoms toolbar."));
+                return;
+            }
+            instance.suppressThrough = Time.frameCount + 1;
             instance.Begin(initialTier, index);
         }
 
@@ -196,7 +232,7 @@ namespace CK3TabletopMod
             if (!editing) return;
             editing = false;
             drawnPlan = plan = null;
-            mask.Clear();
+            previewShape = null;
             selected = -1;
             feedback = string.Empty;
             if (restoreMode && World.world != null && ReferenceEquals(world, World.world.map_stats) &&

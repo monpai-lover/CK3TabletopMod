@@ -12,7 +12,7 @@ namespace CK3TabletopMod
         private const ulong West = 0x0101010101010101UL;
         private const ulong East = West << 7;
 
-        private struct Sample
+        internal struct Sample
         {
             internal ulong Dry, MainBank, Ridge, Roads;
             internal int HeightSum, Roughness;
@@ -110,6 +110,11 @@ namespace CK3TabletopMod
             up = new byte[count];
         }
 
+        internal void SetSample(int cell, Sample sample)
+        {
+            samples[cell] = sample;
+        }
+
         internal void Observe(int cell, int x, int y, bool onLand, int elevation, int relief, bool road)
         {
             samples[cell].Observe(x, y, onLand, elevation, relief, road);
@@ -131,7 +136,18 @@ namespace CK3TabletopMod
                 (Town[cell] > 0 && samples[cell].Ground > 0));
         }
 
-        private static byte Measure(Sample a, Sample b, bool across)
+        // Count empty columns or rows between the bank and the zone edge.
+        // Two nearly full shore zones can still hide a wide channel.
+        private static int Inset(ulong dry, bool across, bool farSide)
+        {
+            int step = across ? 1 : 8;
+            ulong edge = across ? West : 255UL;
+            for (int i = 0; i < 4; i++)
+                if ((dry & (edge << ((farSide ? 7 - i : i) * step))) != 0) return i;
+            return 4;
+        }
+
+        internal static byte Measure(Sample a, Sample b, bool across)
         {
             if (a.Ground == 0 || b.Ground == 0) return Sea;
             // Move a's right/top edge onto b's left/bottom edge. Shared low
@@ -140,7 +156,8 @@ namespace CK3TabletopMod
             int shift = across ? 7 : 56;
             ulong side = across ? West : 255UL;
             ulong dry = (a.Dry >> shift) & b.Dry & side;
-            if (dry == 0 && (a.Ground < 38 || b.Ground < 38)) return Sea;
+            if (dry == 0 && (a.Ground < 38 || b.Ground < 38 ||
+                Inset(a.Dry, across, true) + Inset(b.Dry, across, false) >= 4)) return Sea;
             ulong bank = (a.MainBank >> shift) & b.MainBank & side;
             ulong ridges = (a.Ridge >> shift) | b.Ridge;
             int contact = CountBits(bank);

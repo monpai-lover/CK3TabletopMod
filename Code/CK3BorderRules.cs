@@ -11,15 +11,18 @@ namespace CK3TabletopMod
     /// </summary>
     internal sealed class CK3BorderPlan
     {
+        private readonly ushort[] sourceMap;
         internal readonly CK3DeJureRegister After;
         internal readonly List<int> Cells = new List<int>();
         internal readonly BorderTool Tool;
         internal readonly int Tier, Previous, Clicked, Center, Radius;
         internal int Selected, Created, Retired, AreaBefore, AreaAfter;
         internal int Recipient = -1;
+        internal int SingleSource = -1, Sources, FreeLand;
 
         private CK3BorderPlan(CK3DeJureRegister source, BorderTool tool, int tier, int selected, int center, int radius)
         {
+            sourceMap = source.County;
             After = source.Copy();
             Tool = tool;
             Tier = tier;
@@ -29,17 +32,83 @@ namespace CK3TabletopMod
             Clicked = source.At(tier, center);
         }
 
-        private static IEnumerable<int> Neighbors(CK3DeJureRegister map, int z)
+        // Two worlds may have identical dimensions, IDs and borders. A map
+        // rebuild also creates a distinct county array, even with the same seed.
+        internal bool SameChange(CK3BorderPlan current)
         {
-            if (z % map.Width > 0) yield return z - 1;
-            if (z % map.Width < map.Width - 1) yield return z + 1;
-            if (z >= map.Width) yield return z - map.Width;
-            if (z < map.County.Length - map.Width) yield return z + map.Width;
+            if (current == null || !ReferenceEquals(sourceMap, current.sourceMap) ||
+                Tool != current.Tool || Tier != current.Tier || Previous != current.Previous ||
+                Center != current.Center || Radius != current.Radius || Selected != current.Selected ||
+                Recipient != current.Recipient || Clicked != current.Clicked ||
+                AreaBefore != current.AreaBefore || AreaAfter != current.AreaAfter ||
+                Created != current.Created || Retired != current.Retired ||
+                Cells.Count != current.Cells.Count) return false;
+            for (int i = 0; i < Cells.Count; i++)
+                if (Cells[i] != current.Cells[i]) return false;
+            for (int tier = 0; tier < CK3DeJureRegister.Tiers; tier++)
+            {
+                var a = After.Titles[tier];
+                var b = current.After.Titles[tier];
+                if (a.Count != b.Count) return false;
+                for (int i = 0; i < a.Count; i++)
+                    if (a[i].Parent != b[i].Parent || a[i].ZoneCount != b[i].ZoneCount) return false;
+            }
+            return true;
+        }
+
+        private static void Retire(DeJureTitle t)
+        {
+            t.Parent = -1;
+            t.HolderId = t.TopControllerId = 0L;
+            t.HoldYears = t.HolderSinceYear = t.ControlPercent = 0;
+            t.HolderName = t.HolderRulerName = t.TopControllerName = string.Empty;
+            t.ExplicitHolder = t.IsEmergentReady = false;
+            t.Destroyed = true;
+        }
+
+        // Restore only land and title links. Preserve subsequent changes of name,
+        // succession, and history on surviving titles. A granted title created
+        // by the edit cannot be reassigned to unrelated land after undo.
+        internal static CK3DeJureRegister Undo(CK3DeJureRegister before, CK3DeJureRegister live)
+        {
+            if (before == null || live == null || before.Width != live.Width || before.Height != live.Height)
+                return null;
+            var restore = new CK3DeJureRegister(before.Width, before.Height, before.County);
+            for (int tier = 0; tier < CK3DeJureRegister.Tiers; tier++)
+            {
+                var original = before.Titles[tier];
+                var current = live.Titles[tier];
+                if (original.Count > current.Count) return null;
+                for (int i = 0; i < current.Count; i++)
+                {
+                    DeJureTitle title;
+                    if (i >= original.Count)
+                    {
+                        title = current[i].Copy();
+                        Retire(title);
+                    }
+                    else
+                    {
+                        title = (current[i].ZoneCount > 0 ? current[i] : original[i]).Copy();
+                        title.Parent = original[i].Parent;
+                    }
+                    restore.Titles[tier].Add(title);
+                }
+            }
+            return restore.Rebuild() ? restore : null;
+        }
+
+        private static IEnumerable<int> Neighbors(CK3DeJureRegister map, int z, Func<int, int, bool> passable)
+        {
+            if (z % map.Width > 0 && (passable == null || passable(z, z - 1))) yield return z - 1;
+            if (z % map.Width < map.Width - 1 && (passable == null || passable(z, z + 1))) yield return z + 1;
+            if (z >= map.Width && (passable == null || passable(z, z - map.Width))) yield return z - map.Width;
+            if (z < map.County.Length - map.Width && (passable == null || passable(z, z + map.Width))) yield return z + map.Width;
         }
 
         // Only cells reachable on land inside the circular brush. Never bridge
         // across a stretch of open water or touch an unrelated island in range.
-        private List<int> Brush(CK3DeJureRegister map, Func<int, bool> land)
+        private List<int> Brush(CK3DeJureRegister map, Func<int, bool> land, Func<int, int, bool> passable)
         {
             var area = new List<int>(32);
             var seen = new HashSet<int>();
@@ -48,7 +117,7 @@ namespace CK3TabletopMod
             if (Radius == 0) return area;
             for (int i = 0; i < area.Count; i++)
             {
-                foreach (int z in Neighbors(map, area[i]))
+                foreach (int z in Neighbors(map, area[i], passable))
                 {
                     if (!seen.Add(z)) continue;
                     int dx = z % map.Width - Center % map.Width, dy = z / map.Width - Center / map.Width;
@@ -63,7 +132,7 @@ namespace CK3TabletopMod
 
         // Count connected pieces only for the directly edited titles. Historic maps
         // can already have separate islands. Do not increase their number.
-        private static Dictionary<int, int> Components(CK3DeJureRegister map, int tier, HashSet<int> affected)
+        private static Dictionary<int, int> Components(CK3DeJureRegister map, int tier, HashSet<int> affected, Func<int, int, bool> passable)
         {
             var counts = new Dictionary<int, int>();
             var queue = new Queue<int>();
@@ -80,7 +149,7 @@ namespace CK3TabletopMod
                 queue.Enqueue(start);
                 while (queue.Count > 0)
                 {
-                    foreach (int nb in Neighbors(map, queue.Dequeue()))
+                    foreach (int nb in Neighbors(map, queue.Dequeue(), passable))
                     {
                         if (seen[nb] || map.At(tier, nb) != id) continue;
                         seen[nb] = true;
@@ -91,13 +160,13 @@ namespace CK3TabletopMod
             return counts;
         }
 
-        private static int BestNeighbor(CK3DeJureRegister map, int tier, IEnumerable<int> cells, int exclude)
+        private static int BestNeighbor(CK3DeJureRegister map, int tier, IEnumerable<int> cells, int exclude, Func<int, int, bool> passable = null)
         {
             var votes = new Dictionary<int, int>();
             int best = -1, top = 0;
             foreach (int cell in cells)
             {
-                foreach (int nb in Neighbors(map, cell))
+                foreach (int nb in Neighbors(map, cell, passable))
                 {
                     int next = map.At(tier, nb);
                     if (next < 0 || next == exclude) continue;
@@ -120,13 +189,13 @@ namespace CK3TabletopMod
             return result;
         }
 
-        private bool Found(CK3DeJureRegister source, List<int> area)
+        private bool Found(CK3DeJureRegister source, List<int> area, Func<int, int, bool> passable)
         {
             int parent = -1;
             if (Tier < CK3DeJureRegister.Tiers - 1)
             {
                 parent = source.At(Tier + 1, Center);
-                if (parent < 0) parent = BestNeighbor(source, Tier + 1, area, -1);
+                if (parent < 0) parent = BestNeighbor(source, Tier + 1, area, -1, passable);
                 if (parent < 0)
                 {
                     // Chartering previously unassigned land on a new island creates
@@ -143,7 +212,7 @@ namespace CK3TabletopMod
         }
 
         internal static CK3BorderPlan Prepare(CK3DeJureRegister source, BorderTool tool, int tier, int selected,
-            int center, int radius, Func<int, bool> land, out string error)
+            int center, int radius, Func<int, bool> land, out string error, Func<int, int, bool> passable = null)
         {
             error = "法理图或地块已失效，请重新选取。";
             if (source == null || source.County == null || tier < 0 || tier >= CK3DeJureRegister.Tiers ||
@@ -201,14 +270,14 @@ namespace CK3TabletopMod
             {
                 List<int> area;
                 int child = tier == 0 ? -1 : source.At(tier - 1, center);
-                if (tier == 0) area = edit.Brush(source, land);
+                if (tier == 0) area = edit.Brush(source, land, passable);
                 else
                 {
                     area = new List<int>();
                     for (int z = 0; z < source.County.Length; z++)
                         if (source.At(tier - 1, z) == child) area.Add(z);
                 }
-                if (tool == BorderTool.Found && !edit.Found(source, area))
+                if (tool == BorderTool.Found && !edit.Found(source, area, passable))
                 {
                     error = "法理编号已满，无法继续新建。";
                     return null;
@@ -242,13 +311,21 @@ namespace CK3TabletopMod
             var affected = new HashSet<int>();
             foreach (int z in edit.Cells)
             {
-                affected.Add(source.At(tier, z));
-                affected.Add(next.At(tier, z));
+                int from = source.At(tier, z);
+                if (from < 0) edit.FreeLand++;
+                else if (affected.Add(from))
+                {
+                    edit.SingleSource = from;
+                    edit.Sources++;
+                }
             }
+            if (edit.Sources != 1) edit.SingleSource = -1;
+            if (edit.Recipient >= 0) affected.Add(edit.Recipient);
+            if (edit.Selected >= 0) affected.Add(edit.Selected);
             if (tool != BorderTool.Erase)
             {
-                var before = Components(source, tier, affected);
-                var after = Components(next, tier, affected);
+                var before = Components(source, tier, affected, passable);
+                var after = Components(next, tier, affected, passable);
                 foreach (var pair in after)
                 {
                     int previous;
@@ -268,18 +345,12 @@ namespace CK3TabletopMod
                     if (!source.Active(t, id) || next.Active(t, id)) continue;
                     if (t == tier && tool != BorderTool.Erase && tool != BorderTool.Merge)
                     {
-                        error = "原领地必须保留一块地。移除整块法理请用合并或撤销。";
+                        error = "原领地必须保留一块地。整块移除请用合并或抹除。";
                         return null;
                     }
                     // A tombstone keeps references and histories stable, and never
                     // reuses the old ID for a different piece of land.
-                    DeJureTitle retired = next.Titles[t][id];
-                    retired.Parent = -1;
-                    retired.HolderId = retired.TopControllerId = 0L;
-                    retired.HoldYears = retired.ControlPercent = 0;
-                    retired.HolderName = retired.HolderRulerName = retired.TopControllerName = string.Empty;
-                    retired.ExplicitHolder = retired.IsEmergentReady = false;
-                    retired.Destroyed = true;
+                    Retire(next.Titles[t][id]);
                     edit.Retired++;
                 }
             }

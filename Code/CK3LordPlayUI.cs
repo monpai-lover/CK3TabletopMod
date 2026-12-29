@@ -192,7 +192,7 @@ namespace CK3TabletopMod
             _popoverRect = Rect.zero;
 
             if (CK3NativeEngine.IsActive || SmoothLoader.isLoading() || World.world == null || MapBox.width <= 0) return;
-            if (!TabletopConfig.Enabled || CK3WanguoModalShell.IsOpen || CK3CourtWindow.Visible) return;
+            if (!TabletopConfig.Enabled || CK3WanguoModalShell.IsOpen || CK3CourtWindow.Visible || CK3GodPowers.Editing) return;
 
             EnsureStyles();
 

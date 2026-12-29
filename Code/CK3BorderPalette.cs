@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using UnityEngine;
 using Inst = CK3TabletopMod.CK3InstitutionSystem;
 using Theme = CK3TabletopMod.CK3WanguoTheme;
@@ -19,7 +18,7 @@ namespace CK3TabletopMod
         private GUIStyle label, small, heading, center, button, panelStyle;
         private Material previewInk;
         private CK3BorderPlan drawnPlan;
-        private readonly HashSet<int> mask = new HashSet<int>();
+        private CK3BorderShape previewShape;
 
         internal static bool OverEditor()
         {
@@ -111,15 +110,18 @@ namespace CK3TabletopMod
             }
             int previousDepth = GUI.depth;
             GUI.depth = -1050;
-            if (Event.current.type == EventType.Repaint) DrawProjection();
-            if (panel.width <= 0) panel = new Rect(Screen.width - PanelWidth - 22, 76, PanelWidth, PanelHeight);
-            panel.height = folded ? 38 : PanelHeight;
-            panel.x = Mathf.Clamp(panel.x, 0, Mathf.Max(0, Screen.width - panel.width));
-            float available = VanillaTabToggleController.GetVanillaBottomBarTopGuiY();
-            if (available < panel.height + 12) available = Screen.height;
-            panel.y = Mathf.Clamp(panel.y, 0, Mathf.Max(0, available - panel.height - 4));
-            panel = GUI.Window(WindowId, panel, DrawPalette, GUIContent.none, panelStyle);
-            GUI.depth = previousDepth;
+            try
+            {
+                if (Event.current.type == EventType.Repaint) DrawProjection();
+                if (panel.width <= 0) panel = new Rect(Screen.width - PanelWidth - 22, 76, PanelWidth, PanelHeight);
+                panel.height = folded ? 38 : PanelHeight;
+                panel.x = Mathf.Clamp(panel.x, 0, Mathf.Max(0, Screen.width - panel.width));
+                float available = VanillaTabToggleController.GetVanillaBottomBarTopGuiY();
+                if (available < panel.height + 12) available = Screen.height;
+                panel.y = Mathf.Clamp(panel.y, 0, Mathf.Max(0, available - panel.height - 4));
+                panel = GUI.Window(WindowId, panel, DrawPalette, GUIContent.none, panelStyle);
+            }
+            finally { GUI.depth = previousDepth; }
         }
 
         private void DrawPalette(int id)
@@ -173,8 +175,8 @@ namespace CK3TabletopMod
             Block(new Rect(10, 188, 321, 66), Theme.ColPanel);
             if (plan == null)
             {
-                Text(new Rect(17, 190, 308, 37), Instruction(), small, Theme.ColFg);
-                Text(new Rect(17, 227, 308, 23), string.IsNullOrEmpty(feedback) ?
+                Text(new Rect(17, 190, 308, 32), Instruction(), small, Theme.ColFg);
+                Text(new Rect(17, 222, 308, 31), string.IsNullOrEmpty(feedback) ?
                     "预览确认后生效  ·  不改变城市与人口归属" : feedback, small, Theme.ColGold);
                 if (Tab(10, 262, 159, 32, "撤回上次修订", false, Inst.CanUndoBorder)) Undo();
                 if (Tab(173, 262, 158, 32, "查看法理", false, valid))
@@ -187,13 +189,25 @@ namespace CK3TabletopMod
             else
             {
                 Color accent = plan.Retired > 0 ? Vermilion : SeaGlass;
-                string note = plan.Recipient >= 0 ? "交给 " + NameOf(tier, plan.Recipient) :
-                    tool == BorderTool.Merge ? "并入 " + NameOf(tier, plan.Clicked) + " 的领地" :
-                    tool == BorderTool.Erase ? "清空全部下属法理" : "涉及 " + plan.Cells.Count + " 格";
-                Text(new Rect(17, 191, 308, 28), Tools[(int)tool] + "  " + plan.AreaBefore + " → " +
-                    plan.AreaAfter + " 格   " + note, label, accent);
-                Text(new Rect(17, 219, 308, 29), "新增 " + plan.Created + " 项法理   ·   移除 " + plan.Retired +
-                    " 项法理   ·   城市保留", small, Theme.ColFg);
+                string change = Tools[(int)tool] + "  " + plan.AreaBefore + " → " + plan.AreaAfter + " 格";
+                string note = "";
+                if (tool == BorderTool.Merge) change += "   吸收 " + NameOf(tier, plan.Clicked);
+                else if (tool == BorderTool.Erase) change += tier > 0 ? "   连同下属法理一并抹除" : "   原地成为无主地";
+                else if (tool == BorderTool.Trim) change += plan.Recipient >= 0 ?
+                    "   交给 " + NameOf(tier, plan.Recipient) : "   释放 " + plan.Cells.Count + " 格无主地";
+                else if (plan.SingleSource >= 0)
+                {
+                    var source = plan.After.Titles[tier][plan.SingleSource];
+                    int lost = plan.Cells.Count - plan.FreeLand;
+                    note = NameOf(tier, plan.SingleSource) + "  " + (source.ZoneCount + lost) + " → " + source.ZoneCount + " 格";
+                }
+                else if (plan.Sources > 0) note = plan.Sources + " 处邻地合计让出 " + (plan.Cells.Count - plan.FreeLand) + " 格";
+                if (plan.FreeLand > 0) change += "   含无主地 " + plan.FreeLand + " 格";
+                if (plan.Created > 0) note += (note.Length > 0 ? "   ·   " : "") + "新增 " + plan.Created + " 项法理";
+                if (plan.Retired > 0) note += (note.Length > 0 ? "   ·   " : "") + "移除 " + plan.Retired + " 项法理";
+                if (note.Length == 0) note = "变动 " + plan.Cells.Count + " 格";
+                Text(new Rect(17, 190, 308, 32), change, small, accent);
+                Text(new Rect(17, 222, 308, 31), note + "   ·   城市保留", small, Theme.ColFg);
                 if (Tab(10, 262, 159, 32, plan.Retired > 0 ? "确认移除并修界" : "确认修界",
                     true, true, plan.Retired > 0)) Apply();
                 if (Tab(173, 262, 158, 32, "取消预览")) { plan = null; feedback = string.Empty; }
@@ -208,7 +222,7 @@ namespace CK3TabletopMod
             if (plan == null)
             {
                 drawnPlan = null;
-                mask.Clear();
+                previewShape = null;
                 return;
             }
             Camera camera = World.world.camera;
@@ -227,35 +241,46 @@ namespace CK3TabletopMod
             if (!ReferenceEquals(drawnPlan, plan))
             {
                 drawnPlan = plan;
-                mask.Clear();
-                foreach (int z in plan.Cells) mask.Add(z);
+                previewShape = new CK3BorderShape(plan.After.Width, plan.Cells);
             }
             if (!previewInk.SetPass(0)) return;
-            int width = plan.After.Width;
             Color edge = plan.Retired > 0 || plan.Tool == BorderTool.Trim ? Vermilion : SeaGlass;
-            Color fill = new Color(edge.r, edge.g, edge.b, .3f);
             GL.PushMatrix();
-            GL.LoadPixelMatrix(0, Screen.width, 0, Screen.height);
-            GL.Begin(GL.QUADS);
-            foreach (int cell in plan.Cells)
+            try
             {
-                int x = cell % width * 8, y = cell / width * 8;
-                Vector3 a = camera.WorldToScreenPoint(new Vector3(x, y, -.15f));
-                Vector3 b = camera.WorldToScreenPoint(new Vector3(x + 8, y, -.15f));
-                Vector3 c = camera.WorldToScreenPoint(new Vector3(x + 8, y + 8, -.15f));
-                Vector3 d = camera.WorldToScreenPoint(new Vector3(x, y + 8, -.15f));
-                if (a.z <= 0 || b.z <= 0 || c.z <= 0 || d.z <= 0) continue;
-                a.z = b.z = c.z = d.z = 0f;
-                GL.Color(fill);
-                GL.Vertex(a); GL.Vertex(b); GL.Vertex(c); GL.Vertex(d);
-                GL.Color(edge);
-                if (!mask.Contains(cell - width)) Stroke(a, b);
-                if (cell % width == width - 1 || !mask.Contains(cell + 1)) Stroke(b, c);
-                if (!mask.Contains(cell + width)) Stroke(c, d);
-                if (cell % width == 0 || !mask.Contains(cell - 1)) Stroke(d, a);
+                GL.LoadPixelMatrix(0, Screen.width, 0, Screen.height);
+                GL.Begin(GL.QUADS);
+                try
+                {
+                    GL.Color(new Color(edge.r, edge.g, edge.b, .3f));
+                    foreach (var span in previewShape.Fill)
+                    {
+                        Vector3 a = Project(camera, span.X, span.Y);
+                        Vector3 b = Project(camera, span.EndX, span.Y);
+                        Vector3 c = Project(camera, span.EndX, span.EndY);
+                        Vector3 d = Project(camera, span.X, span.EndY);
+                        if (a.z <= 0 || b.z <= 0 || c.z <= 0 || d.z <= 0) continue;
+                        a.z = b.z = c.z = d.z = 0f;
+                        GL.Vertex(a); GL.Vertex(b); GL.Vertex(c); GL.Vertex(d);
+                    }
+                    GL.Color(edge);
+                    foreach (var span in previewShape.Edges)
+                    {
+                        Vector3 a = Project(camera, span.X, span.Y);
+                        Vector3 b = Project(camera, span.EndX, span.EndY);
+                        if (a.z <= 0 || b.z <= 0) continue;
+                        a.z = b.z = 0f;
+                        Stroke(a, b);
+                    }
+                }
+                finally { GL.End(); }
             }
-            GL.End();
-            GL.PopMatrix();
+            finally { GL.PopMatrix(); }
+        }
+
+        private static Vector3 Project(Camera camera, int x, int y)
+        {
+            return camera.WorldToScreenPoint(new Vector3(x * 8, y * 8, -.15f));
         }
 
         private static void Stroke(Vector3 a, Vector3 b)

@@ -111,6 +111,12 @@ namespace CK3TabletopMod
             Check.True(slope.Crossing(2,3) > flat.Crossing(2,3), "height changes matter without mountains");
             Check.True(river.Crossing(2,3) > river.Crossing(3,4), "river assigns split zone to larger bank");
             Check.True(river.Crossing(2,3) < CK3TerrainSurvey.Sea, "thin waterway is fordable");
+            var strait = Field(2,2, (x,y) => x >= 6 && x < 10 ? -1 : 0);
+            var horizontal = Field(2,2, (x,y) => y >= 6 && y < 10 ? -1 : 0);
+            Check.True(strait.Habitable(0) && strait.Habitable(1) &&
+                strait.Crossing(0,1) == CK3TerrainSurvey.Sea, "two wide banks across a deep channel");
+            Check.True(horizontal.Habitable(0) && horizontal.Habitable(2) &&
+                horizontal.Crossing(0,2) == CK3TerrainSurvey.Sea, "same on north-south crossing");
             Check.Equal(CK3TerrainSurvey.Sea, coast.Crossing(3,4), "deep channel divides land");
             Check.Equal(river.Crossing(2,3), river.Crossing(3,2), "crossings are symmetric");
             var isolated = Basins(coast,1);

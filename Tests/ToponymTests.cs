@@ -17,6 +17,17 @@ namespace CK3TabletopMod
             Check.Equal("Whitewell", Local("白泉", 0, 1, false), "Western name preserves the spring");
             Check.Equal("Shiraizumi", Local("白泉", 0, 4, false), "Japanese name preserves the spring");
             Check.Equal("Ak Bulak", Local("白泉", 0, 5, false), "Steppe name preserves the spring");
+            Check.Equal("Ayn al-Bayda", Local("白泉", 0, 3, false), "Arabic spring uses a feminine modifier");
+            Check.Equal("Jabal al-Abyad", Local("白山", 0, 3, false), "Arabic mountain uses a masculine modifier");
+            Check.Equal("Jabal ash-Shams", Local("日山", 0, 3, false), "The spoken article follows a sun letter");
+            Check.Equal("Gull Island", Local("鸥岛", 0, 1, false), "Island is a named feature");
+            Check.Equal("Kamomeshima", Local("鸥岛", 0, 4, false), "Island changes reading across traditions");
+            Check.Equal("Quinsai", Local("杭州", 0, 1, false), "Bookmark exonym takes precedence over a generic suffix");
+            Check.Equal("Khansa", Local("Hangzhou", 0, 3, false), "Province database spelling recognizes the same city");
+            Check.Equal("Dimashq", Local("大马士革", 1, 3, false), "Arabic reading of Damascus");
+            Check.Equal("Hammaburg", Local("汉堡", 0, 1, false), "Recognize historical Hamburg");
+            Check.True(!Local("Wolfsburg", 0, 1, false).Contains("burgburg"), "Imported stems avoid doubled suffixes");
+            Check.True(!Local("丹麦兰", 0, 1, true).EndsWith("兰兰"), "Regional names avoid doubled endings");
             Check.Equal("Al-Quds", Local("耶路撒冷", 2, 3, false), "Historical exonym");
             Check.Equal("York", Local("York", 1, 1, false), "Latin names survive");
             Check.Equal("York", Local("York", 1, -1, false), "Abandonment restores the base");
@@ -47,16 +58,28 @@ namespace CK3TabletopMod
                 var replay = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "古松林", "白泉" };
                 var separators = new[] { '|', '\n', '\r' };
                 bool stable = true;
+                var readings = new HashSet<string>[StyleCount];
+                for (int style = 0; style < readings.Length; style++)
+                    readings[style] = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                int numbered = 0;
                 for (int i = 0; i < 2400; i++)
                 {
                     string name = Draw(int.MinValue, i % 6, i, land, reserved);
                     stable &= !string.IsNullOrWhiteSpace(name) && name == Draw(int.MinValue, i % 6, i, land, replay);
                     stable &= name.IndexOfAny(separators) == -1;
+                    if (name.IndexOf('·') >= 0) numbered++;
                     for (int style = 0; style < StyleCount; style++)
-                        stable &= !string.IsNullOrWhiteSpace(Local(name, 3, style, false));
+                    {
+                        string local = Local(name, i % StyleCount, style, false);
+                        stable &= !string.IsNullOrWhiteSpace(local);
+                        readings[style].Add(local);
+                    }
                 }
                 Check.True(stable, "Deterministic and save-safe across tiers on " + land);
                 Check.Equal(2402, reserved.Count, "No clashes with old or generated names on " + land);
+                Check.Equal(0, numbered, "Large homogeneous map needs no numerical suffixes on " + land);
+                for (int style = 0; style < StyleCount; style++)
+                    Check.Equal(2400, readings[style].Count, $"Unique readings on {land} in style {style}");
             }
         }
 
@@ -82,7 +105,7 @@ namespace CK3TabletopMod
             Check.Equal(Locked, counties[2].ToponymStyle, "Custom v5 seat is protected");
             var county = counties[0];
             string original = county.Name;
-            Check.True("湾港津滩".IndexOf(original[original.Length - 1]) >= 0, "Landmark fits the coast");
+            Check.True("湾港津滩浦岸汀岬澳洲".IndexOf(original[original.Length - 1]) >= 0, "Landmark fits the coast");
             AdoptSeat(county, "Random city name", false);
             UpdateLocal(county, 5, false);
             Check.Equal(original, county.LocalStem, "First city takes the preassigned name");

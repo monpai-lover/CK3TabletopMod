@@ -290,6 +290,7 @@ namespace CK3TabletopMod
             _ready = false;
             _hasWorldInit = false;
             ClearBorderHistory();
+            CK3DeJureNativeWindow.OnWorldCleared();
             _zoneCounty = null;
             _zoneMarquessate = null;
             _zoneDuchy = null;
@@ -1084,6 +1085,7 @@ namespace CK3TabletopMod
                 string baseNm = !string.IsNullOrEmpty(inf.PrimaryTitleDisplay) ? inf.PrimaryTitleDisplay : inf.Name;
                 inf.MapLabel = baseNm + " · " + GovLabel(inf.Gov);
             }
+            CK3DeJureNativeWindow.RefreshToponymCard();
         }
 
         private static string DisplayFor(DeJureTitle t, int tier)
@@ -1380,6 +1382,7 @@ namespace CK3TabletopMod
                     t.HolderName = t.Display;
                 }
             }
+            CK3DeJureNativeWindow.RefreshToponymCard();
             StateVersion++;
             FlushToMapStats();
             if (CK3MapNameRenderer.Instance != null) CK3MapNameRenderer.Instance.MarkDirty();
@@ -1945,6 +1948,7 @@ namespace CK3TabletopMod
 
         private static void ApplyPrimaryTitleInternal(Kingdom k, KingdomInstitution info, int tier, int idx, DeJureTitle t)
         {
+            ForgetPrimary(k);
             info.PrimaryTitleTier = tier;
             info.PrimaryTitleIdx = idx;
             info.PrimaryTitleDisplay = (t != null && t.Named && !string.IsNullOrEmpty(t.Display)) ? t.Display : ComposeTitle(k.name, tier);
@@ -3315,6 +3319,7 @@ namespace CK3TabletopMod
             if (year > _lastYear)
             {
                 dy = year - _lastYear;
+                if (_beforeEdit != null && year != _editYear) ClearBorderHistory();
                 _lastYear = year;
                 _pendingYearlyDelta += dy;
                 if (_pendingYearlyStage == 0) _pendingYearlyStage = 1;
@@ -3374,6 +3379,8 @@ namespace CK3TabletopMod
                         {
                             ClearBorderHistory();
                             RefreshTerritoryCounts();
+                            // Recount built vassals and holders immediately after the drift.
+                            SlowTick();
                             RefreshDisplayNames();
                             StateVersion++;
                         }

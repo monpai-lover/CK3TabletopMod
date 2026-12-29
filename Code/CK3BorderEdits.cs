@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace CK3TabletopMod
@@ -10,9 +11,64 @@ namespace CK3TabletopMod
         private static CK3DeJureRegister _beforeEdit;
         private static ushort[] _mapAfterEdit;
         private static int _editYear;
+        private struct LostPrimary
+        {
+            internal Kingdom Realm;
+            internal int Tier, Index;
+        }
+        private static readonly List<LostPrimary> LostPrimaries = new List<LostPrimary>();
+
+        // SlowTick clears an explicit primary when its title has lost all land.
+        // Remember just those bindings. A new explicit grant supersedes the undo.
+        private static void RememberPrimaries(CK3DeJureRegister before, CK3DeJureRegister after)
+        {
+            LostPrimaries.Clear();
+            if (World.world.kingdoms == null) return;
+            for (int tier = 0; tier < CK3DeJureRegister.Tiers; tier++)
+            {
+                var titles = before.Titles[tier];
+                for (int i = 0; i < titles.Count; i++)
+                {
+                    if (titles[i].ZoneCount <= 0 || titles[i].HolderId == 0L || after.Active(tier, i)) continue;
+                    Kingdom realm = World.world.kingdoms.get(titles[i].HolderId);
+                    if (realm == null || realm.data == null || !realm.isAlive()) continue;
+                    int oldTier, oldIndex;
+                    realm.data.get("ck3_primary_tier", out oldTier, -1);
+                    realm.data.get("ck3_primary_idx", out oldIndex, -1);
+                    if (oldTier == tier && oldIndex == i)
+                        LostPrimaries.Add(new LostPrimary { Realm = realm, Tier = tier, Index = i });
+                }
+            }
+        }
+
+        private static void ForgetPrimary(Kingdom realm)
+        {
+            for (int i = LostPrimaries.Count - 1; i >= 0; i--)
+                if (ReferenceEquals(realm, LostPrimaries[i].Realm)) LostPrimaries.RemoveAt(i);
+        }
+
+        private static void RestorePrimaries()
+        {
+            // Use normal title binding only after current holders are recalculated.
+            while (LostPrimaries.Count > 0)
+            {
+                int last = LostPrimaries.Count - 1;
+                LostPrimary saved = LostPrimaries[last];
+                LostPrimaries.RemoveAt(last);
+                Kingdom k = saved.Realm;
+                if (k == null || k.data == null || !k.isAlive() || World.world.kingdoms == null ||
+                    !ReferenceEquals(World.world.kingdoms.get(k.id), k)) continue;
+                var title = GetDeJureTitle(saved.Tier, saved.Index);
+                var info = GetInfo(k);
+                if (info == null || title == null || title.Destroyed || title.ZoneCount <= 0 ||
+                    title.HolderId != k.id || GetHighestHeldTier(k.id, TierCounty) > saved.Tier) continue;
+                ApplyPrimaryTitleInternal(k, info, saved.Tier, saved.Index, title);
+            }
+        }
 
         internal static void ClearBorderHistory()
         {
+            LostPrimaries.Clear();
             _beforeEdit = null;
             _mapAfterEdit = null;
             _editYear = -1;
@@ -66,16 +122,21 @@ namespace CK3TabletopMod
         {
             error = "请等待地图载入并退出历史回放。";
             if (!EditableNow()) return null;
-            return CK3BorderPlan.Prepare(CurrentRegister(), tool, tier, selected, center, radius, UsableLand, out error);
+            Func<int, int, bool> passable = null;
+            if (tier == TierCounty && tool != BorderTool.Erase)
+                passable = new CK3LandReader.LocalSurvey(World.world.zone_calculator).CanCross;
+            return CK3BorderPlan.Prepare(CurrentRegister(), tool, tier, selected, center, radius,
+                UsableLand, out error, passable);
         }
 
-        private static void RefreshEditedMap()
+        private static void RefreshEditedMap(bool restoring = false)
         {
             _slowTickDirty = true;
             _lastNamingCityCount = _lastNamingCultureCount = _lastNamingYear = -1;
             StateVersion++;
             RefreshToponyms();
             SlowTick();
+            if (restoring) RestorePrimaries();
             var stats = World.world.map_stats;
             if (stats.custom_data == null) stats.custom_data = new SaveCustomData();
             WriteDeJure(stats.custom_data);
@@ -94,14 +155,10 @@ namespace CK3TabletopMod
             var edit = PreviewBorders(preview.Tool, preview.Tier, preview.Previous,
                 preview.Center, preview.Radius, out error);
             if (edit == null) { message = error; return false; }
-            if (edit.Selected != preview.Selected || edit.Recipient != preview.Recipient ||
-                edit.Clicked != preview.Clicked || edit.AreaBefore != preview.AreaBefore ||
-                edit.AreaAfter != preview.AreaAfter || edit.Created != preview.Created ||
-                edit.Retired != preview.Retired || edit.Cells.Count != preview.Cells.Count) return false;
-            for (int i = 0; i < edit.Cells.Count; i++)
-                if (edit.Cells[i] != preview.Cells[i]) return false;
+            if (!preview.SameChange(edit)) return false;
 
             var before = CurrentRegister().Copy();
+            RememberPrimaries(before, edit.After);
             PublishRegister(edit.After);
             _beforeEdit = before;
             _mapAfterEdit = _zoneCounty;
@@ -115,25 +172,11 @@ namespace CK3TabletopMod
         {
             message = "只能撤回本年在这张地图上的上一次修界。";
             if (!EditableNow() || !CanUndoBorder) return false;
-            var undo = _beforeEdit;
-            // Restore boundaries, not a historic snapshot of the population. Keep
-            // fresh names and holder histories on titles that have not been retired.
-            for (int tier = 0; tier < CK3DeJureRegister.Tiers; tier++)
-            {
-                var live = GetListForTier(tier);
-                var original = undo.Titles[tier];
-                for (int i = 0; i < original.Count; i++)
-                {
-                    if (live[i].ZoneCount == 0) continue;
-                    int parent = original[i].Parent;
-                    original[i] = live[i].Copy();
-                    original[i].Parent = parent;
-                }
-            }
-            if (!undo.Rebuild()) return false;
+            var undo = CK3BorderPlan.Undo(_beforeEdit, CurrentRegister());
+            if (undo == null) return false;
             PublishRegister(undo);
+            RefreshEditedMap(true);
             ClearBorderHistory();
-            RefreshEditedMap();
             message = "已恢复上一次修界前的法理范围。";
             return true;
         }
