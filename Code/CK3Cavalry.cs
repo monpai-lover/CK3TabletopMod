@@ -231,11 +231,14 @@ namespace CK3TabletopMod
                     if (Rules.Matches(horse.id, owner.id, horseId, ownerId) && !Owners.ContainsKey(ownerId))
                     {
                         Bind(m, owner);
-                        horse.data.get(MountedKey, out m.Riding, false);
-                        bool stayOnFoot;
+                        bool riding, stayOnFoot;
+                        horse.data.get(MountedKey, out riding, false);
                         owner.data.get(FootKey, out stayOnFoot, false);
                         if (stayOnFoot) ManualOrder(m);
-                        m.Riding = !stayOnFoot && m.Riding && AtlasReady && CanMeet(m, owner);
+                        // Missing artwork disables riding for this session. It
+                        // must not turn a valid save into a dismount order.
+                        bool keepSaddle = riding && !stayOnFoot && CanMeet(m, owner);
+                        m.Riding = keepSaddle && AtlasReady;
                         if (m.Riding)
                         {
                             ClearInset(m);
@@ -248,6 +251,7 @@ namespace CK3TabletopMod
                             }
                             Seat(m);
                         }
+                        else if (keepSaddle) StandAside(m);
                         else horse.data.removeBool(MountedKey);
                         continue;
                     }
@@ -325,17 +329,29 @@ namespace CK3TabletopMod
                 (rider.current_tile == m.Horse.current_tile || rider.current_tile.isSameIsland(m.Horse.current_tile));
         }
 
-        private static Mount Nearby(Actor rider)
+        private static bool Available(Mount m)
+        {
+            // Death can precede the next update indefinitely while paused.
+            // Wait for actual death, never detach a living or pooled actor.
+            return m.Owner == null || (m.SameOwner && !m.Owner.isAlive());
+        }
+
+        private static Mount ClaimNearby(Actor rider)
         {
             Mount nearest = null;
             float best = Rules.Reach * Rules.Reach;
             foreach (Mount m in Stable)
             {
-                if (m.Owner != null || !CanMeet(m, rider)) continue;
+                if (!Available(m) || !CanMeet(m, rider)) continue;
                 float squared = (rider.current_position - m.Horse.current_position).sqrMagnitude;
                 if (squared > best) continue;
                 best = squared;
                 nearest = m;
+            }
+            if (nearest != null && nearest.Owner != null)
+            {
+                if (!Available(nearest) || !CanMeet(nearest, rider)) return null;
+                Unbind(nearest);
             }
             return nearest;
         }
@@ -540,7 +556,7 @@ namespace CK3TabletopMod
                 message = L("已召回坐骑。", "Your horse has returned.");
                 return true;
             }
-            m = Nearby(rider);
+            m = ClaimNearby(rider);
             if (m == null && rider.has_attack_target)
             {
                 message = L("交战时只能骑附近已有的战马。", "In combat, mount a horse already within reach.");
@@ -567,7 +583,7 @@ namespace CK3TabletopMod
         public static bool TryMount(Actor rider, out string message)
         {
             if (!CanOrder(rider, false, out message)) return false;
-            Mount m = Assignment(rider) ?? Nearby(rider);
+            Mount m = Assignment(rider) ?? ClaimNearby(rider);
             if (m == null || !CanMeet(m, rider))
             {
                 message = L("附近没有可骑的战马。", "No available horse within reach.");

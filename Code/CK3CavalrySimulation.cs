@@ -252,6 +252,24 @@ namespace CK3TabletopMod
             return m.Run.Forward(aim.x, aim.y);
         }
 
+        private static bool PlayerControlled(Actor actor)
+        {
+            return actor._has_status_possessed ||
+                (CK3LordPlaySystem.IsActive && CK3LordPlaySystem.PlayerActorId == actor.id);
+        }
+
+        private static bool CanReceive(Actor a, Army army, Kingdom kingdom)
+        {
+            // setArmy marks the roster dirty. A soldier listed in it may
+            // already have retired or transferred to another kingdom.
+            if (!Living(a) || a.army != army || a.kingdom != kingdom || !a.is_profession_warrior ||
+                a.has_attack_target || PlayerControlled(a) || !Melee(a) || !Eligible(a) || !Grounded(a) ||
+                Assignment(a) != null || units.get(a.id) != a) return false;
+            bool stayOnFoot;
+            a.data.get(FootKey, out stayOnFoot, false);
+            return !stayOnFoot;
+        }
+
         private static Actor NextRider(Army army, Kingdom kingdom, int slots)
         {
             // Count assigned horses in the small stable, including dismounted
@@ -272,16 +290,27 @@ namespace CK3TabletopMod
             {
                 if (index == count) index = front;
                 Actor a = soldiers[i < front ? i : index++];
-                // setArmy marks the roster dirty, so it can temporarily list
-                // actors who already transferred or retired.
-                if (!Living(a) || a.army != army || a.kingdom != kingdom || !a.is_profession_warrior ||
-                    a.has_attack_target || !Melee(a) || !Eligible(a) || !Grounded(a) ||
-                    Assignment(a) != null || units.get(a.id) != a) continue;
-                bool stayOnFoot;
-                a.data.get(FootKey, out stayOnFoot, false);
-                if (!stayOnFoot) return a;
+                if (CanReceive(a, army, kingdom)) return a;
             }
             return null;
+        }
+
+        // A retired soldier can keep an issued horse until the same realm
+        // actually needs it nearby. A manual order has already cleared Issued.
+        private static bool CanHandOver(Mount m, Actor rider, Kingdom kingdom, double now)
+        {
+            Actor prior = m.Owner, horse = m.Horse;
+            if (!m.Issued || prior == null || prior.army != null || prior.kingdom != kingdom ||
+                !prior.is_profession_citizen || Assignment(prior) != m || !Eligible(prior) ||
+                prior == kingdom.king || prior.isCityLeader() || prior.isFavorite() || horse.isFavorite() ||
+                PlayerControlled(prior) || PlayerControlled(horse)) return false;
+            if (prior.has_attack_target || horse.has_attack_target || prior.is_moving || horse.is_moving ||
+                now - m.ChangedAt < Rules.MountTime || now - m.HitAt < Rules.HurtTime ||
+                now - m.StrikeAt < Rules.StrikeTime || now - m.ImpactAt < Rules.ImpactTime ||
+                m.DrawAt >= 0 || now - m.LooseAt < Rules.LooseTime) return false;
+            return CanMeet(m, prior) && !rider.current_tile.isOnFire() && !rider.current_tile.hasBuilding() &&
+                SafeBeside(rider.current_tile, prior.current_tile) && SafeBeside(rider.current_tile, horse.current_tile) &&
+                (horse.current_position - rider.current_position).sqrMagnitude <= Rules.ReserveReach * Rules.ReserveReach;
         }
 
         private static void IssueHorses()
@@ -310,16 +339,23 @@ namespace CK3TabletopMod
                 // first and stop issuing if many unclaimed mounts already exist.
                 int loose = 0;
                 Mount m = null;
-                float closest = 15f * 15f;
-                foreach (Mount free in Stable)
+                float closest = float.PositiveInfinity;
+                double now = Now;
+                foreach (Mount candidate in Stable)
                 {
-                    if (!free.Issued || free.Owner != null || !free.Alive || free.Horse.isFavorite()) continue;
-                    loose++;
-                    float squared = (free.Horse.current_position - rider.current_position).sqrMagnitude;
-                    if (squared > closest || !Grounded(free.Horse) ||
-                        !rider.current_tile.isSameIsland(free.Horse.current_tile)) continue;
+                    if (!candidate.Issued || !candidate.Alive || candidate.Horse.isFavorite() ||
+                        PlayerControlled(candidate.Horse)) continue;
+                    bool free = candidate.Owner == null;
+                    if (free) loose++;
+                    float squared = (candidate.Horse.current_position - rider.current_position).sqrMagnitude;
+                    if (!Rules.PreferReserve(squared, free, closest, m != null && m.Owner == null)) continue;
+                    if (free)
+                    {
+                        if (!Grounded(candidate.Horse) || !rider.current_tile.isSameIsland(candidate.Horse.current_tile)) continue;
+                    }
+                    else if (!CanHandOver(candidate, rider, kingdom, now)) continue;
                     closest = squared;
-                    m = free;
+                    m = candidate;
                 }
                 if (m == null)
                 {
@@ -328,9 +364,22 @@ namespace CK3TabletopMod
                     m = Spawn(rider.current_tile, true, out unused);
                     if (m == null) continue;
                 }
+                // Measure reach before dismounting. A step to one side must
+                // neither teleport a distant horse nor strand a close one.
+                bool mountNow = CanMeet(m, rider);
+                if (m.Owner != null)
+                {
+                    // Check both parties immediately before releasing the old
+                    // assignment. Leave army membership and horse recovery alone.
+                    if (!army.isAlive() || army.getKingdom() != kingdom || !CanReceive(rider, army, kingdom) ||
+                        !CanHandOver(m, rider, kingdom, Now)) continue;
+                    if (m.Riding) SetMounted(m, false);
+                    if (!mountNow) StandAside(m);
+                    Unbind(m);
+                }
                 Bind(m, rider);
                 // A remount from a nearby battlefield walks to its new rider.
-                if (CanMeet(m, rider)) SetMounted(m, true);
+                if (mountNow) SetMounted(m, true);
                 else m.FollowAt = Now;
                 return;
             }

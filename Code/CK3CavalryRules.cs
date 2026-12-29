@@ -10,6 +10,7 @@ namespace CK3TabletopMod
         internal const float Reach = 3.5f, MaxImpactReach = 3f, LowerAt = 1f, RunUp = 3f, Recovery = 5f;
         internal const float MountTime = .64f, StrikeTime = .40f, ImpactTime = .48f, HurtTime = .36f, FallTime = .72f;
         internal const float DismountReach = 1.5f;
+        internal const float ReserveReach = 15f;
 
         // The rider leaves the saddle after the first pose and lands on the
         // seventh. Ease the combined sprite onto the horse's resting spot.
@@ -177,6 +178,14 @@ namespace CK3TabletopMod
         internal static bool Matches(long horse, long rider, long reservedHorse, long owner)
         {
             return horse > 0 && rider > 0 && horse != rider && reservedHorse == horse && owner == rider;
+        }
+
+        // Prefer a free army horse over an occupied one even when the latter
+        // is closer. Never consider a remote candidate or an invalid position.
+        internal static bool PreferReserve(float squared, bool free, float bestSquared, bool bestFree)
+        {
+            if (!(squared >= 0 && squared <= ReserveReach * ReserveReach)) return false;
+            return free == bestFree ? squared < bestSquared : free;
         }
 
         private static float Step(float dx, float dy, float dt)

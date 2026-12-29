@@ -206,6 +206,11 @@ namespace CK3TabletopMod
             Check.True(!Rules.Matches(710, 8, 710, 7), "A cloned rider cannot take another rider's horse");
             Check.True(!Rules.Matches(710, 710, 710, 710), "An actor cannot mount itself");
             Check.True(!Rules.Matches(0, 7, 0, 7), "Missing save data does not create a mount");
+            Check.True(Rules.PreferReserve(225, true, 1, false), "A free horse at fifteen tiles beats an occupied one");
+            Check.True(!Rules.PreferReserve(1, false, 225, true), "Keep the free horse regardless of scan order");
+            Check.True(Rules.PreferReserve(4, false, 9, false), "Choose the closer retired rider");
+            Check.True(!Rules.PreferReserve(226, true, 1, false), "No remote handover");
+            Check.True(!Rules.PreferReserve(float.NaN, true, float.PositiveInfinity, false), "Ignore invalid reserve position");
 
             Rules.Run run = new Rules.Run();
             run.Travel(1, 0, .2f, .2);
