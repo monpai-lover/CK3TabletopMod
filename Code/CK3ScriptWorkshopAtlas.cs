@@ -11,15 +11,21 @@ namespace CK3TabletopMod
         // Data/Script/Readings.png is shaped text, not a font. Legacy uGUI Text
         // cannot reliably join Arabic letters or place Indic/Khmer vowel signs.
         // Each row stores a whole sentence, then three word groups in spoken order.
-        private const int TraditionalHan = 8;
+        private const int TraditionalHan = CK3LanguageExamples.StyleCount;
         private const int Mongolian = 5;
         private const int LineWidth = 496;
         private const int WordWidth = 176;
         private const int RowHeight = 60;
         private const int VerticalHeight = 188;
-        private const int AtlasWidth = LineWidth + 3 * WordWidth;
-        private const int AtlasHeight = 24 * RowHeight + 3 * VerticalHeight;
-        private static readonly Sprite[] Readings = new Sprite[9 * 3 * 4];
+        // Split the strip after the first tall Mongolian row. Both texture
+        // dimensions stay within 2048 without reducing the size of any glyph.
+        private const int Topics = ScriptEdition.Count;
+        private const int StripWidth = LineWidth + 3 * WordWidth;
+        private const int FirstHeight = Mongolian * Topics * RowHeight + VerticalHeight;
+        private const int SecondHeight = (TraditionalHan - Mongolian) * Topics * RowHeight + (Topics - 1) * VerticalHeight;
+        private const int AtlasWidth = 2 * StripWidth;
+        private const int AtlasHeight = FirstHeight > SecondHeight ? FirstHeight : SecondHeight;
+        private static readonly Sprite[] Readings = new Sprite[(TraditionalHan + 1) * Topics * 4];
         private static Texture2D atlas;
         private static bool missingAtlas;
 
@@ -69,14 +75,20 @@ namespace CK3TabletopMod
         private static Sprite Glyphs(int style, int topic, int word)
         {
             if (!LoadAtlas()) return null;
-            int row = style * 3 + topic;
+            int row = style * Topics + topic;
             int index = row * 4 + word + 1;
             if (Readings[index] == null)
             {
-                int tallRows = Math.Min(3, Math.Max(0, row - Mongolian * 3));
+                int tallRows = Math.Min(Topics, Math.Max(0, row - Mongolian * Topics));
                 int height = style == Mongolian ? VerticalHeight : RowHeight;
-                int y = AtlasHeight - (row * RowHeight + tallRows * (VerticalHeight - RowHeight)) - height;
+                int top = row * RowHeight + tallRows * (VerticalHeight - RowHeight);
                 int x = word == -1 ? 0 : LineWidth + word * WordWidth;
+                if (top >= FirstHeight)
+                {
+                    top -= FirstHeight;
+                    x += StripWidth;
+                }
+                int y = AtlasHeight - top - height;
                 int width = word == -1 ? LineWidth : WordWidth;
                 Readings[index] = Sprite.Create(atlas, new Rect(x, y, width, height),
                     new Vector2(0.5f, 0.5f), 100f, 0, SpriteMeshType.FullRect);

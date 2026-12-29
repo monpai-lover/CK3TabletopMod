@@ -1,6 +1,13 @@
 Readings.png contains rendered sample sentences and words from
 Code/CK3LanguageExamples.cs. No font files are shipped with the mod.
-Tools/bake_script_atlas.py creates the atlas with the following typefaces.
+Each of the five readers has eight language examples and a traditional Han
+variant. Each row holds the full sentence and its three word groups. The two
+columns in the 2048 x 1688 texture contain 180 regions in total.
+
+Run python3 Tools/bake_script_atlas.py to rebuild the atlas. Add --check to
+compare the rendered pixels with the supplied PNG without rewriting it.
+Reproduction requires matching font and rendering library versions.
+The tool uses the following typefaces.
 
 Noto Serif                 Copyright 2015 Google LLC. All Rights Reserved.
 Noto Naskh Arabic          Copyright 2019-2020 Google LLC. All Rights Reserved.

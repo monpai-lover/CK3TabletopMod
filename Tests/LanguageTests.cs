@@ -25,7 +25,8 @@ namespace CK3TabletopMod
         private static void Readings()
         {
             string[] order = { "SVO", "SOV", "SVO", "VSO", "SOV", "SOV", "SOV", "SVO" };
-            string[] translation = { "国王守护城池", "商人运送谷物", "使者携来书信" };
+            string[] translation = { "国王守护城池", "商人运送谷物", "使者携来书信", "僧人分发食物", "骑兵追赶敌人" };
+            Check.Equal(translation.Length, CK3LanguageExamples.TopicCount, "All five subjects appear in a lesson");
             var distinct = new HashSet<string>();
             var annotations = new HashSet<string>();
             for (int style = 0; style < order.Length; ++style)
@@ -39,6 +40,10 @@ namespace CK3TabletopMod
                     Check.True(distinct.Add(sentence.Text) && sentence.Roman.Length > 0 &&
                         sentence.Text == string.Join(style == 0 || style == 4 || style == 7 ? "" : " ", sentence.Words),
                         "Every example has a distinct reading in its own orthography");
+                    Check.True(sentence.Roman == string.Join(" ", sentence.Readings) &&
+                        !Array.Exists(sentence.Readings, string.IsNullOrWhiteSpace) &&
+                        !Array.Exists(sentence.Roman.ToCharArray(), ch => ch < ' ' || ch > '~'),
+                        "All three word groups have a basic Latin transcription for the text fallback");
                     string chinese = "";
                     foreach (char role in "SVO") chinese += sentence.Glosses[sentence.Order.IndexOf(role)];
                     Check.True(translation[topic] == chinese && sentence.Translation == chinese,
@@ -46,24 +51,33 @@ namespace CK3TabletopMod
                 }
             }
             Check.Equal("国王守护城池", CK3LanguageExamples.Get(-1, 99).Text, "Invalid selection falls back safely");
+            Check.True(CK3LanguageExamples.Get(5, 4).Words[1].Contains("\u202f") &&
+                CK3LanguageExamples.Get(5, 4).Words[2].Contains("\u180e"), "Mongolian suffix and final vowel keep their joining controls");
+            Check.True(CK3LanguageExamples.Get(3, 3).Words[0].Contains("\u0651") &&
+                CK3LanguageExamples.Get(3, 4).Words[2].Contains("\u0651"), "Double consonants retain their Arabic shadda marks");
         }
 
         private static void Examinations()
         {
             for (int style = 0; style < CK3LanguageExamples.StyleCount; ++style)
             {
-                var phrase = CK3LanguageExamples.Get(style, 0);
-                var syntax = CK3LanguageExamples.Ask(style, 3, 6, 0);
-                Check.True(syntax.Prompt.Contains(phrase.Readings[0]) &&
-                    syntax.Choices[syntax.Answer] == CK3LanguageExamples.Role(phrase.Order[0]),
-                    "Syntax quiz uses the source-language role");
-                var order = CK3LanguageExamples.Ask(style, 3, 6, 1);
-                Check.Equal(string.Join(" · ", phrase.Glosses), order.Choices[order.Answer],
-                    "Translating the word order uses this construction");
-                var vocabulary = CK3LanguageExamples.Ask(style, 3, 6, 2);
-                Check.True(vocabulary.Prompt.Contains(phrase.Glosses[0]) &&
-                    vocabulary.Choices[vocabulary.Answer] == phrase.Readings[0],
-                    "Vocabulary quiz uses the source-language reading");
+                for (int topic = 0; topic < CK3LanguageExamples.TopicCount; ++topic)
+                {
+                    var phrase = CK3LanguageExamples.Get(style, topic);
+                    int year = 3 * topic;
+                    var syntax = CK3LanguageExamples.Ask(style, 3, 6, year);
+                    var order = CK3LanguageExamples.Ask(style, 3, 6, year + 1);
+                    var vocabulary = CK3LanguageExamples.Ask(style, 3, 6, year + 2);
+                    int word = vocabulary.Answer;
+                    Check.True(syntax.Prompt.Contains(phrase.Readings[word]) &&
+                        syntax.Choices[syntax.Answer] == CK3LanguageExamples.Role(phrase.Order[word]),
+                        "Syntax quiz uses the source-language role");
+                    Check.Equal(string.Join(" · ", phrase.Glosses), order.Choices[order.Answer],
+                        "Translating the word order uses this construction");
+                    Check.True(vocabulary.Prompt.Contains(phrase.Glosses[word]) &&
+                        vocabulary.Choices[word] == phrase.Readings[word] && new HashSet<string>(vocabulary.Choices).Count == 3,
+                        "Vocabulary quiz uses the source-language reading and three distinct choices");
+                }
             }
             var a = CK3LanguageExamples.Ask(5, long.MaxValue, long.MaxValue - 7, int.MaxValue);
             var b = CK3LanguageExamples.Ask(5, long.MaxValue, long.MaxValue - 7, int.MaxValue);
@@ -97,7 +111,9 @@ namespace CK3TabletopMod
         {
             Check.Equal(8, Ledger.Rate(-5, -7, 0, 3, false, -1), "Distant unfamiliar syntax");
             Check.Equal(10, Ledger.Rate(0, 0, 0, 2, false, 0), "Same word order across traditions");
-            Check.Equal(27, Ledger.Rate(int.MaxValue, int.MaxValue, 1, 1, true, 7), "Bounded aptitude, city and reader bonuses");
+            Check.Equal(29, Ledger.Rate(int.MaxValue, int.MaxValue, 1, 1, true, 7), "Bounded aptitude, city and reader bonuses");
+            for (int editions = 0; editions <= CK3LanguageExamples.TopicCount; ++editions)
+                Check.Equal(8 + editions, Ledger.Rate(0, 0, 0, 1, false, editions), "Each published title aids study exactly once");
             string reason;
             var ledger = new Ledger();
             Check.True(!ledger.Begin(1, 11, 2, 11, 10, false, false, out reason), "Not a foreign language");

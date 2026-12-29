@@ -10,6 +10,7 @@ namespace CK3TabletopMod
     internal sealed class ScriptEdition
     {
         internal const int Count = CK3LanguageExamples.TopicCount;
+        private const int OriginalCount = 3;
         internal const int ProofPoints = 25;
         internal const int PatronPoints = 30;
         internal const int LiteracyPerBook = 3;
@@ -156,30 +157,46 @@ namespace CK3TabletopMod
 
         internal string Save()
         {
-            return string.Format(CultureInfo.InvariantCulture, "{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}",
-                LanguageId, Active, progress[0], progress[1], progress[2], proofs, lastYear, patronYear);
+            // Keep the original row until an additional title has been started.
+            // Its work can still be zero on opening day, so check Active too.
+            int count = Active >= OriginalCount ? Count : OriginalCount;
+            for (int i = OriginalCount; i < Count; ++i)
+                if (progress[i] != 0) count = Count;
+
+            var format = CultureInfo.InvariantCulture;
+            var fields = new string[count + 5];
+            fields[0] = LanguageId.ToString(format);
+            fields[1] = Active.ToString(format);
+            for (int i = 0; i < count; ++i) fields[2 + i] = progress[i].ToString(format);
+            fields[count + 2] = proofs.ToString(format);
+            fields[count + 3] = lastYear.ToString(format);
+            fields[count + 4] = patronYear.ToString(format);
+            return string.Join("|", fields);
         }
 
         internal static ScriptEdition Read(string row, int year)
         {
             if (string.IsNullOrEmpty(row) || row.Length > 96) return null;
             string[] fields = row.Split('|');
+            // Both formats end in proof mask, last production year and grant year.
+            int count = fields.Length - 5;
             long id;
-            if (fields.Length != 8 || !long.TryParse(fields[0], NumberStyles.None,
+            if ((count != OriginalCount && count != Count) || !long.TryParse(fields[0], NumberStyles.None,
                 CultureInfo.InvariantCulture, out id) || id <= 0) return null;
 
-            int[] n = new int[8];
+            int[] n = new int[fields.Length];
             for (int i = 1; i < n.Length; i++)
                 if (!int.TryParse(fields[i], NumberStyles.AllowLeadingSign,
                     CultureInfo.InvariantCulture, out n[i])) return null;
-            if (n[1] < -1 || n[1] >= Count || n[5] < 0 || n[5] >= (1 << Count) ||
-                n[6] < 0 || n[6] > year || n[7] < -1 || n[7] > year) return null;
+            int mask = n[count + 2], production = n[count + 3], grant = n[count + 4];
+            if (n[1] < -1 || n[1] >= count || mask < 0 || mask >= (1 << count) ||
+                production < 0 || production > year || grant < -1 || grant > year) return null;
 
             ScriptEdition result = new ScriptEdition(id)
             {
-                Active = n[1], proofs = n[5], lastYear = n[6], patronYear = n[7]
+                Active = n[1], proofs = mask, lastYear = production, patronYear = grant
             };
-            for (int i = 0; i < Count; i++)
+            for (int i = 0; i < count; i++)
             {
                 int value = n[2 + i];
                 if (value < 0 || value > 100 || (i == result.Active && value == 100) ||

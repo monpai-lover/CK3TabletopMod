@@ -19,34 +19,50 @@ namespace CK3TabletopMod
             new[] { "「國」简作「国」，外围的方框都保留下来。", "「護」简作「护」，左边的言旁也简化了。", "城有土旁，池有水旁。二字在此合指城邑。" },
             new[] { "「商」下有一口，「人」只用一撇一捺。", "「運」与「送」都有走之旁，字形点出移动。", "「穀」简作「谷」。「物」左边是牛旁。" },
             new[] { "「使」从人。「者」把动作引向做事的人。", "「攜」简作「携」，手旁仍在；「來」简作「来」。", "「書」简作「书」。「信」由人旁和言构成。" },
+            new[] { "「僧」左边是单人旁，右边是「曾」。", "「分」下有刀。分发的「发」原写「發」，与头发的「髮」有别。", "「食」上方像人字。「物」也出现在《行商簿》的「穀物」里。" },
+            new[] { "「騎」简作「骑」，右边的「奇」在两种写法中都保留下来。", "「追」有走之旁，「趕」有走字旁，都与行走有关。", "「敵」简作「敌」，右边仍是反文旁。" },
 
             new[] { "句首用大写 R，末尾的 x 合写 k 与 s 两个音。", "起首的 u 是元音字母；末尾的 m 贴着 e。", "两个 d 的竖笔都向上伸，留意它与 b 的朝向。" },
             new[] { "大写 M 有两道斜笔，在中间相接。", "本词有两处 um；可把它们认作重复的字串。", "开头的 v 下尖，末尾的 t 有一道短横。" },
             new[] { "大写 N 以一斜连两竖，词中另有小写 n。", "中央两枚 t 连写，抄录时别漏掉一枚。", "a 后有两个 f。重写辅音字母有辨音作用。" },
+            new[] { "先找中央的 ch。c 像开口的圆，h 有向上的长竖。", "中间的 b 有一竖，圆肚向右，与 d 的方向相反。", "数一数上方的点。三个 i 分散在词首、词中和词尾附近。" },
+            new[] { "q 的竖笔落到基线下，紧随它的是 u。", "词尾的 em 也出现在《城防榜》的 urbem 里。", "中间也有 qu。和本句的 Eques 对照，找出同样的两枚字母。" },
 
             new[] { "末尾的软音符号不单独发音，标示前面的辅音软化。", "转写里的 shch 在原文中只占一个字母，右下带尾。", "两个圆圈都是元音字母，字形相同，重音位置会影响读音。" },
             new[] { "末尾字母右下有小尾，读作 ts。", "第三个字母上有两点，转写为 yo。", "开头形似数字 3 的字母读作 z。" },
             new[] { "开头像门框的字母读作 p，两个圆圈都是 o。", "第二个字母形似拉丁小写 p，在此读作 r。", "转写中的撇号对应软音符号，原文占一个字位。" },
+            new[] { "末尾两笔交叉，看起来像拉丁字母 x，转写为 kh。", "倒数第二个字母有两点，转写为 yo。", "开头一个字母转写为 ye。末尾的字母形似 y，读作 u。" },
+            new[] { "起首字母有上下两个圆肚，形似大写 B，转写为 v。", "第 3、6、9 个字母形状相同，都转写为 e。", "倒数第二个字母像直角，转写为 g。它两旁各有一个 a。" },
 
             new[] { "从右边起，首字母下有两点；中间的辅音由连笔串起。", "右起前两个字母是定冠词，短元音通常省写。", "最左一枚是词尾的圆形字母，上有两点。" },
             new[] { "首字母下两点，次字母上一点，点位帮助区分相近字形。", "长元音用字母写出，短元音从读法中补足。", "词中和词尾各有一枚下方单点的 b，连写形不同。" },
             new[] { "右起首字母下有两点，最左一枚下有一点。", "起首定冠词的 l 在读法中随 r 同化，写法仍保留。", "最末的圆形字母上有两点，与上一笔相连。" },
+            new[] { "右起第三个字母上方有叠音符号，转写中用 zz 表示。", "左端字母下面有一点，读作 b。", "词首和词尾附近各有一条长竖。短元音没有逐个写出。" },
+            new[] { "最右一枚下有两点，紧接的一枚有向上伸出的长竖。", "右起第三个字母上有一点，最左端的 s 有连续的齿形。", "左端的叠音符号写在字母上方，转写中以 ww 收尾。" },
 
             new[] { "汉字「王」后接假名。假名右上的两点是浊音符。", "「城」写词义，后面的假名标明它是动作的对象。", "「守」是汉字，圆转的收笔是送假名 ru。" },
             new[] { "两个汉字组成名词，再接一枚带浊音符的假名。", "「穀物」保留繁复的穀字，后接读作 o 的助词。", "末尾假名右上有两点，把 fu 变成 bu。" },
-            new[] { "「使者」之后的假名标出发信的人。", "「手紙」两个汉字连用，整词在这里指信件。", "一枚汉字之后连写两枚假名，读作 ke、ru。" },
+            new[] { "「使者」之后的假名标出送信人是主语。", "「手紙」两个汉字连用，整词在这里指信件。", "一枚汉字之后连写两枚假名，读作 ke、ru。" },
+            new[] { "汉字「僧」后面的假名带浊点，读作 ga。", "两枚汉字之间的假名右上有两点，把 he 变成 be。", "「配」左边是酉，后面另接读作 ru 的假名。" },
+            new[] { "「騎」左边的马旁保留繁体，后接「兵」与助词。", "「敵」后跟一枚假名，读作 o。", "「追」后面的一枚假名读 u，与前面的 o 相接。" },
 
             new[] { "从顶端向下读。相同元音接在不同字母后，连笔也随之变化。", "词尾与宾格后缀之间留有窄缝，两段仍属一词。", "沿竖脊找字母，最下的尾笔与词干略分离。" },
             new[] { "这枚长词从左列起笔，一列到底再移向右列。", "上部的齿形沿竖脊相接，末尾元音另起一笔。", "中间的小齿有重复，注意辨认最下的收笔。" },
             new[] { "左列最短。开头和末尾的字母各用其位置上的形态。", "竖脊两侧的齿与圈都是字形的一部分。", "读到右列底端，最后的元音与词干分写。" },
+            new[] { "这一列较短。末尾单独写出的元音在转写里用 -a 标出。", "沿竖脊看两个圆圈。它们分别对应转写中的 o 和 u。", "留意竖脊旁并排的两个点，以及最下方单独写出的尾笔。" },
+            new[] { "中间的空隙把 morin 和 cherig 分开。两词同列，合指骑兵。", "末尾单独的一小段是宾格后缀 -i，仍归入这一词组。", "转写中 ge 重复两次。沿竖脊从上往下找相邻的两处弯笔。" },
 
             new[] { "字母上方的横线贯通全词，两个长 a 都用右侧附标表示。", "最上方的点表示鼻音，别把它误作纸上墨渍。", "中间的辅音组成合写字；短 i 的符号写在辅音左边。" },
             new[] { "开头两个辅音合写，末字的长 i 符号沿右边上挑。", "中段是辅音合写，顶部小点表示鼻音。", "末音节读 ti，短 i 的附标在辅音左侧。" },
             new[] { "第一字下有长 u 的附标，末尾两点表示送气尾音。", "末字下面的斜笔取消固有元音，故读 m 收尾。", "最前面是独立的长元音字母，后面还有元音附标。" },
+            new[] { "右端竖排两点，表示送气尾音。短 u 的附标写在合写字下方。", "横线上的一点表示鼻音。下方的 d 和 y 连成合写字。", "开头的 vi 与末尾的 ti 都把短 i 的附标写在辅音左边。" },
+            new[] { "中间的 sh 和 v 合写。右端的长 i 附标向左弯过顶线。", "末尾 m 下方的短斜笔表示这里不再另读一个元音。", "开头是独立的 a，接着的 nu 把短 u 写在辅音下方。" },
 
             new[] { "起首的元音符号先写在左边，读时与后面的辅音合在一起。", "元音符号与辅音并排书写，两处长元音的形状相同。", "主字下方还藏着辅音的脚形，二者合成辅音丛。" },
             new[] { "辅音下接脚形，围绕主字的笔画合起来构成音节。", "上方的小记号是依附在辅音上的元音。", "下方的辅音脚形与主字构成词首的 sr。" },
-            new[] { "第一枚辅音下面带着元音附标。", "首音节上方有鼻音记号；中间不逐词留空。", "辅音脚形写在主字下方，不能另当一个音节读。" }
+            new[] { "第一枚辅音下面带着元音附标。", "首音节上方有鼻音记号；中间不逐词留空。", "辅音脚形写在主字下方，不能另当一个音节读。" },
+            new[] { "第一组辅音带有 r 的脚形，在主字左下绕出一道弯。", "元音符号写在第一个辅音左边，读时却在辅音之后。", "两个长 a 都用相似的右侧附标写出。" },
+            new[] { "末尾竖排的两点属于 seh 这个音节，不能当成句末标点。", "前半词的元音写在辅音左侧，后半词的长 a 写在右侧。", "中间辅音下接 r 的脚形，长 u 的元音附标也在字下方。" }
         };
 
         // The bookmark, current gloss and exercise are view state. Credits for
@@ -160,6 +176,7 @@ namespace CK3TabletopMod
             if (!view.CanEdit || press == null || !press.CanProof(selectedTopic)) proofing = false;
             for (int i = 0; i < Titles.Length; i++)
             {
+                if (i > 0 && i % 3 == 0) titles = Native.CreateHRow(parent, 3f);
                 int topic = i;
                 int percent = press != null ? press.Progress(topic) : 0;
                 string state = percent == 100 ? "已印" : press != null && press.Active == topic
@@ -225,7 +242,7 @@ namespace CK3TabletopMod
             }
             else
             {
-                PaperText(paper, "「" + phrase.Glosses[selectedWord] + "」  " + Marginalia[style * 3 + topic][selectedWord],
+                PaperText(paper, "「" + phrase.Glosses[selectedWord] + "」  " + Marginalia[style * ScriptEdition.Count + topic][selectedWord],
                     Theme.ColBookInkBody);
                 if (style != rec.NamingStyle)
                 {
@@ -244,11 +261,13 @@ namespace CK3TabletopMod
             }
         }
 
-        // Long Latin/Cyrillic words have a lower x-height in the fixed atlas
-        // cells. Keep fine strokes legible even in the borrowed-script row.
+        // Tall Khmer vowel marks and long Latin/Cyrillic words shrink the
+        // main letter forms in a fixed cell. Give them more room on the page.
         private static float WordHeight(int style)
         {
-            return style == Mongolian ? 54f : style == 1 || style == 2 ? 22f : 18f;
+            if (style == Mongolian) return 54f;
+            if (style == 7) return 24f;
+            return style == 1 || style == 2 ? 22f : 18f;
         }
 
         private static void WordBlock(Transform row, ScriptEdition press,
@@ -336,10 +355,10 @@ namespace CK3TabletopMod
                 else Page.Body(row, "此册已校勘，等待刊行。", Page.Script);
             }
 
-            Page.Body(orders, (printed ? "现有效果  ·  " : "刊行后  ·  ") + Benefits[topic] +
-                "，识字率 +" + ScriptEdition.LiteracyPerBook + "%，学此语每年 +1。", Page.Script);
+            Page.Body(orders, (printed ? "现有效果" : "刊行后") + "  ·  识字率 +" +
+                ScriptEdition.LiteracyPerBook + " 个百分点，学此语每年 +1 点。\n官语效果  ·  " + Benefits[topic] + "。", Page.Script);
             Page.Body(orders, "本语识字率 " + rec.LiteracyPct + "%（上限 98%） ·  已刊 " + (press != null ? press.PublishedCount : 0) +
-                "/3 册。换字保留稿件和刊本。", Theme.ColMuted);
+                "/" + ScriptEdition.Count + " 册。换字保留稿件和刊本。", Theme.ColMuted);
         }
 
         private static Text PaperText(Transform parent, string value, Color ink, int size = 8)

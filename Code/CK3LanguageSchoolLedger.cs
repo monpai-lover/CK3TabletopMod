@@ -48,7 +48,8 @@ namespace CK3TabletopMod
         internal static int Rate(int intellect, int diplomacy, int nativeStyle, int targetStyle, bool sameCity, int editions)
         {
             return 8 + Math.Min(5, Math.Max(0, intellect / 4)) + Math.Min(5, Math.Max(0, diplomacy / 4))
-                + SyntaxBonus(nativeStyle, targetStyle) + (sameCity ? 2 : 0) + Math.Min(3, Math.Max(0, editions));
+                + SyntaxBonus(nativeStyle, targetStyle) + (sameCity ? 2 : 0)
+                + Math.Min(CK3LanguageExamples.TopicCount, Math.Max(0, editions));
         }
 
         // A tutor who knows the pupil's language can explain a difficult

@@ -1286,6 +1286,11 @@ namespace CK3TabletopMod
             foreach (long id in _rmHoldsScratch) Postings.Remove(id);
         }
 
+        internal static int ReliefWheat(Kingdom k)
+        {
+            return k != null && CK3ScriptWorkshop.HasEdition(k.getLanguage(), 3) ? 12 : 8;
+        }
+
         public static bool TryHoldSpringCourt(Kingdom k, int ministryChoice, out string msg)
         {
             if (!CanRule(k) || (uint)ministryChoice > 2) { msg = "当前不能代该国议政。"; return false; }
@@ -1301,6 +1306,7 @@ namespace CK3TabletopMod
                 if (ministryChoice == 0)
                 {
                     int served = 0, eased = 0, grain = 0;
+                    int wheat = ReliefWheat(k);
                     if (k.cities != null)
                     {
                         foreach (City city in k.cities)
@@ -1309,7 +1315,7 @@ namespace CK3TabletopMod
                             int unrest = EaseUnrest(city, 10);
                             // The native call returns the stockpile balance, not the amount added.
                             int before = city.getResourcesAmount("wheat");
-                            city.addResourcesToRandomStockpile("wheat", 8);
+                            city.addResourcesToRandomStockpile("wheat", wheat);
                             int received = Math.Max(0, city.getResourcesAmount("wheat") - before);
                             if (unrest == 0 && received == 0) continue;
                             served++;
@@ -1530,7 +1536,7 @@ namespace CK3TabletopMod
             return false;
         }
 
-        private static int RecruitLocal(Kingdom k, City city, int limit)
+        internal static int RecruitLocal(Kingdom k, City city, int limit)
         {
             if (!LiveCity(k, city) || city.status == null || city.units == null || CK3WarSystem.IsCityOccupied(city)) return 0;
             int raised = 0;

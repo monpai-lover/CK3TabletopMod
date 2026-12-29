@@ -5,7 +5,7 @@ using System.Text;
 namespace CK3TabletopMod
 {
     /// <summary>
-    /// Three civic readers, one set of woodblocks in progress per language.
+    /// Five civic readers, one set of woodblocks in progress per language.
     /// The save contains only numeric IDs, work counters and years. Reading
     /// a sample never starts a project or allocates a row in the save.
     /// </summary>
@@ -13,8 +13,13 @@ namespace CK3TabletopMod
     {
         private const string SaveKey = "ck3_script_workshop_v1";
         private const int Capacity = 512;
-        private static readonly string[] Titles = { "城防榜", "行商簿", "驿传书" };
-        private static readonly string[] Benefits = { "城邑动荡 -1", "税收 +2%", "异语外交好感 +2" };
+        private static readonly string[] Titles = { "城防榜", "行商簿", "驿传书", "赈济簿", "骑战令" };
+        private static readonly string[] Benefits =
+        {
+            "城邑动荡 -1", "税收 +2%", "异语外交好感 +2",
+            "户部赈济时每座未失守城补麦上限从 8 份增至 12 份",
+            "满 8 人的军队各增 1 个自动配马名额，仍受世界总量限制"
+        };
         private static readonly Dictionary<long, ScriptEdition> Presses = new Dictionary<long, ScriptEdition>();
         private static readonly Dictionary<string, int> EditionsByScript = new Dictionary<string, int>(StringComparer.Ordinal);
         private static readonly List<long> Extinct = new List<long>();
@@ -171,7 +176,7 @@ namespace CK3TabletopMod
                 return false;
             }
             order.Topic = order.Press != null ? order.Press.SponsorTopic : 0;
-            if (order.Topic < 0) { reason = "本语三册均已刊行。"; return false; }
+            if (order.Topic < 0) { reason = "本语 " + ScriptEdition.Count + " 册均已刊行。"; return false; }
             if (order.Press != null && !order.Press.CanSponsor(Date.getCurrentYear()))
             {
                 reason = "本语刊坊今年已受资助。";
@@ -281,8 +286,8 @@ namespace CK3TabletopMod
         {
             int progress = press.Progress(topic);
             if (progress < 100) return "《" + Titles[topic] + "》已刊刻 " + progress + "%。";
-            string news = "《" + Titles[topic] + "》刊行。识字率加成 +" + ScriptEdition.LiteracyPerBook +
-                "%，" + Benefits[topic] + "。";
+            string news = "《" + Titles[topic] + "》刊行。本语识字率加成 +" + ScriptEdition.LiteracyPerBook +
+                " 个百分点。官语效果  ·  " + Benefits[topic] + "。";
             WanguoLanguageRecord rec = CK3WanguoMetaSystem.GetOrCreateLanguage(language);
             if (rec != null)
             {

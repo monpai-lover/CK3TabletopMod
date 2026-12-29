@@ -304,6 +304,7 @@ namespace CK3TabletopMod
             RectTransform examples = Native.CreateHRow(box, 3f);
             for (int i = 0; i < CK3LanguageExamples.TopicCount; ++i)
             {
+                if (i > 0 && i % 3 == 0) examples = Native.CreateHRow(box, 3f);
                 int index = i;
                 Ui.Choice(examples, CK3LanguageExamples.Get(0, i).Translation, Ui.Language,
                     view.Bind(() => topic = index), topic == i);
@@ -546,7 +547,7 @@ namespace CK3TabletopMod
                     rows.Add(row);
             }
             RectTransform panel = Ui.Panel(parent, Ui.Language, "同乡名册   /   " + rows.Count + " 门课",
-                "60% 可任通事，100% 精通。两国公用语不同且一方拥有相应通事时，外交好感 +3 或 +6，取最高值。");
+                "熟练度 60% 可任通事，100% 精通。两国官语不同时，通事使好感 +3 或 +6，取最高值。");
             if (rows.Count == 0) return;
             int pages = (rows.Count + PageSize - 1) / PageSize;
             registerPage = Math.Min(registerPage, pages - 1);

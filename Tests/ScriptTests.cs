@@ -13,7 +13,7 @@ namespace CK3TabletopMod
             Check.Equal(34, ScriptEdition.AnnualPoints(int.MaxValue, int.MaxValue, true), "Printing speed is bounded");
 
             ScriptEdition press = new ScriptEdition(long.MaxValue);
-            Check.True(!press.Begin(-1, 10) && !press.Begin(3, 10), "Cannot start unlisted titles");
+            Check.True(!press.Begin(-1, 10) && !press.Begin(ScriptEdition.Count, 10), "Cannot start unlisted titles");
             Check.True(!press.Advance(10, 10), "Reading a title does not start printing");
             Check.True(press.Begin(2, 10), "Player commissions the third title first");
             Check.True(!press.Advance(10, 10), "No free work on opening day");
@@ -49,13 +49,16 @@ namespace CK3TabletopMod
             Check.True(saved.Sponsor(14, out topic), "Idle court commissions first unfinished work");
             Check.Equal(0, topic, "Idle order starts with the defense reader");
             Check.Equal(42, saved.Progress(0), "Resumed with previous work intact");
-            Check.True(saved.Advance(16, 30) && saved.Begin(1, 16), "Final title available");
+            Check.True(saved.Advance(16, 30) && saved.Begin(1, 16), "Merchant's book available");
+            Check.True(saved.Advance(17, 100) && saved.Begin(3, 17), "Relief register available");
+            Check.True(saved.Advance(18, 100) && saved.Begin(4, 18), "Cavalry orders available");
             Check.True(saved.Advance(int.MaxValue, int.MaxValue), "Long time jumps do not overflow");
-            Check.Equal(7, saved.PublishedMask, "All editions now lendable");
-            Check.Equal(9, saved.PublishedCount * ScriptEdition.LiteracyPerBook, "All literacy bonuses earned");
-            Check.True(!saved.CanSponsor(17), "Completed library receives no more grants");
+            Check.Equal(31, saved.PublishedMask, "All five editions now lendable");
+            Check.Equal(15, saved.PublishedCount * ScriptEdition.LiteracyPerBook, "All literacy bonuses earned");
+            Check.True(!saved.CanSponsor(int.MaxValue), "Completed library receives no more grants");
             Check.Equal(-1, saved.SponsorTopic, "No completed title is quoted");
             PausedManuscripts();
+            AdditionalTitles();
 
             Check.Equal(0, ScriptEdition.WordAt(3, 0, 2, false), "Arabic starts at the right edge");
             Check.Equal(0, ScriptEdition.WordAt(5, 0, 0, false), "Mongolian columns start at the left edge");
@@ -84,7 +87,10 @@ namespace CK3TabletopMod
 
             foreach (string bad in new[] { null, "", "bad|line", "-1|0|0|0|0|0|5|-1", "1|3|0|0|0|0|5|-1",
                 "1|0|100|0|0|0|5|-1", "1|1|-1|0|0|0|5|-1", "1|2|0|101|0|0|5|-1", "1|2|0|0|0|8|5|-1",
-                "1|0|0|0|0|0|999|-1", "1|0|0|0|0|0|5|999", "1|0|25|24|0|3|5|-1" })
+                "1|0|0|0|0|0|999|-1", "1|0|0|0|0|0|5|999", "1|0|25|24|0|3|5|-1",
+                "1|4|0|0|0|0|5|-1", "1|0|0|0|0|0|0|5|-1", "1|5|0|0|0|0|0|0|5|-1",
+                "1|3|0|0|0|100|0|0|5|-1", "1|4|0|0|0|0|101|0|5|-1", "1|4|0|0|0|0|0|32|5|-1",
+                "1|3|0|0|0|24|0|8|5|-1", "1|4|0|0|0|0|0|0|6|-1", "1|4|0|0|0|0|0|0|5|6" })
                 Check.True(ScriptEdition.Read(bad, 5) == null, "Bad work order rejected: " + bad);
         }
 
@@ -120,11 +126,43 @@ namespace CK3TabletopMod
             Check.Equal(25, press.Progress(0), "First paused manuscript unchanged");
             Check.Equal(55, press.Progress(2), "Third paused manuscript unchanged");
             press = ScriptEdition.Read(press.Save(), 41);
-            for (int i = 0; i < ScriptEdition.Count; i++)
+            for (int i = 0; i < 3; i++)
             {
                 Check.True(press.Begin(i, 41) && !press.CanProof(i), "Each proof remains claimed after reload");
                 Check.True(!press.CanSponsor(41) && !press.Advance(41, 10), "No duplicated year after resuming");
             }
+        }
+
+        private static void AdditionalTitles()
+        {
+            const string original = "9223372036854775807|-1|100|100|100|7|42|42";
+            ScriptEdition press = ScriptEdition.Read(original, 42);
+            Check.True(press != null && press.Save() == original, "Unchanged legacy library keeps its original row");
+            Check.Equal(7, press.PublishedMask, "Legacy editions do not unlock the new military or relief benefits");
+            Check.Equal(3, press.SponsorTopic, "The next court order offers the relief register");
+            Check.True(!press.CanSponsor(42), "An old donation is still counted in the current year");
+            Check.True(press.Begin(4, 42), "A reader can start the fifth book first");
+            string opened = press.Save();
+            Check.Equal("9223372036854775807|4|100|100|100|0|0|7|42|42", opened,
+                "An active new title is saved even before the first point");
+            press = ScriptEdition.Read(opened, 42);
+            Check.True(press.Active == 4 && press.Proof(4, press.MissingWord(4)), "Fifth title has an independent proof");
+            Check.True(press.Begin(3, 42) && press.Proof(3, press.MissingWord(3)), "Fourth title has its own proof");
+            int topic;
+            Check.True(press.Sponsor(43, out topic) && topic == 3, "Court assists the new active manuscript");
+            string saved = press.Save();
+            Check.Equal("9223372036854775807|3|100|100|100|55|25|31|42|43", saved,
+                "Expanded proof mask and annual counters stay separate");
+            press = ScriptEdition.Read(saved, 43);
+            Check.True(!press.CanProof(3) && !press.CanSponsor(43), "Fourth manuscript retains proof and grant");
+            Check.True(press.Advance(43, 10) && press.Progress(3) == 65, "Pending annual work still applies");
+            Check.True(press.Begin(4, 43) && !press.CanProof(4) && press.Progress(4) == 25, "Fifth manuscript resumes");
+            Check.True(press.Advance(46, 30) && press.PublishedMask == 23, "Only the new cavalry benefit activates");
+            press = ScriptEdition.Read(press.Save(), 46);
+            Check.True(press.Sponsor(46, out topic) && topic == 3 && press.Progress(3) == 95,
+                "An idle court finds the last unfinished title after reload");
+            Check.True(press.Advance(47, 10) && press.PublishedMask == 31 && !press.CanSponsor(48),
+                "Fifth publication completes the library");
         }
     }
 }

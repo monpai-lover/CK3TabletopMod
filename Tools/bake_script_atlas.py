@@ -24,14 +24,20 @@ FONTS = [
 ]
 # Matches CK3ScriptWorkshop.Inscription. Leave 2px gutters to avoid bleeding.
 FULL, WORD, ROW, COLUMN = 496, 176, 60, 188
+TOPICS = int(re.search(r"const int TopicCount = (\d+);", SOURCE.read_text("utf-8"))[1])
+STRIP_WIDTH = FULL + 3 * WORD
+STRIP_HEIGHT = TOPICS * (TRADITIONAL * ROW + COLUMN)
+SPLIT = MONGOLIAN * TOPICS * ROW + COLUMN
 
 
 def load_examples():
     rows = re.findall(r'new Phrase\("([^"]+)", "([^"]+)", "([^"]+)",', SOURCE.read_text("utf-8"))
-    if len(rows) != 24:
-        raise ValueError("Expected 24 groups of words from CK3LanguageExamples")
-    table = str.maketrans("国护运谷携来书", "國護運穀攜來書")
-    return rows + [tuple(s.translate(table) for s in words) for words in rows[:3]]
+    if len(rows) != TRADITIONAL * TOPICS:
+        raise ValueError(f"Expected {TRADITIONAL * TOPICS} groups of words from CK3LanguageExamples")
+    # These substitutions are specific to the transcribed phrases, e.g.
+    # 发 in 分发 is 發 and 谷 in 谷物 is 穀.
+    table = str.maketrans("国护运谷携来书发骑赶敌", "國護運穀攜來書發騎趕敵")
+    return rows + [tuple(s.translate(table) for s in words) for words in rows[:TOPICS]]
 
 
 def render(font_path, index, text, width, height, rtl=False, max_size=56):
@@ -55,7 +61,7 @@ def bake(font_root):
     if not features.check("raqm"):
         raise RuntimeError("Pillow requires libraqm for correct shaping")
     rows = load_examples()
-    alpha = Image.new("L", (FULL + 3 * WORD, 24 * ROW + 3 * COLUMN))
+    alpha = Image.new("L", (STRIP_WIDTH, STRIP_HEIGHT))
     y = 0
     for style, (name, index) in enumerate(FONTS):
         filename = f"Noto{name}-Regular." + ("ttc" if name == "SerifCJK" else "ttf")
@@ -64,7 +70,7 @@ def bake(font_root):
             raise FileNotFoundError(filename)
         with TTFont(font_path, fontNumber=index) as font:
             cmap = font.getBestCmap()
-        for words in rows[style * 3:style * 3 + 3]:
+        for words in rows[style * TOPICS:(style + 1) * TOPICS]:
             if any(ord(c) not in cmap and c not in "\u180e\u202f" for c in "".join(words)):
                 raise ValueError(f"Missing glyphs for {words} in {font_path}")
             if style == MONGOLIAN:
@@ -87,16 +93,29 @@ def bake(font_root):
                 center(alpha, mask, 0 if i == 0 else FULL + (i - 1) * WORD, y, width, ROW)
             y += ROW
     assert y == alpha.height
-    texture = Image.new("RGBA", alpha.size, "white")
-    texture.putalpha(alpha)
+    # Two side-by-side strips keep even the five vertical samples at their
+    # full original resolution on devices with a 2048px texture limit.
+    pages = Image.new("L", (2 * STRIP_WIDTH, max(SPLIT, STRIP_HEIGHT - SPLIT)))
+    if max(pages.size) > 2048:
+        raise ValueError("Repack the atlas before adding more readers")
+    pages.paste(alpha.crop((0, 0, STRIP_WIDTH, SPLIT)), (0, 0))
+    pages.paste(alpha.crop((0, SPLIT, STRIP_WIDTH, STRIP_HEIGHT)), (STRIP_WIDTH, 0))
+    texture = Image.new("RGBA", pages.size, "white")
+    texture.putalpha(pages)
     return texture
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--font-root", type=Path, default=Path("/usr/share/fonts"))
+    parser.add_argument("--check", action="store_true", help="Verify the shipped pixels without rewriting the PNG")
     args = parser.parse_args()
     result = bake(args.font_root)
-    ATLAS.parent.mkdir(exist_ok=True)
-    result.save(ATLAS, optimize=True)
-    print(f"Wrote {len(FONTS) * 3 * 4} readings to {ATLAS} ({result.width}x{result.height})")
+    if args.check:
+        with Image.open(ATLAS) as current:
+            if current.size != result.size or current.convert("RGBA").tobytes() != result.tobytes():
+                raise SystemExit("Atlas differs from the examples or the local font versions")
+    else:
+        ATLAS.parent.mkdir(exist_ok=True)
+        result.save(ATLAS, optimize=True)
+    print(f"{'Checked' if args.check else 'Wrote'} {len(FONTS) * TOPICS * 4} readings in {ATLAS} ({result.width}x{result.height})")
