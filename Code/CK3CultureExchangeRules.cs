@@ -10,7 +10,8 @@ namespace CK3TabletopMod
     {
         internal const int CourtProgress = 25;
 
-        internal enum Road { Border, Capital, Silk }
+        // Append-only save values. Teacher is a city ID, except for Residents (actor ID).
+        internal enum Road { Border, Capital, Silk, Residents }
         internal enum Gift { Wheat, Bread, Peace, Coin, School, Drill, Interpreter }
 
         internal static Gift LocalGift(string tradition)
@@ -46,7 +47,8 @@ namespace CK3TabletopMod
 
             internal bool Applies(long host, string[] native)
             {
-                return Host == host && Origin != host && native != null && Array.IndexOf(native, Tradition) < 0;
+                return Host == host && Origin != host && native != null && !string.IsNullOrEmpty(Tradition) &&
+                    Array.IndexOf(native, Tradition) < 0;
             }
 
             internal Lesson Advance(int delta, int year)
@@ -64,6 +66,7 @@ namespace CK3TabletopMod
         internal struct Route
         {
             internal Lesson Study;
+            internal long TeacherRealm, TeacherCulture;
             internal int Base, Speech, Policy;
             internal bool Merchant, Academy, Unrest, Focused, Occupied;
             internal bool Open { get { return !Study.Learned && !Occupied && Base > 0; } }
@@ -76,6 +79,24 @@ namespace CK3TabletopMod
                     return Math.Max(1, Base + Speech + Policy + (Merchant ? 2 : 0) + (Academy ? 2 : 0)
                         + (Focused ? 4 : 0) - (Study.Relay ? 2 : 0) - (Unrest ? 2 : 0));
                 }
+            }
+
+            // A route can transfer progress to a new teacher. A displayed order
+            // must not transfer consent to pay or replace a workshop with it.
+            internal bool Matches(Route shown)
+            {
+                return Study.SamePractice(shown.Study) && Study.Road == shown.Study.Road &&
+                    Study.Teacher == shown.Study.Teacher && Study.Relay == shown.Study.Relay &&
+                    TeacherRealm == shown.TeacherRealm && TeacherCulture == shown.TeacherCulture &&
+                    Study.Progress == shown.Study.Progress && Focused == shown.Focused &&
+                    Occupied == shown.Occupied && Annual == shown.Annual;
+            }
+
+            internal string QuoteKey()
+            {
+                return Study.Town + "|" + Study.Host + "|" + Study.Origin + "|" + Study.Tradition +
+                    "|" + (int)Study.Road + "|" + Study.Teacher + "|" + TeacherRealm + "|" +
+                    TeacherCulture + "|" + Study.Relay + "|" + Study.Progress;
             }
 
             // Preserve the subject of an existing apprenticeship. A second teacher of
@@ -145,10 +166,18 @@ namespace CK3TabletopMod
 
             internal void Offer(Town teacher, Road road, bool hostile, int comprehension, int prosperity)
             {
-                if (hostile || !CanTeach(teacher)) return;
+                if (hostile || teacher.Occupied || teacher.Id <= 0 || teacher.Culture <= 0 || teacher.Traditions == null) return;
+                bool resident = road == Road.Residents;
+                if ((resident || road == Road.Capital) && teacher.Realm != target.Realm) return;
+                if (resident)
+                {
+                    if (!NeedsTeachers || teacher.Culture == target.Culture) return;
+                }
+                else if (!CanTeach(teacher)) return;
                 var offer = new Route
                 {
-                    Base = road == Road.Border ? 5 : road == Road.Capital ? 4 : 6 + Math.Min(2, Math.Max(0, prosperity / 40)),
+                    TeacherRealm = teacher.Realm, TeacherCulture = teacher.Culture,
+                    Base = road == Road.Capital ? 4 : road == Road.Silk ? 6 + Math.Min(2, Math.Max(0, prosperity / 40)) : 5,
                     Speech = comprehension >= 65 ? 2 : comprehension >= 35 ? 1 : 0,
                     Merchant = teacher.Merchant, Academy = target.Academy, Unrest = target.Restless,
                     Focused = Current.Focused, Policy = target.PolicyBonus,
@@ -165,6 +194,7 @@ namespace CK3TabletopMod
                         Consider(offer);
                     }
                 }
+                if (resident) return;
                 Lesson prior;
                 if (ledger.Studies.TryGetValue(teacher.Id, out prior) && prior.Learned &&
                     prior.Applies(teacher.Culture, teacher.Traditions))
@@ -275,8 +305,9 @@ namespace CK3TabletopMod
                     Lesson s = new Lesson { Town = id, Tradition = p[5], Relay = p[9] == "1" };
                     int road;
                     if (!Id(p[2], out s.Host) || !Id(p[3], out s.Origin) || s.Host == s.Origin ||
-                        !Id(p[4], out s.Teacher) || s.Teacher == id ||
-                        !int.TryParse(p[6], out road) || road < 0 || road > (int)Road.Silk ||
+                        !Id(p[4], out s.Teacher) ||
+                        !int.TryParse(p[6], out road) || road < 0 || road > (int)Road.Residents ||
+                        (road == (int)Road.Residents ? s.Relay : s.Teacher == id) ||
                         !int.TryParse(p[7], out s.Progress) || s.Progress < 0 || s.Progress > 100 ||
                         !int.TryParse(p[8], out s.LearnedYear) || s.LearnedYear < 0 || s.LearnedYear > currentYear ||
                         (!s.Learned && s.LearnedYear != 0) || (p[9] != "0" && p[9] != "1")) continue;

@@ -12,16 +12,58 @@ namespace CK3TabletopMod
     {
         private static long viewCulture, selectedTown;
         private static bool outgoing, choosing;
+        private static int generation;
+
+        // WorldBox reuses native windows. A button belongs to exactly one rendering
+        // of one culture in one world, even when save files happen to reuse IDs.
+        private sealed class View
+        {
+            private readonly int issue = ++generation;
+            private readonly int year = Date.getCurrentYear();
+            private readonly Ledger book = ledger;
+            private readonly bool lord = CK3LordPlaySystem.IsActive;
+            private readonly Kingdom player = CK3LordPlaySystem.GetPlayerKingdom();
+            private readonly Transform header;
+            private readonly Culture subject;
+            private readonly UnityAction refresh;
+
+            internal View(Transform header, Culture subject, UnityAction refresh)
+            {
+                this.header = header;
+                this.subject = subject;
+                this.refresh = refresh;
+            }
+
+            internal UnityAction Bind(UnityAction action, bool edit = false)
+            {
+                return () =>
+                {
+                    if (issue != generation || header == null || !header.gameObject.activeInHierarchy ||
+                        !Ready() || !ReferenceEquals(book, ledger) || !ScrollWindow.isCurrentWindow("culture") ||
+                        SelectedMetas.selected_culture != subject || subject.data == null || !subject.isAlive() || subject.isRekt() ||
+                        subject.id != viewCulture) return;
+                    if (edit && (year != Date.getCurrentYear() || lord != CK3LordPlaySystem.IsActive ||
+                        player != CK3LordPlaySystem.GetPlayerKingdom()))
+                    {
+                        Folio.Toast("年份或领主已变，请核对当前师承。");
+                        refresh();
+                        return;
+                    }
+                    action();
+                };
+            }
+        }
 
         private static void ResetView()
         {
+            generation++;
             viewCulture = selectedTown = 0;
             outgoing = choosing = false;
         }
 
         internal static void Build(Transform parent, Culture culture, WanguoCultureRecord rec, UnityAction refresh)
         {
-            if (!Ready() || culture == null || !culture.isAlive() || rec == null)
+            if (!Ready() || culture == null || culture.data == null || !culture.isAlive() || culture.isRekt() || rec == null || rec.CultureId != culture.id)
             {
                 Folio.Body(parent, "待城邑安定后再访传习所。");
                 return;
@@ -51,18 +93,20 @@ namespace CK3TabletopMod
 
             var header = Folio.Panel(parent, Folio.Culture, "风物驿路  ·  " + Folio.Short(culture.name),
                 "第 " + Date.getCurrentYear() + " 年    本地已立坊 " + learned + " 城    旧俗与母语仍由当地保留");
+            var view = new View(header, culture, refresh);
             var tabs = Native.CreateHRow(header, 4f);
             Folio.Choice(tabs, "传入本地   " + imports.Count, Folio.Culture,
-                () => Switch(false, 0, refresh), !outgoing);
+                view.Bind(() => Switch(false, 0, refresh)), !outgoing);
             Folio.Choice(tabs, "传往异乡   " + exports.Count, Folio.Culture,
-                () => Switch(true, 0, refresh), outgoing);
+                view.Bind(() => Switch(true, 0, refresh)), outgoing);
 
             List<Route> routes = outgoing ? exports : imports;
             if (routes.Count == 0)
             {
                 var box = Folio.Panel(parent, Folio.Culture, outgoing ? "尚未远传" : "尚无外来技艺");
                 if (rec.Traditions != null) Folio.Body(box, "本地传承   " + string.Join("  ·  ", rec.Traditions), Native.ColGold);
-                Folio.Body(box, "异俗经邻城、同国都城或相邻丝路商埠传来。两地需有不同的传统，且师徒两城未失守、两国未交战。");
+                Folio.Body(box, "异乡成年的居民可在城内传授故乡技艺。邻城、同国都城和相邻丝路商埠也能传入本地尚无的传统。");
+                Folio.Body(box, "交战双方暂停往来，城邑失守时停教停学。");
                 Folio.Body(box, "已立坊的城市也能向同文化的邻城转授所学。每城只设一坊。");
                 return;
             }
@@ -82,38 +126,39 @@ namespace CK3TabletopMod
             int start = index / 3 * 3;
             if (routes.Count > 3)
                 Native.CreateButton(list, "上页", 31, 20,
-                    () => Switch(outgoing, routes[start == 0 ? routes.Count - 1 : start - 1].Study.Town, refresh));
+                    view.Bind(() => Switch(outgoing, routes[start == 0 ? routes.Count - 1 : start - 1].Study.Town, refresh)));
             for (int i = start; i < Math.Min(start + 3, routes.Count); i++)
             {
                 Lesson item = routes[i].Study;
                 string status = item.Learned ? "立坊" : (routes[i].Open ? item.Progress + "%" : "停传");
                 Folio.Choice(list, CityName(item.Town, 6) + "  " + status, Folio.Culture,
-                    () => Switch(outgoing, item.Town, refresh), i == index);
+                    view.Bind(() => Switch(outgoing, item.Town, refresh)), i == index);
             }
             if (routes.Count > 3)
                 Native.CreateButton(list, "下页", 31, 20,
-                    () => Switch(outgoing, routes[start + 3 >= routes.Count ? 0 : start + 3].Study.Town, refresh));
+                    view.Bind(() => Switch(outgoing, routes[start + 3 >= routes.Count ? 0 : start + 3].Study.Town, refresh)));
 
             City target = World.world.cities.get(selectedTown);
             if (!ValidCity(target)) return;
-            ShowRoute(parent, shown, target, index + 1, routes.Count);
+            ShowRoute(parent, shown, target, index + 1, routes.Count, view);
             if (outgoing)
             {
                 var links = Native.CreateHRow(parent, 3f);
                 Folio.Choice(links, "前往受业文化  ·  " + Folio.Short(target.getCulture().name),
-                    Folio.Culture, () =>
+                    Folio.Culture, view.Bind(() =>
                     {
-                        if (!Ready() || !ValidCity(target) || World.world.cities.get(shown.Study.Town) != target) return;
+                        if (!ValidCity(target) || target.id != shown.Study.Town) return;
                         Culture host = target.getCulture();
-                        if (host == null || !host.isAlive() || host.id != shown.Study.Host) { refresh(); return; }
+                        if (host == null || host.data == null || !host.isAlive() || host.id != shown.Study.Host) { refresh(); return; }
                         ResetView();
                         viewCulture = host.id;
                         selectedTown = target.id;
                         CK3MetaWideWindowPatches.OpenCulture(host);
-                    });
+                    }));
                 Folio.Body(parent, "受业方决定传习重点与师承。立坊后，技艺可从当地继续传往邻城。", CK3WanguoTheme.ColMuted);
                 return;
             }
+            if (shown.Occupied) return;
             if (!CanOrder(target))
             {
                 Folio.Body(parent, "领主模式下仅可安排本国城邑的传习。", CK3WanguoTheme.ColMuted);
@@ -126,9 +171,10 @@ namespace CK3TabletopMod
             long realmId = target.kingdom.id;
             var controls = Native.CreateHRow(parent, 4f);
             Folio.Choice(controls, shown.Focused ? "撤回本国扶持" : "列为本国重点  +4 / 年",
-                Folio.Culture, () => Change(target, realmId, shown.Study, null, refresh), shown.Focused, shown.Open || shown.Focused);
+                Folio.Culture, view.Bind(() => Change(target, realmId, shown, null, refresh), true),
+                shown.Focused, shown.Open || shown.Focused);
             Folio.Choice(controls, choosing ? "返回本业" : "另择师承  " + alternatives.Count, Native.ColGold,
-                () => { choosing = !choosing; refresh(); }, choosing, choosing || alternatives.Count > 0);
+                view.Bind(() => { choosing = !choosing; refresh(); }, true), choosing, choosing || alternatives.Count > 0);
 
             if (choosing)
             {
@@ -138,14 +184,17 @@ namespace CK3TabletopMod
                 {
                     Lesson lesson = candidate.Study;
                     var row = Native.CreateHRow(swap, 0);
-                    Folio.Choice(row, CityName(lesson.Teacher, 8) + "  ·  " + lesson.Tradition + "    " +
+                    Folio.Choice(row, TeacherName(lesson, 8) + "  ·  " + lesson.Tradition + "    " +
                         GiftText(lesson.Tradition), Native.ColGold,
-                        () => Change(target, realmId, shown.Study, lesson, refresh));
+                        view.Bind(() => Change(target, realmId, shown, candidate, refresh), true));
                 }
             }
             else
             {
-                Folio.Body(parent, "每国可扶持一城。技艺学成后在当地立坊，邻城可再传。择新师会舍弃旧业。",
+                long prior;
+                if (!shown.Focused && shown.Open && ledger.Focus.TryGetValue(realmId, out prior))
+                    Folio.Body(parent, "本国目前扶持" + CityName(prior, 10) + "，改扶持本城将撤回该地加成。", Native.ColAmber);
+                Folio.Body(parent, "每国可扶持一城。城中异乡居民、邻城、都城和丝路商队都能传艺。学成立坊后可转授邻城。",
                     CK3WanguoTheme.ColMuted);
             }
         }
@@ -176,7 +225,19 @@ namespace CK3TabletopMod
 
         private static string RoadName(Road road)
         {
+            if (road == Road.Residents) return "同城授艺";
             return road == Road.Silk ? "丝路商队" : road == Road.Capital ? "都城驿使" : "邻里往来";
+        }
+
+        private static string Interrupted(City target, Lesson lesson)
+        {
+            if (lesson.Road == Road.Residents) return "城内已无此艺的授业者";
+            City teacher = World.world.cities.get(lesson.Teacher);
+            if (!ValidCity(teacher)) return "原授业城已不复存在";
+            if (CK3WarSystem.IsCityOccupied(teacher)) return "授业城失守";
+            if (target.kingdom != teacher.kingdom && target.kingdom.isEnemy(teacher.kingdom)) return "两国交战";
+            if (lesson.Road == Road.Silk) return "丝路中断或商埠已无此技";
+            return "两城往来中断或师承有变";
         }
 
         private static string GiftText(string tradition)
@@ -193,6 +254,28 @@ namespace CK3TabletopMod
             }
         }
 
+        private static string GiftCondition(City town, Gift gift)
+        {
+            switch (gift)
+            {
+                case Gift.Bread:
+                case Gift.Wheat:
+                    if (!town.hasStockpiles()) return "本城暂无粮仓，建成后方可收粮。";
+                    break;
+                case Gift.School:
+                case Gift.Coin:
+                    if (!Resident(town.leader, town)) return "本城暂无城主，待任命后方可受益。";
+                    if (gift == Gift.Coin && town.leader.money >= 99999) return "城主私库已满。";
+                    if (gift == Gift.School && !town.leader.asset.can_level_up) return "现任城主无法获得经验。";
+                    break;
+                case Gift.Drill:
+                    if (town.army == null || !town.army.isAlive() || town.army.units == null || town.army.units.Count == 0)
+                        return "本城暂无驻军，待成军后方可操练。";
+                    break;
+            }
+            return null;
+        }
+
         private static string Breakdown(Route r)
         {
             var note = new StringBuilder(RoadName(r.Study.Road)).Append(" +").Append(r.Base);
@@ -207,28 +290,38 @@ namespace CK3TabletopMod
             return note.ToString();
         }
 
-        private static void ShowRoute(Transform parent, Route route, City target, int index, int count)
+        private static void ShowRoute(Transform parent, Route route, City target, int index, int count, View view)
         {
             Lesson s = route.Study;
             Color accent = route.Occupied || (!route.Open && !s.Learned) ? Native.ColAmber : Folio.Culture;
             Culture origin = World.world.cultures != null ? World.world.cultures.get(s.Origin) : null;
-            string from = origin != null && origin.isAlive() ? Folio.Short(origin.name, 9) : "远方旧俗";
+            string from = origin != null && origin.data != null && origin.isAlive() ? Folio.Short(origin.name, 9) : "远方旧俗";
             string title = s.Tradition + "   ·   " + (s.Learned ? "立坊" : s.Progress >= 50 ? "授艺" : "访学") +
                 "  " + s.Progress + "%      " + index + " / " + count;
             var box = Folio.Panel(parent, accent, title,
                 from + (s.Relay ? " 经他乡转授 " : " 传入 ") + Folio.Short(target.getCulture().name, 9) +
                 "   ·   " + Folio.Short(target.kingdom.name, 9) + "领");
             var journey = Native.CreateHRow(box, 5);
-            Folio.Choice(journey, "师承  " + CityName(s.Teacher, 8), Native.ColGold,
-                () => Visit(s.Teacher), false, ValidCity(World.world.cities.get(s.Teacher)));
+            if (s.Road == Road.Residents)
+            {
+                Actor teacher = CK3DynastySystem.TryFindLiveActor(s.Teacher);
+                Folio.Choice(journey, "师傅  " + TeacherName(s, 8), Native.ColGold, view.Bind(() =>
+                {
+                    if (teacher != null && teacher.data != null && CK3DynastySystem.TryFindLiveActor(s.Teacher) == teacher)
+                        CK3MetaWideWindowPatches.JumpToLiveActor(teacher);
+                    else Folio.Toast("授业者已故。");
+                }), false, teacher != null);
+            }
+            else Folio.Choice(journey, "师承  " + CityName(s.Teacher, 8), Native.ColGold,
+                view.Bind(() => Visit(s.Teacher)), false, ValidCity(World.world.cities.get(s.Teacher)));
             DrawRoad(journey, s.Progress, accent);
-            Folio.Choice(journey, "受业  " + CityName(s.Town, 8), Folio.Culture, () => Visit(s.Town));
+            Folio.Choice(journey, "受业  " + CityName(s.Town, 8), Folio.Culture, view.Bind(() => Visit(s.Town)));
             if (route.Occupied)
                 Folio.Body(box, "受业城失守，暂停传习与收益，保留技艺。", accent);
             else if (s.Learned)
                 Folio.Body(box, "第 " + s.LearnedYear + " 年经" + RoadName(s.Road) + "传成，现可向外授艺。", accent);
             else if (!route.Open)
-                Folio.Body(box, "师承中断，查验战乱、商道或传授方传统。每年退 5 点，归零后另寻师承。", accent);
+                Folio.Body(box, Interrupted(target, s) + "。每年退 5 点，归零后另寻师承。", accent);
             else
             {
                 Folio.Body(box, "每年 +" + route.Annual + " 点    预计 " +
@@ -236,6 +329,8 @@ namespace CK3TabletopMod
                 Folio.Body(box, Breakdown(route));
             }
             Folio.Body(box, "立坊岁效    " + GiftText(s.Tradition), Native.ColGold);
+            string condition = GiftCondition(target, LocalGift(s.Tradition));
+            if (condition != null) Folio.Body(box, condition, Native.ColAmber);
         }
 
         // The route is a miniature itinerary. Marker and ledger number share the same progress.
@@ -272,13 +367,13 @@ namespace CK3TabletopMod
 
         private static bool CanOrder(City target)
         {
-            return ValidCity(target) && (!CK3LordPlaySystem.IsActive || CK3LordPlaySystem.GetPlayerKingdom() == target.kingdom);
+            return ValidCity(target) && !CK3WarSystem.IsCityOccupied(target) && (!CK3LordPlaySystem.IsActive || CK3LordPlaySystem.GetPlayerKingdom() == target.kingdom);
         }
 
-        private static void Change(City target, long realmId, Lesson expected, Lesson? replacement, UnityAction refresh)
+        private static void Change(City target, long realmId, Route expected, Route? replacement, UnityAction refresh)
         {
             if (!Ready()) return;
-            if (!CanOrder(target) || World.world.cities.get(expected.Town) != target || target.kingdom.id != realmId)
+            if (!CanOrder(target) || target.id != expected.Study.Town || target.kingdom.id != realmId)
             {
                 Folio.Toast("受业城归属已变，请重新选择。");
                 refresh();
@@ -286,16 +381,16 @@ namespace CK3TabletopMod
             }
             var alternatives = new List<Route>();
             Route current = new Network().Find(target, alternatives);
-            if (!current.Study.SamePractice(expected) || current.Study.Progress != expected.Progress)
+            if (!current.Matches(expected))
             {
-                Folio.Toast("传习进度已有变化，请重新选择。");
+                Folio.Toast("师承或传习进度已有变化，请重新选择。");
                 refresh();
                 return;
             }
             if (replacement.HasValue)
             {
-                Lesson chosen = replacement.Value;
-                Route valid = alternatives.Find(r => r.Study.SamePractice(chosen) && r.Study.Teacher == chosen.Teacher);
+                Lesson chosen = replacement.Value.Study;
+                Route valid = alternatives.Find(r => r.Matches(replacement.Value));
                 if (!valid.Open || chosen.Tradition == current.Study.Tradition)
                 {
                     Folio.Toast("这条师承已中断。");

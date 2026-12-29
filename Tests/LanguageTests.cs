@@ -10,7 +10,9 @@ namespace CK3TabletopMod
         internal static void Run()
         {
             Readings();
+            Examinations();
             AnnualLessons();
+            ReciprocalSupport();
             RoleChanges();
             EnrollmentLimits();
             SaveSafety();
@@ -21,12 +23,15 @@ namespace CK3TabletopMod
             string[] order = { "SVO", "SOV", "SVO", "VSO", "SOV", "SOV", "SOV", "SVO" };
             string[] translation = { "国王守护城池", "商人运送谷物", "使者携来书信" };
             var distinct = new HashSet<string>();
+            var annotations = new HashSet<string>();
             for (int style = 0; style < order.Length; ++style)
             {
                 Check.Equal(order[style], CK3LanguageExamples.Model(style).Order, "Grammar exemplar order");
                 for (int topic = 0; topic < translation.Length; ++topic)
                 {
                     var sentence = CK3LanguageExamples.Get(style, topic);
+                    Check.True(!string.IsNullOrEmpty(sentence.Note) && annotations.Add(sentence.Note),
+                        "Each topic has its own explanation");
                     Check.True(distinct.Add(sentence.Text) && sentence.Roman.Length > 0 &&
                         sentence.Text == string.Join(style == 0 || style == 4 || style == 7 ? "" : " ", sentence.Words),
                         "Every example has a distinct reading in its own orthography");
@@ -37,6 +42,51 @@ namespace CK3TabletopMod
                 }
             }
             Check.Equal("国王守护城池", CK3LanguageExamples.Get(-1, 99).Text, "Invalid selection falls back safely");
+        }
+
+        private static void Examinations()
+        {
+            for (int style = 0; style < CK3LanguageExamples.StyleCount; ++style)
+            {
+                var phrase = CK3LanguageExamples.Get(style, 0);
+                var syntax = CK3LanguageExamples.Ask(style, 3, 6, 0);
+                Check.True(syntax.Prompt.Contains(phrase.Readings[0]) &&
+                    syntax.Choices[syntax.Answer] == CK3LanguageExamples.Role(phrase.Order[0]),
+                    "Syntax quiz uses the source-language role");
+                var order = CK3LanguageExamples.Ask(style, 3, 6, 1);
+                Check.Equal(string.Join(" · ", phrase.Glosses), order.Choices[order.Answer],
+                    "Translating the word order uses this construction");
+                var vocabulary = CK3LanguageExamples.Ask(style, 3, 6, 2);
+                Check.True(vocabulary.Prompt.Contains(phrase.Glosses[0]) &&
+                    vocabulary.Choices[vocabulary.Answer] == phrase.Readings[0],
+                    "Vocabulary quiz uses the source-language reading");
+            }
+            var a = CK3LanguageExamples.Ask(5, long.MaxValue, long.MaxValue - 7, int.MaxValue);
+            var b = CK3LanguageExamples.Ask(5, long.MaxValue, long.MaxValue - 7, int.MaxValue);
+            Check.True(a.Prompt == b.Prompt && a.Answer == b.Answer &&
+                new HashSet<string>(a.Choices).Count == 3, "Exercise is deterministic with distinct choices");
+        }
+
+        private static void ReciprocalSupport()
+        {
+            var ledger = new Ledger();
+            ledger.Begin(1, 10, 2, 20, 1, true, false, out _);
+            var jump = Ledger.Decode(ledger.Encode(), 1);
+            Func<long, long> native = id => id * 10;
+            Func<Ledger.Lesson, int> rate = row => 25 + ledger.TutorSupport(row.Tutor, row.Native);
+            ledger.Advance(2, native, id => true, rate, null);
+            Check.True(ledger.Current(1).Score == 25 && ledger.Current(2).Score == 25,
+                "Neither partner can use the other's new skill before the next year");
+            ledger.Advance(3, native, id => true, rate, null);
+            Check.True(ledger.Current(1).Score == 52 && ledger.Current(2).Score == 52,
+                "Conversational tutors teach two extra points per year");
+            ledger.Advance(4, native, id => true, rate, null);
+            Check.Equal(3, ledger.TutorSupport(1, 20), "Qualified tutors teach three additional points");
+            jump.Advance(4, native, id => true, row => 25 + jump.TutorSupport(row.Tutor, row.Native), null);
+            Check.Equal(ledger.Encode(), jump.Encode(), "Skipped years and annual callbacks produce identical exchanges");
+            ledger.Pause(ledger.Current(1));
+            Check.True(ledger.TutorSupport(1, 20) == 3 && ledger.TutorSupport(1, 30) == 0,
+                "Teachers retain the languages they actually learned");
         }
 
         private static void AnnualLessons()
@@ -71,10 +121,11 @@ namespace CK3TabletopMod
             ledger.Advance(12, native, id => true, lesson => 20, null);
             ledger.Advance(12, native, id => true, lesson => 20, null);
             Check.True(a.Score == 40 && b.Score == 60, "Skipped years and duplicate callbacks");
-            Check.True(ledger.Interpreters(11) == null && ledger.Interpreters(22)[0] == b,
+            Check.True(ledger.Interpreters(11, 22) == null && ledger.Interpreters(22, 11)[0] == b,
                 "Only qualified students appear in the spoken-language index");
+            Check.True(ledger.Interpreters(22, 33) == null, "Unrelated languages skip the interpreter list");
             Check.True(ledger.Sponsor(a, 12) && ledger.Practice(a, 12, true) &&
-                ledger.Interpreters(11)[0] == a, "Exercise crosses the interpreter threshold immediately");
+                ledger.Interpreters(11, 22)[0] == a, "Exercise crosses the interpreter threshold immediately");
             string label = "同文书契";
             Check.True(Ledger.Communication(100, 60, ref label) == 100 && label == "同文书契",
                 "A stronger written channel stays intact");
@@ -105,10 +156,10 @@ namespace CK3TabletopMod
             Check.True(!row.Active && row.Score == 75, "Death of a tutor pauses training without erasing learning");
             Check.True(ledger.Begin(1, 10, 3, 20, 4, false, false, out reason), "A new tutor can take over");
             ledger.Advance(5, id => id == 1 ? 40 : 20, id => true, r => 10, null);
-            Check.True(row.Native == 40 && ledger.Interpreters(10) == null && ledger.Interpreters(40)[0] == row,
+            Check.True(row.Native == 40 && ledger.Interpreters(10, 20) == null && ledger.Interpreters(40, 20)[0] == row,
                 "Primary language changes migrate the interpreter index");
             ledger.Advance(6, id => 0, id => true, r => 10, null);
-            Check.True(ledger.Lessons.Count == 0 && ledger.Interpreters(40) == null, "Deceased students no longer give bonuses");
+            Check.True(ledger.Lessons.Count == 0 && ledger.Interpreters(40, 20) == null, "Deceased students no longer give bonuses");
             ledger.Begin(1, 10, 3, 20, 6, false, false, out reason);
             ledger.Advance(7, id => id == 1 ? 10 : 20, id => id != 20, r => 10, null);
             Check.Equal(0, ledger.Lessons.Count, "No lessons in a vanished language");

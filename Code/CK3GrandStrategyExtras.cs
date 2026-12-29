@@ -1024,7 +1024,9 @@ namespace CK3TabletopMod
         public static List<SilkRoadNode> GetSilkRoadNodes()
         {
             EnsureLoaded();
-            RefreshWonderAndSilkCaches();
+            // Refresh controller, war status and hub positions without rebuilding
+            // the unrelated wonder cache on every culture or court preview.
+            EnsureSilkRoadNodesPopulated();
             return new List<SilkRoadNode>(SilkNodes);
         }
 

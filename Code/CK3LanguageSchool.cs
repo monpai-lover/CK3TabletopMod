@@ -36,8 +36,7 @@ namespace CK3TabletopMod
 
         internal static void FlushToMapStats()
         {
-            if (World.world == null || World.world.map_stats == null) return;
-            EnsureLoaded();
+            if (loaded == null || World.world == null || !ReferenceEquals(loaded, World.world.map_stats)) return;
             if (loaded.custom_data == null) loaded.custom_data = new SaveCustomData();
             loaded.custom_data.set(SaveKey, school.Encode());
         }
@@ -70,7 +69,14 @@ namespace CK3TabletopMod
         private static Actor FindSpeaker(long id)
         {
             Actor person = CK3DynastySystem.TryFindLiveActor(id);
-            return Speaker(person) ? person : null;
+            return Speaker(person) && FindLanguage(person.language.id) == person.language ? person : null;
+        }
+
+        private static bool CanDirect(Actor person)
+        {
+            if (person == null || FindSpeaker(person.id) != person) return false;
+            return !CK3LordPlaySystem.IsActive || (person.kingdom != null &&
+                person.kingdom == CK3LordPlaySystem.GetPlayerKingdom());
         }
 
         private static long NativeOf(long id)
@@ -86,10 +92,11 @@ namespace CK3TabletopMod
             WanguoLanguageRecord b = CK3WanguoMetaSystem.GetOrCreateLanguage(tutor.language);
             if (a == null || b == null) return 0;
             return Ledger.Rate(student.intelligence, tutor.diplomacy, a.NamingStyle, b.NamingStyle,
-                student.city != null && student.city == tutor.city, CK3ScriptWorkshop.PublishedCount(tutor.language.id));
+                student.city != null && student.city == tutor.city, CK3ScriptWorkshop.PublishedCount(tutor.language.id))
+                + school.TutorSupport(tutor.id, student.language.id);
         }
 
-        private static void RecordMilestone(Lesson course, int previous)
+        private static void RecordMilestone(Lesson course, int previous, int year)
         {
             if (course.Score < Ledger.InterpreterLevel || (previous >= Ledger.InterpreterLevel && course.Score < 100)) return;
             Actor student = FindSpeaker(course.Student);
@@ -99,7 +106,7 @@ namespace CK3TabletopMod
             if (source == null) return;
             string news = CK3FolioUI.Short(student.getName()) +
                 (course.Score == 100 ? "已精通" : "已能口译") + "「" + CK3FolioUI.Short(target.name) + "」。";
-            CK3WanguoMetaSystem.AddMetaEvent(source.Events, Date.getCurrentYear(), "译馆", news, student.id);
+            CK3WanguoMetaSystem.AddMetaEvent(source.Events, year, "译馆", news, student.id);
         }
 
         internal static void YearlyTick(int year)
@@ -107,7 +114,8 @@ namespace CK3TabletopMod
             if (!Ready() || year < 0) return;
             EnsureLoaded();
             school.Advance(year, NativeOf, id => FindLanguage(id) != null,
-                row => Rate(FindSpeaker(row.Student), FindSpeaker(row.Tutor)), RecordMilestone);
+                row => Rate(FindSpeaker(row.Student), FindSpeaker(row.Tutor)),
+                (row, old) => RecordMilestone(row, old, row.LastYear));
             PairResidents(year);
         }
 
@@ -139,13 +147,13 @@ namespace CK3TabletopMod
 
         private static int Best(long source, long target, Kingdom a, Kingdom b)
         {
-            IReadOnlyList<Lesson> list = school.Interpreters(source);
+            IReadOnlyList<Lesson> list = school.Interpreters(source, target);
             int best = 0;
             if (list == null) return best;
             for (int i = 0; i < list.Count; ++i)
             {
                 Lesson row = list[i];
-                if (row.Target != target || row.Score <= best) continue;
+                if (row.Score <= best) continue;
                 Actor actor = FindSpeaker(row.Student);
                 if (actor == null || actor.language.id != source) continue;
                 if (a != null && actor.kingdom != a && actor.kingdom != b) continue;
@@ -157,7 +165,8 @@ namespace CK3TabletopMod
 
         private static int BestBetween(Language source, Language target, Kingdom a = null, Kingdom b = null)
         {
-            if (!Living(source) || !Living(target) || source.id == target.id) return 0;
+            if (!Ready() || !Living(source) || !Living(target) || source.id == target.id ||
+                FindLanguage(source.id) != source || FindLanguage(target.id) != target) return 0;
             EnsureLoaded();
             if (school.Lessons.Count == 0) return 0;
             int best = Best(source.id, target.id, a, b);
@@ -236,7 +245,7 @@ namespace CK3TabletopMod
                 msg = "本年无法重复资助同一学员。";
                 return false;
             }
-            RecordMilestone(course, old);
+            RecordMilestone(course, old, Date.getCurrentYear());
             Actor person = FindSpeaker(course.Student);
             Language target = FindLanguage(course.Target);
             msg = CK3FolioUI.Short(person != null ? person.getName() : null) + " 研习" +
@@ -245,11 +254,9 @@ namespace CK3TabletopMod
             return true;
         }
 
-        internal static string LearnerSummary(Actor actor)
+        private static Lesson PreferredCourse(Actor actor, out int learned)
         {
-            if (!Speaker(actor)) return "暂无外语研习";
-            EnsureLoaded();
-            int learned = 0;
+            learned = 0;
             Lesson selected = null;
             for (int i = 0; i < school.Lessons.Count; ++i)
             {
@@ -258,6 +265,15 @@ namespace CK3TabletopMod
                 if (row.Score >= Ledger.InterpreterLevel) ++learned;
                 if (row.Active || selected == null || (!selected.Active && row.Score > selected.Score)) selected = row;
             }
+            return selected;
+        }
+
+        internal static string LearnerSummary(Actor actor)
+        {
+            if (!Ready() || actor == null || FindSpeaker(actor.id) != actor) return "暂无外语研习";
+            EnsureLoaded();
+            int learned;
+            Lesson selected = PreferredCourse(actor, out learned);
             if (selected == null) return "暂无外语研习";
             string lead = learned > 0 ? "可译 " + learned + " 语" : selected.Active ? "研习中" : "已停课";
             return lead + " · " + CK3FolioUI.Short(FindLanguage(selected.Target).name, 8) + " " + selected.Score + "%";

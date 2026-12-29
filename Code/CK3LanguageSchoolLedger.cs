@@ -26,17 +26,31 @@ namespace CK3TabletopMod
         }
 
         private readonly List<Lesson> lessons = new List<Lesson>();
+        private readonly int[] gains = new int[Capacity];
         // Hot diplomacy queries only visit interpreters for the relevant languages.
-        private readonly Dictionary<long, List<Lesson>> interpreters = new Dictionary<long, List<Lesson>>();
+        private readonly Dictionary<long, Dictionary<long, List<Lesson>>> interpreters =
+            new Dictionary<long, Dictionary<long, List<Lesson>>>();
         internal IReadOnlyList<Lesson> Lessons { get { return lessons; } }
         internal int LastExchangeYear = -1;
 
+        internal static int SyntaxBonus(int nativeStyle, int targetStyle)
+        {
+            if (nativeStyle == targetStyle) return 4;
+            return CK3LanguageExamples.Model(nativeStyle).Order == CK3LanguageExamples.Model(targetStyle).Order ? 2 : 0;
+        }
+
         internal static int Rate(int intellect, int diplomacy, int nativeStyle, int targetStyle, bool sameCity, int editions)
         {
-            int affinity = nativeStyle == targetStyle ? 4 :
-                CK3LanguageExamples.Model(nativeStyle).Order == CK3LanguageExamples.Model(targetStyle).Order ? 2 : 0;
             return 8 + Math.Min(5, Math.Max(0, intellect / 4)) + Math.Min(5, Math.Max(0, diplomacy / 4))
-                + affinity + (sameCity ? 2 : 0) + Math.Min(3, Math.Max(0, editions));
+                + SyntaxBonus(nativeStyle, targetStyle) + (sameCity ? 2 : 0) + Math.Min(3, Math.Max(0, editions));
+        }
+
+        // A tutor who knows the pupil's language can explain a difficult
+        // construction in it. Completed and paused skills still count.
+        internal int TutorSupport(long tutor, long pupilLanguage)
+        {
+            Lesson known = Find(tutor, pupilLanguage);
+            return known == null ? 0 : known.Score >= InterpreterLevel ? 3 : known.Score >= 25 ? 2 : 0;
         }
 
         internal static string Rank(int score)
@@ -185,6 +199,7 @@ namespace CK3TabletopMod
             Func<Lesson, int> annualRate, Action<Lesson, int> onGain)
         {
             bool rebuild = false;
+            int earliest = year;
             for (int i = lessons.Count - 1; i >= 0; --i)
             {
                 Lesson course = lessons[i];
@@ -206,27 +221,49 @@ namespace CK3TabletopMod
                     course.Tutor = 0;
                     continue;
                 }
-                if (year <= course.LastYear) continue;
-                int years = Math.Min(100, year - course.LastYear);
-                int old = course.Score;
-                course.LastYear = year;
-                Add(course, years * Math.Max(0, Math.Min(100, annualRate(course))));
-                if (onGain != null && course.Score > old) onGain(course, old);
+                earliest = Math.Min(earliest, course.LastYear);
             }
             if (rebuild) Reindex();
+
+            // Assess both sides of an exchange before either receives credit.
+            // Advance skipped years in order so newly conversational tutors help
+            // from the following year. Even one point per year saturates by 100.
+            for (int previous = Math.Max(year - 100, earliest); previous < year; ++previous)
+            {
+                for (int i = 0; i < lessons.Count; ++i)
+                {
+                    Lesson course = lessons[i];
+                    if (!course.Active || course.LastYear > previous) continue;
+                    gains[i] = Math.Max(0, Math.Min(100, annualRate(course)));
+                }
+                for (int i = 0; i < lessons.Count; ++i)
+                {
+                    Lesson course = lessons[i];
+                    if (!course.Active || course.LastYear > previous) continue;
+                    int old = course.Score;
+                    course.LastYear = previous + 1;
+                    Add(course, gains[i]);
+                    if (onGain != null && course.Score > old) onGain(course, old);
+                }
+            }
         }
 
-        internal IReadOnlyList<Lesson> Interpreters(long native)
+        internal IReadOnlyList<Lesson> Interpreters(long native, long target)
         {
+            Dictionary<long, List<Lesson>> destinations;
             List<Lesson> list;
-            return interpreters.TryGetValue(native, out list) ? list : null;
+            return interpreters.TryGetValue(native, out destinations) &&
+                destinations.TryGetValue(target, out list) ? list : null;
         }
 
         private void Index(Lesson course)
         {
+            Dictionary<long, List<Lesson>> destinations;
+            if (!interpreters.TryGetValue(course.Native, out destinations))
+                interpreters[course.Native] = destinations = new Dictionary<long, List<Lesson>>();
             List<Lesson> list;
-            if (!interpreters.TryGetValue(course.Native, out list))
-                interpreters[course.Native] = list = new List<Lesson>();
+            if (!destinations.TryGetValue(course.Target, out list))
+                destinations[course.Target] = list = new List<Lesson>();
             list.Add(course);
         }
 

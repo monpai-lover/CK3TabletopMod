@@ -96,7 +96,7 @@ namespace CK3TabletopMod
 
         internal static bool HasEdition(Language language, int topic)
         {
-            if (language == null || !language.isAlive()) return false;
+            if (language == null || language.data == null || !language.isAlive() || language.isRekt()) return false;
             ScriptEdition edition = Find(language.id);
             return edition != null && edition.Progress(topic) == 100;
         }
@@ -197,7 +197,7 @@ namespace CK3TabletopMod
             foreach (ScriptEdition edition in Presses.Values)
             {
                 Language language = World.world.languages.get(edition.LanguageId);
-                if (language == null || !language.isAlive() || language.isRekt())
+                if (language == null || language.data == null || !language.isAlive() || language.isRekt())
                 {
                     if (prune) Extinct.Add(edition.LanguageId);
                     continue;

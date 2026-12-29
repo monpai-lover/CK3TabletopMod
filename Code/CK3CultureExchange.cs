@@ -8,18 +8,22 @@ namespace CK3TabletopMod
         private const string SaveKey = "ck3_culture_exchange_v1";
         private static Ledger ledger;
         private static MapStats loaded;
+        private static Network yearlyNetwork;
+        private static Dictionary<long, Lesson> spare;
 
         internal static void OnWorldCleared()
         {
             ledger = null;
             loaded = null;
+            yearlyNetwork = null;
+            spare = null;
             ResetView();
         }
 
         internal static void EnsureLoaded()
         {
             if (World.world == null || World.world.map_stats == null || ReferenceEquals(loaded, World.world.map_stats)) return;
-            ResetView();
+            OnWorldCleared();
             string data = string.Empty;
             var store = World.world.map_stats.custom_data;
             if (store != null) store.get(SaveKey, out data, string.Empty);
@@ -37,42 +41,62 @@ namespace CK3TabletopMod
         private static bool Ready()
         {
             if (!TabletopConfig.Enabled || !TabletopConfig.EnableInstitutions || SmoothLoader.isLoading() ||
-                World.world == null || World.world.map_stats == null || World.world.cities == null ||
-                World.world.cities.list == null) return false;
+                World.world == null || World.world.map_stats == null || World.world.kingdoms == null || World.world.cities == null ||
+                World.world.cities.list == null || World.world.units == null) return false;
             EnsureLoaded();
             return ledger != null;
         }
 
         private static bool ValidRealm(Kingdom realm)
         {
-            return realm != null && realm.isAlive() && realm.isCiv() && !realm.wild && realm.data != null;
+            return realm != null && realm.data != null && realm.id > 0 && realm.isAlive() && !realm.isRekt() &&
+                realm.isCiv() && !realm.wild && World.world.kingdoms.get(realm.id) == realm;
         }
 
         private static bool ValidCity(City city)
         {
-            return city != null && city.isAlive() && !city.isRekt() && city.data != null && ValidRealm(city.kingdom);
+            return city != null && city.data != null && city.id > 0 && city.isAlive() && !city.isRekt() &&
+                World.world.cities.get(city.id) == city && ValidRealm(city.kingdom);
         }
 
-        // Ephemeral graph, evaluated only on world years and discrete UI actions.
-        // Work is proportional to towns + real borders, rather than all city pairs.
+        private static bool Resident(Actor actor, City city)
+        {
+            return actor != null && actor.data != null && actor.id > 0 && actor.asset != null &&
+                actor.city == city && actor.kingdom == city.kingdom && CK3DynastySystem.TryFindLiveActor(actor.id) == actor;
+        }
+
+        // Evaluate real borders, the capital, and local residents once per town.
+        // Reuse the yearly graph's buffers, never its observations.
         private sealed class Network
         {
             private readonly Dictionary<long, Town> towns = new Dictionary<long, Town>();
             private readonly Dictionary<(long, long), int> mutual = new Dictionary<(long, long), int>();
-            private readonly List<SilkRoadNode> silk = CK3GrandStrategyExtras.GetSilkRoadNodes();
+            private readonly Dictionary<long, Actor> residents = new Dictionary<long, Actor>();
+            private List<SilkRoadNode> silk;
 
-            internal Network()
+            internal Network() { Refresh(); }
+
+            internal void Refresh()
             {
+                towns.Clear();
+                mutual.Clear();
+                residents.Clear();
+                silk = CK3GrandStrategyExtras.GetSilkRoadNodes();
                 silk.Sort((a, b) => a.WorldX != b.WorldX ? a.WorldX.CompareTo(b.WorldX) : a.CityId.CompareTo(b.CityId));
             }
 
             private bool TryTown(City city, out Town town)
             {
                 town = default(Town);
-                if (!ValidCity(city)) return false;
+                if (city == null || city.data == null || World.world.cities.get(city.id) != city) return false;
                 if (towns.TryGetValue(city.id, out town)) return true;
+                if (!ValidCity(city) || city.units == null || city.units.Count == 0) return false;
+                bool inhabited = false;
+                for (int i = 0; i < city.units.Count; i++)
+                    if (Resident(city.units[i], city)) { inhabited = true; break; }
+                if (!inhabited) return false;
                 Culture culture = city.getCulture();
-                if (culture == null || !culture.isAlive() || culture.data == null) return false;
+                if (culture == null || culture.data == null || !culture.isAlive() || culture.isRekt() || culture.id <= 0) return false;
                 var record = CK3WanguoMetaSystem.GetCultureForExchange(culture);
                 if (record == null || record.Traditions == null) return false;
                 int policy = CK3WanguoMetaSystem.GetEthnicPolicy(city.kingdom);
@@ -92,7 +116,7 @@ namespace CK3TabletopMod
 
             private int Comprehension(Language a, Language b)
             {
-                if (a == null || b == null || !a.isAlive() || !b.isAlive()) return 0;
+                if (a == null || b == null || a.data == null || b.data == null || !a.isAlive() || !b.isAlive()) return 0;
                 if (a.id == b.id) return 100;
                 var pair = a.id < b.id ? (a.id, b.id) : (b.id, a.id);
                 int pct;
@@ -111,12 +135,48 @@ namespace CK3TabletopMod
                 planner.Offer(from, road, hostile, comprehension, prosperity);
             }
 
+            // Migrants can teach their own traditions even when the city has no
+            // foreign neighbors. One adult represents each origin, independent of unit order.
+            private void LocalTeachers(ref Planner planner, City city, Town town)
+            {
+                List<Actor> people = city.units;
+                Culture host = city.getCulture();
+                bool localStudents = false;
+                for (int i = 0; i < people.Count; i++)
+                {
+                    Actor person = people[i];
+                    if (person == null || person.culture == null) continue;
+                    Culture origin = person.culture;
+                    if (origin == host)
+                    {
+                        if (!localStudents && Resident(person, city)) localStudents = true;
+                        continue;
+                    }
+                    Actor prior;
+                    if (origin.data != null && origin.id > 0 && origin.isAlive() && !origin.isRekt() &&
+                        (!residents.TryGetValue(origin.id, out prior) || (person.data != null && person.id < prior.id)) &&
+                        Resident(person, city) && person.isAdult())
+                        residents[origin.id] = person;
+                }
+                if (!localStudents) { residents.Clear(); return; }
+                foreach (Actor person in residents.Values)
+                {
+                    var rec = CK3WanguoMetaSystem.GetCultureForExchange(person.culture);
+                    if (rec == null || rec.Traditions == null) continue;
+                    var teacher = new Town { Id = person.id, Culture = person.culture.id, Realm = town.Realm,
+                        Traditions = rec.Traditions };
+                    planner.Offer(teacher, Road.Residents, false, Comprehension(person.language, city.getLanguage()), 0);
+                }
+                residents.Clear();
+            }
+
             internal Route Find(City city, List<Route> choices = null)
             {
                 Town target;
                 if (!TryTown(city, out target)) return default(Route);
                 var planner = new Planner(ledger, target, choices);
                 if (!planner.NeedsTeachers) return planner.Current;
+                bool enrolledElsewhere = planner.Current.Study.Town != 0 && planner.Current.Study.Road != Road.Residents;
                 if (city.neighbours_cities != null)
                     foreach (City neighbour in city.neighbours_cities)
                         Connect(ref planner, city, neighbour, Road.Border);
@@ -133,19 +193,26 @@ namespace CK3TabletopMod
                     }
                     break;
                 }
-                return planner.Current;
+                // Keep a live intercity course on its chosen road. Only search
+                // the city's population for new courses, interruptions and the alternatives menu.
+                Route intercity = planner.Current;
+                bool continuing = enrolledElsewhere && intercity.Open;
+                if (!continuing || choices != null) LocalTeachers(ref planner, city, target);
+                return continuing ? intercity : planner.Current;
             }
         }
 
         internal static void YearlyTick(int year)
         {
             if (!Ready() || year <= ledger.Year) return;
-            var network = new Network();
-            var next = new Dictionary<long, Lesson>(ledger.Studies.Count);
+            if (yearlyNetwork == null) yearlyNetwork = new Network();
+            else yearlyNetwork.Refresh();
+            var next = spare ?? new Dictionary<long, Lesson>(ledger.Studies.Count);
+            next.Clear();
             List<City> cities = World.world.cities.list;
             for (int i = 0; i < cities.Count; i++)
             {
-                Route route = network.Find(cities[i]);
+                Route route = yearlyNetwork.Find(cities[i]);
                 if (route.Study.Town <= 0) continue;
                 Lesson study = ledger.Settle(route, year);
                 if (study.Progress > 0 || route.Occupied) next[study.Town] = study;
@@ -153,6 +220,7 @@ namespace CK3TabletopMod
 
             Dictionary<long, Lesson> previous = ledger.Studies;
             ledger.Studies = next;
+            spare = previous;
             ledger.Year = year;
             var retired = new List<long>();
             foreach (var f in ledger.Focus)
@@ -181,18 +249,24 @@ namespace CK3TabletopMod
             }
         }
 
+        private static string TeacherName(Lesson study, int length = 10)
+        {
+            if (study.Road == Road.Residents)
+            {
+                Actor instructor = CK3DynastySystem.TryFindLiveActor(study.Teacher);
+                return instructor != null && instructor.data != null ? CK3FolioUI.Short(instructor.getName(), length) : "故师";
+            }
+            City teacher = World.world.cities.get(study.Teacher);
+            return ValidCity(teacher) ? CK3FolioUI.Short(teacher.name, length) : "故城";
+        }
+
         private static void RecordArrival(City city, Lesson study)
         {
             WanguoCultureRecord rec = CK3WanguoMetaSystem.GetCultureForExchange(city.getCulture());
             if (rec == null || rec.Events == null) return;
-            City source = World.world.cities.get(study.Teacher);
-            string from = ValidCity(source) ? CK3FolioUI.Short(source.name) : "异乡";
-            rec.Events.Add(new WanguoMetaEvent
-            {
-                Year = study.LearnedYear, Kind = "传习", RelatedId = city.kingdom.id,
-                SummaryZh = CK3FolioUI.Short(city.name) + "从" + from + "习得「" + study.Tradition + "」，立坊授徒。"
-            });
-            if (rec.Events.Count > 16) rec.Events.RemoveAt(0);
+            string from = TeacherName(study);
+            CK3WanguoMetaSystem.AddMetaEvent(rec.Events, study.LearnedYear, "传习",
+                CK3FolioUI.Short(city.name) + "从" + from + "习得「" + study.Tradition + "」，立坊授徒。", city.kingdom.id);
         }
 
         private static void ApplyGift(City city, Gift gift)
@@ -204,17 +278,17 @@ namespace CK3TabletopMod
                 case Gift.Peace: CK3UprisingEventSystem.AdjustCityUnrest(city, -2); break;
                 case Gift.Interpreter: CK3UprisingEventSystem.AdjustCityUnrest(city, -1); break;
                 case Gift.Coin:
-                    if (city.leader != null && city.leader.isAlive()) city.leader.addLoot(1);
+                    if (Resident(city.leader, city) && city.leader.money < 99999) city.leader.addMoney(1);
                     break;
                 case Gift.School:
-                    if (city.leader != null && city.leader.isAlive()) city.leader.addExperience(3);
+                    if (Resident(city.leader, city)) city.leader.addExperience(3);
                     break;
                 case Gift.Drill:
                     if (city.army == null || !city.army.isAlive() || city.army.units == null) break;
                     for (int i = 0; i < Math.Min(3, city.army.units.Count); i++)
                     {
                         Actor actor = city.army.units[i];
-                        if (actor != null && actor.isAlive()) actor.addExperience(2);
+                        if (Resident(actor, city)) actor.addExperience(2);
                     }
                     break;
             }
@@ -223,8 +297,7 @@ namespace CK3TabletopMod
         private static Route CourtChoice(Kingdom realm)
         {
             Route best = default(Route);
-            if (!Ready() || !ValidRealm(realm) || realm.cities == null || World.world.kingdoms == null ||
-                World.world.kingdoms.get(realm.id) != realm ||
+            if (!Ready() || !ValidRealm(realm) || realm.cities == null ||
                 (CK3LordPlaySystem.IsActive && CK3LordPlaySystem.GetPlayerKingdom() != realm) ||
                 !ledger.CanSponsor(realm.id, Date.getCurrentYear())) return best;
             var network = new Network();
@@ -253,9 +326,9 @@ namespace CK3TabletopMod
             City city = World.world.cities.get(study.Town);
             if (!ValidCity(city) || city.kingdom != realm) return false;
             Lesson after = study.Advance(CourtProgress, Date.getCurrentYear());
-            preview = CK3FolioUI.Short(city.name, 8) + " 习「" + study.Tradition + "」　" +
-                study.Progress + "% → " + after.Progress + "%";
-            key = study.Town + "|" + study.Teacher + "|" + study.Host + "|" + study.Origin + "|" + study.Tradition;
+            preview = CK3FolioUI.Short(city.name, 7) + " 向" + TeacherName(study, 7) + "习「" +
+                study.Tradition + "」　" + study.Progress + "% → " + after.Progress + "%";
+            key = route.QuoteKey();
             return true;
         }
 

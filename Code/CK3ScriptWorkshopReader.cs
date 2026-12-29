@@ -217,12 +217,19 @@ namespace CK3TabletopMod
                     PaperText(pair, "本语对读  ·  " + modelName + "范本", Theme.ColBookAzureInk);
                     RectTransform original = Native.CreateVCol(pair, 0f, true);
                     LayoutElement size = original.GetComponent<LayoutElement>();
-                    size.minWidth = size.preferredWidth = 60;
-                    Inscription(original, rec.NamingStyle, topic, local, Theme.ColBookInk, rec.NamingStyle == Mongolian ? 40f : 18f);
+                    size.minWidth = size.preferredWidth = 66;
+                    Inscription(original, rec.NamingStyle, topic, local, Theme.ColBookInk, WordHeight(rec.NamingStyle));
                     PaperText(pair, home.Readings[local] + "  ·  " + home.Glosses[local], Theme.ColBookAzureInk);
                 }
                 PaperText(paper, atlas != null ? "点字版看释义  ·  版下为简式转写" : "点选转写看释义", Theme.ColBookInkMuted, 7);
             }
+        }
+
+        // Long Latin/Cyrillic words have a lower x-height in the fixed atlas
+        // cells. Keep fine strokes legible even in the borrowed-script row.
+        private static float WordHeight(int style)
+        {
+            return style == Mongolian ? 54f : style == 1 || style == 2 ? 22f : 18f;
         }
 
         private static void WordBlock(Transform row, ScriptEdition press,
@@ -246,7 +253,7 @@ namespace CK3TabletopMod
             button.colors = colors;
 
             Color ink = selected ? Theme.ColBookBtnActiveFg : Theme.ColBookInk;
-            Inscription(cell, script, topic, word, ink, script == Mongolian ? 46f : 18f);
+            Inscription(cell, script, topic, word, ink, WordHeight(script));
             if (!proofing && atlas != null) PaperText(cell, phrase.Readings[word], ink);
             button.onClick.AddListener(view.Bind(() =>
             {
@@ -307,7 +314,7 @@ namespace CK3TabletopMod
 
             Page.Body(orders, (printed ? "现有效果  ·  " : "刊行后  ·  ") + Benefits[topic] +
                 "，识字率 +" + ScriptEdition.LiteracyPerBook + "%，学此语每年 +1。", Page.Script);
-            Page.Body(orders, "本语识字率 " + rec.LiteracyPct + "%  ·  已刊 " + (press != null ? press.PublishedCount : 0) +
+            Page.Body(orders, "本语识字率 " + rec.LiteracyPct + "%（上限 98%） ·  已刊 " + (press != null ? press.PublishedCount : 0) +
                 "/3 册。改换文字仍保留刊本。", Theme.ColMuted);
         }
 

@@ -55,6 +55,9 @@ namespace CK3TabletopMod
             source.Id = 17;
             var next = new Planner(ledger, target, null);
             next.Offer(source, Road.Capital, false, 35, 0);
+            Check.True(!next.Current.Open, "A captured capital cannot teach through a stale domestic link");
+            source.Realm = target.Realm;
+            next.Offer(source, Road.Capital, false, 35, 0);
             Check.Equal(17L, next.Current.Study.Teacher, "An alternate teacher can preserve the same tradition");
             Check.Equal(16, next.Current.Study.Progress, "Resuming a course preserves progress");
             Check.Equal(9, next.Current.Annual, "Capital, speech, commerce, education, focus, forced policy, unrest");
@@ -91,6 +94,85 @@ namespace CK3TabletopMod
             Check.True(recovered.Studies[pupil.Id].Relay, "Relay survives a save");
             Check.True(recovered.CanSponsor(1, 73), "Stale yearly grants are discarded");
             Check.Equal(0, Ledger.Read(null, native, 0).Studies.Count, "Older saves start empty");
+            ResidentTeachers();
+            VerifyOffers();
+        }
+
+        private static void ResidentTeachers()
+        {
+            // The unit registry and the city registry can legitimately reuse a number.
+            var host = new Town { Id = 3, Culture = 11, Realm = 7, Traditions = new[] { "世家门阀" } };
+            var teacher = new Town { Id = 3, Culture = 12, Realm = 7, Traditions = new[] { "书院兴学" } };
+            var ledger = new Ledger { Year = 18 };
+            var study = new Planner(ledger, host, null);
+            study.Offer(teacher, Road.Border, false, 100, 0);
+            Check.True(!study.Current.Open, "Cities cannot be their own neighbors");
+            teacher.Realm = 8;
+            study.Offer(teacher, Road.Residents, false, 100, 0);
+            Check.True(!study.Current.Open, "An enemy or foreign actor cannot teach as a local resident");
+            teacher.Realm = 7;
+            study.Offer(teacher, Road.Residents, false, 100, 0);
+            Route first = study.Current;
+            Check.True(first.Open && !first.Study.Relay, "An actor with the same numeric ID can teach an isolated town");
+            Check.Equal(7, first.Annual, "Understanding the teacher's language gives a local bonus");
+            Check.Equal(Gift.School, LocalGift(first.Study.Tradition), "The city will benefit from its new school");
+            ledger.Studies[host.Id] = ledger.Settle(first, 19);
+            ledger.Year = 19;
+            var loaded = Ledger.Read(ledger.Save(), teacher.Traditions, 19);
+            Check.Equal(ledger.Save(), loaded.Save(), "Local teachers survive a round trip");
+            var newTeacher = new Planner(loaded, host, null);
+            teacher.Id++;
+            newTeacher.Offer(teacher, Road.Residents, false, 0, 0);
+            Check.Equal(7, newTeacher.Current.Study.Progress, "Changing teacher preserves the same practice");
+            Check.Equal(4L, newTeacher.Current.Study.Teacher, "The new resident is credited");
+            Check.Equal(2, loaded.Settle(new Planner(loaded, host, null).Current, 20).Progress,
+                "The last teacher emigrating causes decay");
+            var invalid = Ledger.Read("19\nT|3|11|12|3|书院兴学|0|7|0|0\nT|4|11|12|3|书院兴学|3|7|0|1",
+                teacher.Traditions, 19);
+            Check.Equal(0, invalid.Studies.Count, "Reject self-routes and actor/city relay collisions");
+
+            // A graduate's city can be numerically identical to an unrelated immigrant.
+            var other = new Town { Id = 9, Culture = 13, Realm = 7, Traditions = new[] { "万国译馆" } };
+            loaded.Studies[host.Id] = loaded.Studies[host.Id].Advance(100, 19);
+            var options = new List<Route>();
+            var contact = new Planner(loaded, other, options);
+            contact.Offer(host, Road.Residents, false, 0, 0);
+            Check.Equal(1, options.Count, "A resident cannot relay a similarly numbered city's workshop");
+            Check.Equal("世家门阀", contact.Current.Study.Tradition, "Only the resident's own practice is offered");
+        }
+
+        private static void VerifyOffers()
+        {
+            var host = new Town { Id = 3, Realm = 7, Culture = 10, Traditions = new[] { "科举取士" } };
+            var teacher = new Town { Id = 4, Realm = 8, Culture = 12, Traditions = new[] { "水利农耕" } };
+            var ledger = new Ledger();
+            var planner = new Planner(ledger, host, null);
+            planner.Offer(teacher, Road.Border, false, 0, 0);
+            Route shown = planner.Current;
+            Route changed = shown;
+            Check.True(changed.Matches(shown) && changed.QuoteKey() == shown.QuoteKey(), "A stable proposal can go through");
+            changed.TeacherRealm++;
+            Check.True(!changed.Matches(shown) && changed.QuoteKey() != shown.QuoteKey(),
+                "Occupation or annexation changes the teaching party");
+            changed = shown;
+            changed.Study.Teacher++;
+            Check.True(!changed.Matches(shown) && changed.QuoteKey() != shown.QuoteKey(),
+                "An identically named replacement teacher needs a new approval");
+            changed = shown;
+            changed.Study.Road = Road.Residents;
+            Check.True(!changed.Matches(shown) && changed.QuoteKey() != shown.QuoteKey(),
+                "An actor and city with the same ID cannot share a payment");
+            changed = shown;
+            changed.Study.Progress++;
+            Check.True(!changed.Matches(shown) && changed.QuoteKey() != shown.QuoteKey(),
+                "A progress change invalidates a stale grant");
+            changed = shown;
+            changed.Focused = true;
+            Check.True(!changed.Matches(shown) && changed.FirstForCourt(shown),
+                "An old priority toggle cannot cancel a newly focused lesson");
+            changed = shown;
+            changed.Occupied = true;
+            Check.True(!changed.Matches(shown) && !changed.Open, "Occupation suspends an advertised route");
         }
     }
 }
