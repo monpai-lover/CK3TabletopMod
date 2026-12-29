@@ -19,6 +19,8 @@ namespace CK3TabletopMod
 
     public sealed class PendingFactionUltimatum
     {
+        internal readonly MapStats SourceMap = World.world?.map_stats;
+        internal bool ArrestFailed;
         public long LiegeId;
         public string LiegeName;
         public int FactionType;
@@ -38,6 +40,7 @@ namespace CK3TabletopMod
         public int GoldPerYear;
         public int StartYear;
         public int EndYear;
+        internal int LastPaidYear = int.MinValue;
 
         public int YearsLeft(int curYear)
         {
@@ -99,6 +102,7 @@ namespace CK3TabletopMod
         public const int AnnualTributeDurationYears = 15;
 
         public static PendingFactionUltimatum ActivePlayerFactionUltimatum { get; private set; }
+        private static bool _answeringFaction;
         private static readonly Dictionary<string, int> FactionCooldownUntilYear = new Dictionary<string, int>(16);
         private static readonly Dictionary<long, int> VassalSubsidyCalmUntilYear = new Dictionary<long, int>(16);
         private static readonly List<AnnualTributePact> AnnualTributes = new List<AnnualTributePact>(16);
@@ -265,6 +269,7 @@ namespace CK3TabletopMod
         public static void FlushWarKindsToMapStats()
         {
             if (World.world == null || World.world.map_stats == null) return;
+            if (!_warKindsLoaded) LoadWarKindsFromMapStats();
             if (World.world.map_stats.custom_data == null) World.world.map_stats.custom_data = new SaveCustomData();
             if (_warKinds.Count == 0)
             {
@@ -1787,8 +1792,7 @@ namespace CK3TabletopMod
                 else if (defWon)
                 {
                     if (atk.data != null) atk.data.set(KeyObligation, Math.Min(ObligationHarsh, GetObligation(atk) + 1));
-                    KingdomInstitution dInfo = CK3InstitutionSystem.GetInfo(def);
-                    if (dInfo != null) dInfo.Mandate = Math.Min(100, dInfo.Mandate + 6);
+                    if (def.data != null) CK3UrgentDecision.AdjustMandate(def, 6);
                 }
             }
             else if (kind == FeudalWarLiberty)
@@ -1808,9 +1812,9 @@ namespace CK3TabletopMod
                             k.data.set(KeyObligation, ObligationLenient);
                     }
                 }
-                else if (defWon && dInfo != null)
+                else if (defWon && def.data != null)
                 {
-                    dInfo.Mandate = Math.Min(100, dInfo.Mandate + 8);
+                    CK3UrgentDecision.AdjustMandate(def, 8);
                 }
             }
             else if (kind == FeudalWarClaimLiege)
@@ -1862,15 +1866,11 @@ namespace CK3TabletopMod
                 // atk = Rebel uprising army, def = Target kingdom
                 if (defWon && def.isAlive())
                 {
-                    KingdomInstitution dInfo = CK3InstitutionSystem.GetInfo(def);
-                    if (dInfo != null)
-                    {
-                        dInfo.Mandate = Math.Min(100, dInfo.Mandate + 12);
-                        if (def.data != null) def.data.set("ck3_mandate", dInfo.Mandate);
-                    }
-                    CK3LordPlaySystem.ApplyVassalActionDelta(40, -15,
-                        "平定起义军 " + atk.name + "，威望+40，天命+12！",
-                        "Crushed uprising " + atk.name + " (+40 Prestige, +12 Mandate)!");
+                    int gain = def.data != null ? CK3UrgentDecision.AdjustMandate(def, 12) : 0;
+                    if (CK3LordPlaySystem.GetPlayerKingdom() == def)
+                        CK3LordPlaySystem.ApplyVassalActionDelta(40, -15,
+                            "平定起义军 " + atk.name + "，威望+40，天命+" + gain + "！",
+                            "Crushed uprising " + atk.name + " (+40 Prestige, +" + gain + " Mandate)!");
                 }
             }
 
@@ -2181,9 +2181,9 @@ namespace CK3TabletopMod
         {
             switch (factionType)
             {
-                case FactionIndependence: return CK3InstitutionSystem.L("要求全派系封臣脱离宗主独立自主", "Demand full independence for all faction vassals");
+                case FactionIndependence: return CK3InstitutionSystem.L("要求派系封臣独立，准许后天命最多降低 12", "Grant faction members independence at a cost of up to 12 Mandate");
                 case FactionAutonomy: return CK3InstitutionSystem.L("要求减免岁贡至宽松档并降低王权", "Demand lenient tribute & lowered Crown Authority");
-                case FactionClaimant: return CK3InstitutionSystem.L("要求另立宗室新君（或大损天命 -15）", "Demand claimant enthronement (or -15 Mandate)");
+                case FactionClaimant: return CK3InstitutionSystem.L("要求另立新君。即使无人接位，让步仍会使天命最多降低 15", "Demand abdication. Conceding costs up to 15 Mandate even if no successor is available");
                 case FactionDecentralize: return CK3InstitutionSystem.L("要求释放超额直辖城邑并削减王权", "Demand releasing excess domain & decentralizing crown");
                 default: return string.Empty;
             }
@@ -2303,7 +2303,8 @@ namespace CK3TabletopMod
             {
                 Kingdom pl = World.world.kingdoms.get(ActivePlayerFactionUltimatum.LiegeId);
                 Kingdom ld = World.world.kingdoms.get(ActivePlayerFactionUltimatum.LeaderId);
-                if (pl == null || !pl.isAlive() || ld == null || !ld.isAlive() || GetHegemon(ld) != pl || pl.isEnemy(ld))
+                if (!_answeringFaction && (!ReferenceEquals(ActivePlayerFactionUltimatum.SourceMap, World.world.map_stats) ||
+                    !CK3UrgentDecision.Live(pl) || !CurrentFactionMember(pl, ld)))
                 {
                     ActivePlayerFactionUltimatum = null;
                 }
@@ -2315,7 +2316,7 @@ namespace CK3TabletopMod
             {
                 Kingdom liege = list[i];
                 if (liege == null || !liege.isAlive() || !liege.isCiv() || liege.wild) continue;
-                if (CountTributaries(liege) == 0) continue;
+                if (ActivePlayerFactionUltimatum?.LiegeId == liege.id || CountTributaries(liege) == 0) continue;
 
                 List<FeudalFactionInfo> factions = EvaluateFactionsForLiege(liege);
                 if (factions.Count == 0) continue;
@@ -2373,96 +2374,126 @@ namespace CK3TabletopMod
         /// </summary>
         public static bool ResolvePlayerFactionUltimatum(int choice, out string msg)
         {
-            msg = string.Empty;
             PendingFactionUltimatum u = ActivePlayerFactionUltimatum;
-            if (u == null)
+            if (u == null || _answeringFaction || (uint)choice > 3 || !CK3UrgentDecision.Ready)
             {
-                msg = CK3InstitutionSystem.L("当前无待决的派系最后通牒。", "No pending faction ultimatum.");
+                msg = CK3InstitutionSystem.L("当前无可执行的派系裁决。", "No faction decision available.");
                 return false;
             }
-            if (World.world == null || World.world.kingdoms == null)
+            Kingdom liege = World.world.kingdoms.get(u.LiegeId);
+            Kingdom leader = World.world.kingdoms.get(u.LeaderId);
+            if (!ReferenceEquals(u.SourceMap, World.world.map_stats) || !CK3UrgentDecision.Live(liege) ||
+                !CurrentFactionMember(liege, leader) || (uint)u.FactionType > FactionDecentralize ||
+                u.MemberIds == null || !u.MemberIds.Contains(u.LeaderId))
             {
                 ActivePlayerFactionUltimatum = null;
+                msg = CK3InstitutionSystem.L("领地或首领归属已变，派系通牒作废。", "Faction no longer valid. Ultimatum dismissed.");
+                return false;
+            }
+            if (!CK3UrgentDecision.MayRule(liege))
+            {
+                msg = CK3InstitutionSystem.L("仅本国领主可裁决这份派系通牒。", "Only this realm's liege can decide.");
                 return false;
             }
 
-            Kingdom liege = World.world.kingdoms.get(u.LiegeId);
-            Kingdom leader = World.world.kingdoms.get(u.LeaderId);
-            if (liege == null || !liege.isAlive() || leader == null || !leader.isAlive())
+            _answeringFaction = true;
+            try
             {
+                var members = new List<long>(u.MemberIds.Count);
+                var seen = new HashSet<long>();
+                foreach (long id in u.MemberIds)
+                    if (seen.Add(id) && CurrentFactionMember(liege, World.world.kingdoms.get(id))) members.Add(id);
+                if (!DecideFaction(u, choice, liege, leader, members, out msg)) return false;
                 ActivePlayerFactionUltimatum = null;
-                msg = CK3InstitutionSystem.L("局势已变，派系通牒自然消散。", "Situation changed; ultimatum dissolved.");
+                BumpHierarchyVersion();
+                CK3InstitutionSystem.NotifyExternalStateChanged();
+                return true;
+            }
+            finally { _answeringFaction = false; }
+        }
+
+        private static bool CurrentFactionMember(Kingdom liege, Kingdom member)
+        {
+            if (!CK3UrgentDecision.Live(member) || member == liege || member.isEnemy(liege) || liege.isEnemy(member))
+                return false;
+            // The hierarchy cache can lag behind an external title reassignment.
+            member.data.get(KeyLiegeId, out long current, -1L);
+            return current == liege.id && GetHegemon(member) == liege;
+        }
+
+        private static bool DecideFaction(PendingFactionUltimatum u, int choice, Kingdom liege, Kingdom leader,
+            List<long> members, out string msg)
+        {
+            int year = Date.getCurrentYear();
+            string key = liege.id + ":" + u.FactionType;
+            if (choice == 0)
+            {
+                string detail = ApplyFactionConcession(liege, u.FactionType, members);
+                if (string.IsNullOrEmpty(detail))
+                {
+                    msg = CK3InstitutionSystem.L("当前无法落实让步条件，未扣威望。", "No concession possible. No prestige spent.");
+                    return false;
+                }
+                FactionCooldownUntilYear[key] = year + 8;
+                msg = string.Format(CK3InstitutionSystem.L("朝廷向【{0}】让步。{1}", "Conceded to {0}. {1}"), u.FactionName, detail);
+                CK3LordPlaySystem.ApplyVassalActionDelta(-25, 10, msg, msg);
+                return true;
+            }
+            if (choice == 1)
+            {
+                if (!CK3UrgentDecision.TryPay(liege, leader, 50, out msg)) return false;
+                int gain = GrantOpinion(liege, leader, 25);
+                VassalSubsidyCalmUntilYear[leader.id] = year + 5;
+                FactionCooldownUntilYear[key] = year + 5;
+                msg = string.Format(CK3InstitutionSystem.L("赐银 50 金拉拢{0}（好感 +{1}），【{2}】休眠 5 年。",
+                    "Paid {0} 50 gold (+{1} Opinion). {2} is dormant for 5 years."), leader.name, gain, u.FactionName);
+                CK3LordPlaySystem.ApplyVassalActionDelta(-5, -6, msg, msg);
                 return true;
             }
 
-            int curYear = Date.getCurrentYear();
-            string cdKey = liege.id + ":" + u.FactionType;
-            Actor ruler = liege.hasKing() && liege.king != null && liege.king.isAlive() ? liege.king : null;
-
-            switch (choice)
+            if (choice == 2 && !u.ArrestFailed)
             {
-                case 0: // 让步妥协
+                if (UnityEngine.Random.value < 0.50f)
                 {
-                    ActivePlayerFactionUltimatum = null;
-                    string detail = ApplyFactionConcession(liege, u.FactionType, u.MemberIds);
-                    FactionCooldownUntilYear[cdKey] = curYear + 8;
-                    msg = string.Format(CK3InstitutionSystem.L("📜 朝廷向【{0}】让步妥协：{1}", "Conceded to {0}: {1}"), u.FactionName, detail);
-                    CK3LordPlaySystem.ApplyVassalActionDelta(-25, 10, msg, msg);
-                    break;
+                    FactionCooldownUntilYear[key] = year + 8;
+                    foreach (long id in members) VassalSubsidyCalmUntilYear[id] = year + 5;
+                    int gained = CK3UrgentDecision.AdjustMandate(liege, 8);
+                    msg = string.Format(CK3InstitutionSystem.L("首领{0}伏罪求饶，【{1}】瓦解，天命 +{2}。",
+                        "{0} backed down. {1} dissolved (+{2} Mandate)."), leader.name, u.FactionName, gained);
+                    CK3LordPlaySystem.ApplyVassalActionDelta(35, -8, msg, msg);
+                    return true;
                 }
-                case 1: // 赐银拉拢 (-50g, +25 opinion, 5y sleep)
-                {
-                    const int bribeCost = 50;
-                    if (ruler == null) { msg = "君位空悬，无法动用私库。"; return false; }
-                    if (ruler.money < bribeCost)
-                    {
-                        msg = string.Format(CK3InstitutionSystem.L("君主私库不足（拉拢需 {0} 金，现有 {1} 金）。", "Need {0}g to bribe faction leader (have {1}g)."), bribeCost, ruler.money);
-                        return false;
-                    }
-                    ActivePlayerFactionUltimatum = null;
-                    ruler.spendMoney(bribeCost);
-                    if (leader.hasKing() && leader.king != null && leader.king.isAlive()) leader.king.addMoney(bribeCost);
-                    CK3PersonalDiplomacySystem.AddDirectOpinionBonus(liege, leader, 25);
-                    VassalSubsidyCalmUntilYear[leader.id] = curYear + 5;
-                    FactionCooldownUntilYear[cdKey] = curYear + 5;
-                    msg = string.Format(CK3InstitutionSystem.L("💰 赐银 50 金拉拢首领 {0}（好感 +25），【{1}】休眠 5 年！", "Bribed {0} with 50g (+25 Opinion); {1} sleeps for 5y!"), leader.name, u.FactionName);
-                    CK3LordPlaySystem.ApplyVassalActionDelta(-5, -6, msg, msg);
-                    break;
-                }
-                case 2: // 逮捕/震慑首领 (50% dissolve +8 Mandate / 50% immediate civil war)
-                {
-                    ActivePlayerFactionUltimatum = null;
-                    if (UnityEngine.Random.value < 0.50f)
-                    {
-                        FactionCooldownUntilYear[cdKey] = curYear + 8;
-                        for (int i = 0; i < u.MemberIds.Count; i++) VassalSubsidyCalmUntilYear[u.MemberIds[i]] = curYear + 5;
-                        AdjustRealmMandateLocal(liege, 8);
-                        msg = string.Format(CK3InstitutionSystem.L("⚖ 雷霆震慑奏效！首领 {0} 伏罪求饶，【{1}】土崩瓦解（天命 +8）！", "Arrest succeeded! {0} backed down; {1} dissolved (+8 Mandate)!"), leader.name, u.FactionName);
-                        CK3LordPlaySystem.ApplyVassalActionDelta(35, -8, msg, msg);
-                    }
-                    else
-                    {
-                        LaunchFactionCivilWar(liege, u.FactionType, u.LeaderId, u.MemberIds);
-                        msg = string.Format(CK3InstitutionSystem.L("⚔ 逮捕失手！{0} 率【{1}】全员揭竿反叛，爆发派系内战！", "Arrest failed! {0} triggered {1} civil war!"), leader.name, u.FactionName);
-                        CK3LordPlaySystem.ApplyVassalActionDelta(10, 12, msg, msg);
-                    }
-                    break;
-                }
-                case 3: // 严词拒绝 -> 立即爆发全派系内战
-                default:
-                {
-                    ActivePlayerFactionUltimatum = null;
-                    LaunchFactionCivilWar(liege, u.FactionType, u.LeaderId, u.MemberIds);
-                    msg = string.Format(CK3InstitutionSystem.L("⚔ 严词拒绝通牒！【{0}】在 {1} 率领下全面起兵反叛！", "Rejected ultimatum! {0} rose in rebellion under {1}!"), u.FactionName, leader.name);
-                    CK3LordPlaySystem.ApplyVassalActionDelta(20, 6, msg, msg);
-                    break;
-                }
+                // A blocked native war must not turn repeated clicks into a free reroll.
+                u.ArrestFailed = true;
             }
+            if (!LaunchFactionCivilWar(liege, u.FactionType, u.LeaderId, members))
+            {
+                msg = choice == 2 ? CK3InstitutionSystem.L("逮捕失手，内战尚未发起。再试逮捕仍会引发内战。",
+                    "Arrest failed. Retrying this choice will try to start the civil war again.") :
+                    CK3InstitutionSystem.L("未能发起派系内战，通牒仍待裁决。", "Civil war could not start. Ultimatum remains pending.");
+                return false;
+            }
+            msg = (choice == 2 ? CK3InstitutionSystem.L("逮捕失手！", "Arrest failed. ") :
+                CK3InstitutionSystem.L("朝廷拒绝通牒！", "Ultimatum rejected. ")) + string.Format(
+                CK3InstitutionSystem.L("{0}率【{1}】起兵，内战已开始。", "{0} led {1} into civil war."), leader.name, u.FactionName);
+            CK3LordPlaySystem.ApplyVassalActionDelta(choice == 2 ? 10 : 20, choice == 2 ? 12 : 6, msg, msg);
+            return true;
+        }
 
-            BumpHierarchyVersion();
-            CK3InstitutionSystem.NotifyExternalStateChanged();
-            if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(msg))
-                TabletopControlUI.Instance.ShowToast(msg);
+        private static int GrantOpinion(Kingdom giver, Kingdom target, int amount)
+        {
+            Actor first = CK3UrgentDecision.Ruler(giver), second = CK3UrgentDecision.Ruler(target);
+            int before = CK3PersonalDiplomacySystem.GetRecord(first, second, false)?.SwayBonus ?? 0;
+            CK3PersonalDiplomacySystem.AddDirectOpinionBonus(giver, target, amount);
+            return (CK3PersonalDiplomacySystem.GetRecord(first, second, false)?.SwayBonus ?? before) - before;
+        }
+
+        private static bool LowerCrownAuthority(Kingdom liege, KingdomInstitution info)
+        {
+            if (info == null || info.CrownAuth <= 0) return false;
+            info.CrownAuth--;
+            liege.data.set("ck3_crown_auth", info.CrownAuth);
+            CK3InstitutionSystem.RefreshCityCapBonus(liege, info);
             return true;
         }
 
@@ -2476,117 +2507,91 @@ namespace CK3TabletopMod
                 case FactionIndependence:
                 {
                     int freed = 0;
-                    for (int i = 0; i < memberIds.Count; i++)
+                    foreach (long id in memberIds)
                     {
-                        Kingdom m = World.world.kingdoms.get(memberIds[i]);
-                        if (m != null && m.isAlive() && GetHegemon(m) == liege)
-                        {
-                            GodReleaseTributary(m);
-                            freed++;
-                        }
+                        Kingdom member = World.world.kingdoms.get(id);
+                        if (CurrentFactionMember(liege, member) && GodReleaseTributary(member)) freed++;
                     }
-                    AdjustRealmMandateLocal(liege, -12);
-                    return string.Format(CK3InstitutionSystem.L("准许 {0} 名封臣脱离独立（天命 -12）", "Granted independence to {0} vassals (-12 Mandate)"), freed);
+                    if (freed == 0) return string.Empty;
+                    int lost = -CK3UrgentDecision.AdjustMandate(liege, -12);
+                    return string.Format(CK3InstitutionSystem.L("准许 {0} 家封臣独立，天命 −{1}。",
+                        "Granted independence to {0} vassals (−{1} Mandate)."), freed, lost);
                 }
                 case FactionAutonomy:
                 {
-                    for (int i = 0; i < memberIds.Count; i++)
+                    int changed = 0;
+                    foreach (long id in memberIds)
                     {
-                        Kingdom m = World.world.kingdoms.get(memberIds[i]);
-                        if (m != null && m.isAlive() && m.data != null && GetHegemon(m) == liege)
-                        {
-                            m.data.set(KeyObligation, ObligationLenient);
-                            m.data.set(KeyWithholdTribute, false);
-                        }
+                        Kingdom member = World.world.kingdoms.get(id);
+                        if (!CurrentFactionMember(liege, member) ||
+                            (GetObligation(member) == ObligationLenient && !IsWithholdingTribute(member))) continue;
+                        member.data.set(KeyObligation, ObligationLenient);
+                        member.data.set(KeyWithholdTribute, false);
+                        changed++;
                     }
-                    if (info != null && info.CrownAuth > 0)
-                    {
-                        info.CrownAuth = Math.Max(0, info.CrownAuth - 1);
-                        if (liege.data != null) liege.data.set("ck3_crown_auth", info.CrownAuth);
-                        CK3InstitutionSystem.RefreshCityCapBonus(liege, info);
-                    }
-                    return CK3InstitutionSystem.L("全派系降税至宽松档，王权降一级", "Lowered taxes to Lenient & Crown Authority -1");
+                    bool lowered = LowerCrownAuthority(liege, info);
+                    if (!lowered && changed == 0) return string.Empty;
+                    return (changed > 0 ? string.Format(CK3InstitutionSystem.L("{0} 家封臣改按宽松契约进贡。",
+                        "{0} vassals are now on lenient terms. "), changed) : "") +
+                        (lowered ? CK3InstitutionSystem.L("王权降一级。", "Crown Authority fell by one.") : "");
                 }
                 case FactionClaimant:
                 {
-                    AdjustRealmMandateLocal(liege, -15);
-                    if (liege.hasKing() && liege.king != null && liege.king.isAlive() && liege.countCities() > 0)
+                    Actor old = CK3UrgentDecision.Ruler(liege), successor = null;
+                    if (old != null && liege.units != null && liege.countCities() > 0)
                     {
-                        // Abdicate in favor of royal/faction compromise if another adult exists; else major Mandate hit
-                        Actor oldKing = liege.king;
-                        Actor successor = null;
-                        if (liege.units != null)
+                        foreach (Actor person in liege.units)
                         {
-                            for (int i = 0; i < liege.units.Count; i++)
-                            {
-                                Actor a = liege.units[i];
-                                if (a != null && a != oldKing && a.isAlive() && a.isAdult())
-                                {
-                                    successor = a;
-                                    break;
-                                }
-                            }
-                        }
-                        if (successor != null)
-                        {
-                            liege.setKing(successor, false);
-                            return string.Format(CK3InstitutionSystem.L("先君退位让贤，新君 {0} 登基（天命 -15）", "Abdicated to {0} (-15 Mandate)"), successor.getName());
+                            if (person == null || person == old || person.data == null || person.kingdom != liege ||
+                                CK3DynastySystem.TryFindLiveActor(person.id) != person || !person.isAdult()) continue;
+                            successor = person;
+                            break;
                         }
                     }
-                    return CK3InstitutionSystem.L("宗室逼宫妥协，天命 -15", "Royal compromise (-15 Mandate)");
+                    if (successor != null) liege.setKing(successor, false);
+                    bool crowned = successor != null && CK3UrgentDecision.Ruler(liege) == successor;
+                    int lost = -CK3UrgentDecision.AdjustMandate(liege, -15);
+                    if (!crowned && lost == 0) return string.Empty;
+                    return crowned ? string.Format(CK3InstitutionSystem.L("新君{0}登基，天命 −{1}。",
+                        "{0} took the throne (−{1} Mandate)."), successor.getName(), lost) :
+                        string.Format(CK3InstitutionSystem.L("宗室逼宫妥协，天命 −{0}。", "Royal compromise (−{0} Mandate)."), lost);
                 }
                 case FactionDecentralize:
-                default:
                 {
-                    string unused;
-                    int released = ReleaseExcessDomainAsVassals(liege, 4, out unused);
-                    if (info != null && info.CrownAuth > 0)
-                    {
-                        info.CrownAuth = Math.Max(0, info.CrownAuth - 1);
-                        if (liege.data != null) liege.data.set("ck3_crown_auth", info.CrownAuth);
-                        CK3InstitutionSystem.RefreshCityCapBonus(liege, info);
-                    }
-                    return string.Format(CK3InstitutionSystem.L("析出 {0} 座超额城邑分封并削减王权", "Released {0} excess cities & lowered Crown Auth"), released);
+                    int released = ReleaseExcessDomainAsVassals(liege, 4, out _);
+                    bool lowered = LowerCrownAuthority(liege, info);
+                    if (!lowered && released == 0) return string.Empty;
+                    return (released > 0 ? string.Format(CK3InstitutionSystem.L("析出 {0} 处超额直辖领地。",
+                        "Released {0} excess domains. "), released) : "") +
+                        (lowered ? CK3InstitutionSystem.L("王权降一级。", "Crown Authority fell by one.") : "");
                 }
+                default: return string.Empty;
             }
         }
 
-        private static void LaunchFactionCivilWar(Kingdom liege, int factionType, long leaderId, List<long> memberIds)
+        private static bool LaunchFactionCivilWar(Kingdom liege, int factionType, long leaderId, List<long> memberIds)
         {
-            if (liege == null || !liege.isAlive() || World.world == null || World.world.kingdoms == null || World.world.wars == null) return;
+            if (!CK3UrgentDecision.Live(liege) || World.world.wars == null) return false;
             Kingdom leader = World.world.kingdoms.get(leaderId);
-            if (leader == null || !leader.isAlive()) return;
-
-            int warKind = factionType == FactionIndependence ? FeudalWarIndependence
-                        : (factionType == FactionClaimant ? FeudalWarClaimLiege : FeudalWarLiberty);
-
+            if (!CurrentFactionMember(liege, leader)) return false;
             WarTypeAsset wt = WarTypeLibrary.rebellion ?? WarTypeLibrary.normal;
-            if (wt == null) return;
+            if (wt == null) return false;
             War w = World.world.wars.newWar(leader, liege, wt);
-            if (w == null) return;
-            RegisterFeudalWar(w.id, warKind);
+            if (w == null || !w.isAlive() || w.hasEnded() || w.main_attacker != leader || w.main_defender != liege) return false;
 
-            for (int i = 0; i < memberIds.Count; i++)
+            int warKind = factionType == FactionIndependence ? FeudalWarIndependence :
+                factionType == FactionClaimant ? FeudalWarClaimLiege : FeudalWarLiberty;
+            RegisterFeudalWar(w.id, warKind);
+            LeaveLiegeAllianceForRebellion(leader, liege);
+            foreach (long id in memberIds)
             {
-                Kingdom m = World.world.kingdoms.get(memberIds[i]);
-                if (m == null || !m.isAlive() || m == leader || m == liege) continue;
-                if (!w.isAttacker(m) && !w.isDefender(m))
-                {
-                    w.joinAttackers(m);
-                }
+                Kingdom member = World.world.kingdoms.get(id);
+                if (member == leader || !CurrentFactionMember(liege, member) || w.isDefender(member) || w.isAttacker(member)) continue;
+                w.joinAttackers(member);
+                if (w.isAttacker(member)) LeaveLiegeAllianceForRebellion(member, liege);
             }
             BumpHierarchyVersion();
-        }
-
-        private static void AdjustRealmMandateLocal(Kingdom k, int delta)
-        {
-            if (k == null || k.data == null || delta == 0) return;
-            int m;
-            k.data.get("ck3_mandate", out m, 65);
-            m = Mathf.Clamp(m + delta, 0, 100);
-            k.data.set("ck3_mandate", m);
-            KingdomInstitution info = CK3InstitutionSystem.GetInfo(k);
-            if (info != null) info.Mandate = m;
+            return true;
         }
 
         // =====================================================================
@@ -2618,13 +2623,18 @@ namespace CK3TabletopMod
                 {
                     if (g > 0 && ey > sy)
                     {
+                        // Old saves have five fields, without a payment year.
+                        int paid = int.MinValue;
+                        if (f.Length > 5 && int.TryParse(f[5], out int year) && year >= sy && year < ey)
+                            paid = year;
                         AnnualTributes.Add(new AnnualTributePact
                         {
                             PayerId = pid,
                             ReceiverId = rid,
                             GoldPerYear = g,
                             StartYear = sy,
-                            EndYear = ey
+                            EndYear = ey,
+                            LastPaidYear = paid
                         });
                     }
                 }
@@ -2634,6 +2644,7 @@ namespace CK3TabletopMod
         public static void FlushTributesToMapStats()
         {
             if (World.world == null || World.world.map_stats == null) return;
+            EnsureTributesLoaded();
             if (World.world.map_stats.custom_data == null) World.world.map_stats.custom_data = new SaveCustomData();
             if (AnnualTributes.Count == 0)
             {
@@ -2651,6 +2662,7 @@ namespace CK3TabletopMod
                   .Append(p.GoldPerYear).Append(',')
                   .Append(p.StartYear).Append(',')
                   .Append(p.EndYear);
+                if (p.LastPaidYear != int.MinValue) sb.Append(',').Append(p.LastPaidYear);
             }
             World.world.map_stats.custom_data.set(KeyAnnualTributesMapStats, sb.ToString());
         }
@@ -2658,9 +2670,10 @@ namespace CK3TabletopMod
         public static bool TrySignAnnualTribute(Kingdom payer, Kingdom receiver, int goldPerYear, out string msg)
         {
             msg = string.Empty;
-            if (payer == null || receiver == null || payer == receiver || !payer.isAlive() || !receiver.isAlive())
+            if (!CK3UrgentDecision.Ready || !CK3UrgentDecision.Live(payer) || !CK3UrgentDecision.Live(receiver) ||
+                payer == receiver || !CK3UrgentDecision.MayRule(payer))
             {
-                msg = CK3InstitutionSystem.L("岁币盟约对象无效。", "Invalid annual tribute target.");
+                msg = CK3InstitutionSystem.L("请以付币国领主身份向别国缔约。", "Only the paying realm may offer annual tribute to another realm.");
                 return false;
             }
             if (payer.isEnemy(receiver))
@@ -2710,9 +2723,10 @@ namespace CK3TabletopMod
         public static bool CancelAnnualTribute(Kingdom payer, Kingdom receiver, out string msg)
         {
             msg = string.Empty;
-            if (payer == null || receiver == null)
+            if (!CK3UrgentDecision.Ready || !CK3UrgentDecision.Live(payer) || !CK3UrgentDecision.Live(receiver) ||
+                payer == receiver || !CK3UrgentDecision.MayRule(payer))
             {
-                msg = CK3InstitutionSystem.L("对象无效。", "Invalid realms.");
+                msg = CK3InstitutionSystem.L("仅付币国可停付岁币。", "Only the paying realm may stop its tribute.");
                 return false;
             }
             EnsureTributesLoaded();
@@ -2724,12 +2738,14 @@ namespace CK3TabletopMod
                 if (p != null && p.PayerId == payer.id && p.ReceiverId == receiver.id)
                 {
                     idx = i;
-                    break;
+                    if (curYear < p.EndYear) break;
                 }
             }
             if (idx < 0)
             {
-                msg = CK3InstitutionSystem.L("未找到可解除的岁币盟约。", "No matching annual tribute pact.");
+                msg = HasAnnualTributeBetween(payer, receiver)
+                    ? CK3InstitutionSystem.L("仅付币国可停付岁币。", "Only the paying realm may stop its tribute.")
+                    : CK3InstitutionSystem.L("当前没有生效的岁币盟约。", "No active tribute pact.");
                 return false;
             }
 
@@ -2817,43 +2833,49 @@ namespace CK3TabletopMod
             for (int i = AnnualTributes.Count - 1; i >= 0; i--)
             {
                 AnnualTributePact p = AnnualTributes[i];
-                if (p == null || curYear >= p.EndYear)
+                if (p == null)
                 {
                     AnnualTributes.RemoveAt(i);
                     continue;
                 }
                 Kingdom payer = World.world.kingdoms.get(p.PayerId);
                 Kingdom receiver = World.world.kingdoms.get(p.ReceiverId);
-                if (payer == null || !payer.isAlive() || receiver == null || !receiver.isAlive() || payer.isEnemy(receiver))
+                if (!CK3UrgentDecision.Live(payer) || !CK3UrgentDecision.Live(receiver) || payer == receiver || payer.isEnemy(receiver))
                 {
                     AnnualTributes.RemoveAt(i);
                     continue;
                 }
-
-                Actor pKing = payer.hasKing() && payer.king != null && payer.king.isAlive() ? payer.king : null;
-                Actor rKing = receiver.hasKing() && receiver.king != null && receiver.king.isAlive() ? receiver.king : null;
-                if (pKing != null)
+                bool notify = TabletopControlUI.Instance != null && CK3LordPlaySystem.IsActive &&
+                    (CK3LordPlaySystem.GetPlayerKingdom() == payer || CK3LordPlaySystem.GetPlayerKingdom() == receiver);
+                if (curYear >= p.EndYear)
                 {
-                    if (pKing.money >= p.GoldPerYear)
-                    {
-                        pKing.addLoot(-p.GoldPerYear);
-                        if (rKing != null) rKing.addLoot(p.GoldPerYear);
-                    }
-                    else
-                    {
-                        // Default on payment!
-                        TributeDefaultCbUntilYear[receiver.id + ":" + payer.id] = curYear + 5;
-                        CK3PersonalDiplomacySystem.AddDirectOpinionBonus(payer, receiver, -25);
-                        AnnualTributes.RemoveAt(i);
-                        if (TabletopControlUI.Instance != null &&
-                            CK3LordPlaySystem.IsActive &&
-                            (CK3LordPlaySystem.GetPlayerKingdom() == payer || CK3LordPlaySystem.GetPlayerKingdom() == receiver))
-                        {
-                            TabletopControlUI.Instance.ShowToast(string.Format(
-                                CK3InstitutionSystem.L("⚠ {0} 无力支付岁币违约！{1} 获得 5 年「讨取岁币」宣战理由！", "{0} defaulted on tribute! {1} gained Tribute CB!"),
-                                payer.name, receiver.name));
-                        }
-                    }
+                    AnnualTributes.RemoveAt(i);
+                    if (notify) TabletopControlUI.Instance.ShowToast(string.Format(CK3InstitutionSystem.L(
+                        "{0}与{1}的岁币盟约已到期，本年不再收付。", "Tribute between {0} and {1} has expired. No payment due."),
+                        payer.name, receiver.name));
+                    continue;
+                }
+                if (p.LastPaidYear == curYear || curYear < p.StartYear) continue;
+                // Automatic settlement must also work between two AI realms.
+                Actor king = CK3UrgentDecision.Ruler(payer);
+                if (king != null && king.money < p.GoldPerYear && CK3UrgentDecision.Ruler(receiver) != null)
+                {
+                    TributeDefaultCbUntilYear[receiver.id + ":" + payer.id] = curYear + 5;
+                    CK3PersonalDiplomacySystem.AddDirectOpinionBonus(payer, receiver, -25);
+                    AnnualTributes.RemoveAt(i);
+                    if (notify) TabletopControlUI.Instance.ShowToast(string.Format(CK3InstitutionSystem.L(
+                        "{0}私库不足 {2} 金，岁币违约，未扣金。{1} 获得 5 年「讨取岁币」宣战理由。",
+                        "{0} defaulted on {2} gold of tribute. No debit. {1} gains a 5-year Tribute CB."),
+                        payer.name, receiver.name, p.GoldPerYear));
+                    continue;
+                }
+                int previous = p.LastPaidYear;
+                p.LastPaidYear = curYear;
+                if (!CK3UrgentDecision.TryPay(payer, receiver, p.GoldPerYear, out string reason))
+                {
+                    p.LastPaidYear = previous;
+                    if (notify) TabletopControlUI.Instance.ShowToast(string.Format(CK3InstitutionSystem.L(
+                        "{0}向{1}交付岁币暂缓。{2}", "Tribute from {0} to {1} deferred. {2}"), payer.name, receiver.name, reason));
                 }
             }
             // Persistence flushed uniformly by CK3InstitutionSystem.FlushToMapStats() on save (zero yearly serialization GC)
@@ -2863,37 +2885,26 @@ namespace CK3TabletopMod
         public static bool TrySubsidizeVassal(Kingdom liege, Kingdom vassal, int gold, out string msg)
         {
             msg = string.Empty;
-            if (liege == null || vassal == null || !liege.isAlive() || !vassal.isAlive())
+            if (!CK3UrgentDecision.Ready || !CK3UrgentDecision.Live(liege) || !CK3UrgentDecision.MayRule(liege) ||
+                !CurrentFactionMember(liege, vassal))
             {
-                msg = CK3InstitutionSystem.L("拨款对象无效。", "Invalid subsidy target.");
-                return false;
-            }
-            if (GetHegemon(vassal) != liege)
-            {
-                msg = CK3InstitutionSystem.L("仅可向本国直属附庸拨款资助。", "Can only subsidize direct vassals.");
+                msg = CK3InstitutionSystem.L("仅可向本国未反叛的直属附庸拨款。", "Can only subsidize your own non-rebelling direct vassals.");
                 return false;
             }
 
             int amount = gold > 0 ? gold : 30;
-            Actor lKing = liege.hasKing() && liege.king != null && liege.king.isAlive() ? liege.king : null;
-            if (lKing != null && lKing.money < amount)
-            {
-                msg = string.Format(CK3InstitutionSystem.L("君主私库不足（拨款需 {0} 金，现有 {1} 金）。", "Need {0}g to subsidize vassal (have {1}g)."), amount, lKing.money);
-                return false;
-            }
-
-            if (lKing != null) lKing.addLoot(-amount);
-            if (vassal.hasKing() && vassal.king != null && vassal.king.isAlive()) vassal.king.addLoot(amount);
+            if (!CK3UrgentDecision.TryPay(liege, vassal, amount, out msg)) return false;
             if (vassal.data != null) vassal.data.set(KeyWithholdTribute, false);
 
-            CK3PersonalDiplomacySystem.AddDirectOpinionBonus(liege, vassal, 22);
+            int gain = GrantOpinion(liege, vassal, 22);
             VassalSubsidyCalmUntilYear[vassal.id] = Date.getCurrentYear() + 4;
             BumpHierarchyVersion();
             CK3InstitutionSystem.NotifyExternalStateChanged();
 
             msg = string.Format(
-                CK3InstitutionSystem.L("💰 向附庸 {0} 拨款 {1} 金：好感 +22，派系异动平息 4 年！", "Subsidized vassal {0} ({1}g): +22 Opinion, faction calmed 4y!"),
-                vassal.name, amount);
+                CK3InstitutionSystem.L("向附庸 {0} 拨款 {1} 金，好感 +{2}，该附庸 4 年内不参加新派系。",
+                    "Subsidized {0} ({1}g) for +{2} Opinion and 4 years away from new factions."),
+                vassal.name, amount, gain);
             if (CK3LordPlaySystem.IsActive && CK3LordPlaySystem.GetPlayerKingdom() == liege)
             {
                 CK3LordPlaySystem.ApplyVassalActionDelta(8, -4, msg, msg);

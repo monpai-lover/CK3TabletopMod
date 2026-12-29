@@ -207,7 +207,8 @@ namespace CK3TabletopMod
             if (uprising != null && uprising.KingdomId == k.id)
             {
                 var box = Folio.Panel(content, Red, uprising.TitleZh, uprising.BodyZh);
-                Folio.Body(box, "怀柔需 35 金，私库不足时改扣 6 天命。自治会析出封臣。离间有三成五风险激化反抗。");
+                Folio.Body(box, "怀柔需 35 金，私库不足时改扣 6 天命。自治会析出封臣。" +
+                    (Lord.IsActive ? "离间需 30 威望，" : "离间") + "有 35% 几率激化反抗。");
                 var row = Native.CreateHRow(box, 2f);
                 string[] labels = { "出兵镇压", "怀柔减税", "准许自治", "离间首领" };
                 for (int i = 0; i < labels.Length; i++)

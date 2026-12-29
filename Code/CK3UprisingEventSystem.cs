@@ -8,6 +8,8 @@ namespace CK3TabletopMod
 {
     public sealed class CK3UprisingEventData
     {
+        internal readonly MapStats SourceMap = World.world?.map_stats;
+        internal bool IntrigueFailed;
         public int Id;
         public long KingdomId;
         public long CityId;
@@ -19,6 +21,95 @@ namespace CK3TabletopMod
         public string LeaderName;
         public int UnrestScore;
         public int SpawnedYear;
+    }
+
+    // The court, lord HUD and legacy controls all dispatch these decisions.
+    // Apply the same ownership and treasury checks regardless of which UI is open.
+    internal static class CK3UrgentDecision
+    {
+        private static bool _transferring;
+
+        internal static bool Ready
+        {
+            get
+            {
+                return TabletopConfig.Enabled && TabletopConfig.EnableInstitutions && CK3InstitutionSystem.Ready &&
+                    !SmoothLoader.isLoading() && !CK3MapReplaySystem.IsReplaying && World.world != null &&
+                    World.world.map_stats != null && World.world.kingdoms != null && World.world.units != null;
+            }
+        }
+
+        internal static bool Live(Kingdom realm)
+        {
+            return realm != null && realm.data != null && realm.id > 0 && realm.isAlive() && !realm.isRekt() &&
+                !realm.wild && realm.isCiv() && World.world.kingdoms.get(realm.id) == realm;
+        }
+
+        internal static bool MayRule(Kingdom realm)
+        {
+            return !CK3LordPlaySystem.IsActive || CK3LordPlaySystem.GetPlayerKingdom() == realm;
+        }
+
+        internal static Actor Ruler(Kingdom realm)
+        {
+            Actor king = realm != null && realm.hasKing() ? realm.king : null;
+            return king != null && king.data != null && king.id > 0 && king.kingdom == realm &&
+                CK3DynastySystem.TryFindLiveActor(king.id) == king ? king : null;
+        }
+
+        internal static int Mandate(Kingdom realm)
+        {
+            KingdomInstitution info = CK3InstitutionSystem.GetInfo(realm);
+            realm.data.get("ck3_mandate", out int value, info != null ? info.Mandate : 65);
+            return Mathf.Clamp(value, 0, 100);
+        }
+
+        internal static int AdjustMandate(Kingdom realm, int delta)
+        {
+            int before = Mandate(realm);
+            int after = Mathf.Clamp(before + delta, 0, 100);
+            realm.data.set("ck3_mandate", after);
+            KingdomInstitution info = CK3InstitutionSystem.GetInfo(realm);
+            if (info != null) info.Mandate = after;
+            return after - before;
+        }
+
+        // In WorldBox, loot and the ruler's displayed private purse are separate
+        // balances. Check both ends before any all-or-nothing transfer.
+        internal static bool TryPay(Kingdom from, Kingdom to, int amount, out string message)
+        {
+            if (_transferring)
+            {
+                message = CK3InstitutionSystem.L("前笔款项正在交割，请稍后再试。", "Another payment is being processed.");
+                return false;
+            }
+            Actor payer = Ruler(from), recipient = Ruler(to);
+            if (payer == null || recipient == null || payer == recipient || amount <= 0)
+            {
+                message = CK3InstitutionSystem.L("双方须各有在位君主，未扣金。", "Both realms need a reigning ruler. No gold spent.");
+                return false;
+            }
+            if (payer.money < amount)
+            {
+                message = string.Format(CK3InstitutionSystem.L("需 {0} 金，私库现有 {1} 金。此次未付款。",
+                    "Need {0} gold, treasury holds {1}. No gold spent."), amount, payer.money);
+                return false;
+            }
+            if (recipient.money > 99999 - amount)
+            {
+                message = CK3InstitutionSystem.L("对方私库已无余地，未扣金。", "The receiving treasury lacks room. No gold spent.");
+                return false;
+            }
+            _transferring = true;
+            try
+            {
+                payer.spendMoney(amount);
+                recipient.addMoney(amount);
+            }
+            finally { _transferring = false; }
+            message = string.Empty;
+            return true;
+        }
     }
 
     /// <summary>
@@ -48,10 +139,11 @@ namespace CK3TabletopMod
         private static bool _unrestLoaded;
         private static int _nextId = 1;
         private static int _lastEventYear = -10;
+        private static bool _resolving;
 
         public static bool IsWindowOpen
         {
-            get { return CK3InternalAffairsNativeWindow.IsOpen; }
+            get { return CK3CourtWindow.Visible || CK3InternalAffairsNativeWindow.IsOpen; }
         }
 
         public static void OnWorldCleared()
@@ -89,6 +181,7 @@ namespace CK3TabletopMod
         public static void FlushToMapStats()
         {
             if (World.world == null || World.world.map_stats == null) return;
+            EnsureUnrestLoaded();
             if (World.world.map_stats.custom_data == null) World.world.map_stats.custom_data = new SaveCustomData();
             if (CityUnrestMap.Count == 0)
             {
@@ -327,12 +420,14 @@ namespace CK3TabletopMod
                 }
             }
 
-            if (PendingEvent != null) return; // Keep 1 crisp active event at a time!
+            if (_resolving || World.world.cities == null) return;
+            if (PendingEvent != null && !Locate(PendingEvent, out _, out _)) PendingEvent = null;
+            if (PendingEvent != null) return;
 
             int year = Date.getCurrentYear();
             if (year - _lastEventYear < 4) return;
 
-            // Prioritize player's kingdom if in Lord Mode, otherwise pick highest-unrest kingdom
+            // A lord cannot adjudicate another kingdom’s unrest in the single pending slot.
             Kingdom worstK = null;
             City worstC = null;
             int worstScore = 0;
@@ -340,16 +435,16 @@ namespace CK3TabletopMod
             for (int i = 0; i < list.Count; i++)
             {
                 Kingdom k = list[i];
-                if (k == null || !k.isAlive() || !k.isCiv() || k.wild || k.countCities() < 2) continue;
+                if (!CK3UrgentDecision.Live(k) || k.countCities() < 2 || (CK3LordPlaySystem.IsActive && k != playerK)) continue;
                 int score;
                 City c = FindMostRestiveCity(k, out score);
                 if (c == null || score < 38) continue;
-                if (k == playerK) score += 20;
                 if (score > worstScore) { worstScore = score; worstK = k; worstC = c; }
             }
 
             if (worstK == null || worstC == null) return;
-            float triggerChance = Mathf.Clamp01((worstScore - 30f) / 90f) * 0.45f;
+            // Only the chance of discovery gets the player's bonus. Report the actual score.
+            float triggerChance = Mathf.Clamp01((worstScore + (worstK == playerK ? 20 : 0) - 30f) / 90f) * 0.45f;
             if (UnityEngine.Random.value > triggerChance) return;
 
             SpawnEventFor(worstK, worstC, worstScore);
@@ -357,19 +452,23 @@ namespace CK3TabletopMod
 
         public static bool TriggerCheckNow(Kingdom preferredK, out string msg)
         {
-            msg = string.Empty;
-            if (preferredK == null || !preferredK.isAlive())
+            if (_resolving || !CK3UrgentDecision.Ready || World.world.cities == null ||
+                !CK3UrgentDecision.Live(preferredK) || !CK3UrgentDecision.MayRule(preferredK))
             {
-                msg = CK3InstitutionSystem.L("未指定有效的查探国家。", "No valid kingdom specified.");
+                msg = CK3InstitutionSystem.L("请在可治理的国家查探起义。", "Choose a kingdom you govern.");
                 return false;
             }
-            // Only reuse PendingEvent if it belongs to THIS exact realm (or its vassal)!
-            if (PendingEvent != null &&
-                (PendingEvent.KingdomId == preferredK.id ||
-                 CK3TributarySystem.IsInRealmOf(World.world != null && World.world.kingdoms != null ? World.world.kingdoms.get(PendingEvent.KingdomId) : null, preferredK)))
+            if (PendingEvent != null && !Locate(PendingEvent, out _, out _)) PendingEvent = null;
+            if (PendingEvent != null)
             {
+                Kingdom current = World.world.kingdoms.get(PendingEvent.KingdomId);
+                if (current != preferredK && (CK3LordPlaySystem.IsActive || !CK3TributarySystem.IsInRealmOf(current, preferredK)))
+                {
+                    msg = "【" + current.name + "】尚有起义待决，不能以新案覆盖。";
+                    return false;
+                }
                 OpenEventWindow();
-                msg = string.Format("🔥 正在查看【{0}】境内待处理的起义事件！", PendingEvent.KingdomName);
+                msg = "正在查看【" + current.name + "】境内的起义事件。";
                 return true;
             }
 
@@ -378,7 +477,7 @@ namespace CK3TabletopMod
             int score;
             int scanned = 0;
             City c = FindMostRestiveCity(preferredK, out score, out scanned);
-            if (c == null)
+            if (c == null && !CK3LordPlaySystem.IsActive)
             {
                 List<Kingdom> vassals = CK3TributarySystem.GetVassals(preferredK);
                 for (int vi = 0; vi < vassals.Count; vi++)
@@ -408,7 +507,7 @@ namespace CK3TabletopMod
                 return false;
             }
 
-            SpawnEventFor(targetK, c, Math.Max(42, score));
+            SpawnEventFor(targetK, c, score);
             OpenEventWindow();
             msg = string.Format("🔥 在【{0}】境内「{1}」查获起义密谋（动荡 {2} 分）！", targetK.name, c.name, score);
             return true;
@@ -435,7 +534,7 @@ namespace CK3TabletopMod
             for (int i = 0; i < k.cities.Count; i++)
             {
                 City c = k.cities[i];
-                if (c == null || !c.isAlive() || c == k.capital || c.isCapitalCity()) continue;
+                if (!Province(k, c) || CK3WarSystem.IsCityOccupied(c)) continue;
                 scannedCount++;
                 int persisted = GetCityUnrest(c);
                 int sc = 12;
@@ -478,7 +577,7 @@ namespace CK3TabletopMod
                 TitleZh = string.Format("🔥 {0} · {1}", c.name, kind),
                 BodyZh = isLoyalist
                     ? string.Format(
-                        "沦陷旧土 {0} 的遗民在首领「{1}」号召下高举【{2}归义军】大旗，遥奉旧主 {2}（动荡度 {3}）！\n若强行镇压，将立即起兵并向旧主称臣回归！请立刻作出裁决：",
+                        "{0} 的遗民追随「{1}」，高举【{2}归义军】大旗（动荡度 {3}）。\n若出兵镇压，叛军将起兵并寻求旧主 {2} 的庇护。",
                         c.name, leader, formerOwner.name, score)
                     : string.Format(
                         "{0} 的百姓与地方豪强在首领「{1}」煽动下聚众抗命，不满动荡度高达 {2}。\n若处理不慎，这股力量将揭竿而起成为敌对起义军！请立刻作出裁决：",
@@ -495,167 +594,214 @@ namespace CK3TabletopMod
             }
         }
 
-        // Choice 0: 铁血镇压 (Spawns real hostile uprising rebel army!)
-        // Choice 1: 怀柔减税 (Pay 35g or -6 Mandate)
-        // Choice 2: 准许自治分封 (Spin off city as loyal vassal!)
-        // Choice 3: 暗杀/收买首领 (65% calm / 35% double-city uprising!)
+        private static bool Province(Kingdom realm, City city)
+        {
+            return city != null && city.data != null && city.isAlive() && !city.isRekt() && city.kingdom == realm &&
+                city != realm.capital && !city.isCapitalCity() && World.world.cities.get(city.id) == city;
+        }
+
+        private static bool Locate(CK3UprisingEventData ev, out Kingdom realm, out City city)
+        {
+            realm = World.world.kingdoms.get(ev.KingdomId);
+            city = World.world.cities.get(ev.CityId);
+            return ReferenceEquals(ev.SourceMap, World.world.map_stats) && CK3UrgentDecision.Live(realm) &&
+                realm.countCities() > 1 && Province(realm, city);
+        }
+
+        private static bool CanLead(Actor actor, City city)
+        {
+            return actor != null && actor.data != null && actor.city == city && actor.kingdom == city.kingdom &&
+                actor != city.kingdom.king && actor.isAdult() && CK3DynastySystem.TryFindLiveActor(actor.id) == actor;
+        }
+
+        private static Actor Founder(City city)
+        {
+            if (CanLead(city.leader, city)) return city.leader;
+            if (city.units != null)
+                foreach (Actor person in city.units)
+                    if (CanLead(person, city)) return person;
+            return null;
+        }
+
         public static bool ResolveChoice(int choiceIndex, out string resultMsg)
         {
-            resultMsg = string.Empty;
             CK3UprisingEventData ev = PendingEvent;
-            if (ev == null) return false;
-            PendingEvent = null;
-
-            Kingdom k = World.world != null && World.world.kingdoms != null ? World.world.kingdoms.get(ev.KingdomId) : null;
-            City c = World.world != null && World.world.cities != null ? World.world.cities.get(ev.CityId) : null;
-            if (k == null || !k.isAlive() || c == null || !c.isAlive() || c.kingdom != k)
+            if (ev == null || _resolving || (uint)choiceIndex > 3 || !CK3UrgentDecision.Ready || World.world.cities == null)
             {
-                CloseEventWindow();
-                resultMsg = CK3InstitutionSystem.L("局势已变，本次起义事件自动平息。", "Situation changed; event resolved.");
+                resultMsg = CK3InstitutionSystem.L("当前没有可执行的起义裁决。", "No uprising decision available.");
+                return false;
+            }
+            if (!Locate(ev, out Kingdom k, out City c))
+            {
+                PendingEvent = null;
+                resultMsg = CK3InstitutionSystem.L("城邑或归属已变，撤销原案，未扣费。", "Province changed. Dismissed without cost.");
+                return false;
+            }
+            if (!CK3UrgentDecision.MayRule(k) || CK3WarSystem.IsCityOccupied(c))
+            {
+                resultMsg = CK3InstitutionSystem.L("仅可裁决本国未失守城邑的起义。", "Only unoccupied provinces you govern can be judged.");
+                return false;
+            }
+
+            _resolving = true;
+            try
+            {
+                bool done = Judge(ev, k, c, choiceIndex, out resultMsg);
+                // A native split is irreversible even if a later binding or war
+                // fails. Never offer a second decision on somebody else's city.
+                if (done || c.kingdom != k)
+                {
+                    PendingEvent = null;
+                    CloseEventWindow();
+                    CK3TributarySystem.BumpHierarchyVersion();
+                    CK3InstitutionSystem.NotifyExternalStateChanged();
+                }
+                return done;
+            }
+            finally { _resolving = false; }
+        }
+
+        private static bool Judge(CK3UprisingEventData ev, Kingdom k, City c, int choice, out string msg)
+        {
+            if (choice == 1)
+            {
+                Actor ruler = CK3UrgentDecision.Ruler(k);
+                if (ruler != null && ruler.money >= 35)
+                {
+                    ruler.spendMoney(35);
+                    msg = "私库支出 35 金，减税抚恤，平息了" + c.name + "的骚乱。";
+                }
+                else
+                {
+                    if (CK3UrgentDecision.Mandate(k) < 6)
+                    {
+                        msg = "怀柔需私库 35 金或天命 6 点。两者皆不足，未扣费。";
+                        return false;
+                    }
+                    CK3UrgentDecision.AdjustMandate(k, -6);
+                    msg = "颁诏赦免赋税，天命 −6，平息了" + c.name + "的骚乱。";
+                }
+                AdjustCityUnrest(c, -45);
+                CK3LordPlaySystem.ApplyVassalActionDelta(0, -10, msg, "Appeased unrest in " + c.name + ".");
                 return true;
             }
 
-            KingdomInstitution info = CK3InstitutionSystem.GetInfo(k);
-            Actor ruler = k.hasKing() ? k.king : null;
-
-            switch (choiceIndex)
+            Actor founder = Founder(c);
+            if (founder == null)
             {
-                case 0: // 铁血镇压 -> real uprising army Kingdom!
+                msg = "城中暂无可领军或受封的成年居民，请另择裁决。";
+                return false;
+            }
+            if (choice == 2)
+            {
+                if (CK3TributarySystem.GetEffectiveTitleTier(k) <= CK3InstitutionSystem.TierCounty)
                 {
-                    SpawnRebelArmy(k, c, extraCity: false);
-                    resultMsg = string.Format("⚔ {0} 揭竿而起！已标定为红色【起义军】，平叛胜利可获天命 +12！", c.name);
-                    break;
+                    msg = "本国爵位不足以分封伯爵领。城邑仍属本国，请另择裁决。";
+                    return false;
                 }
-                case 1: // 怀柔减税
+                Kingdom vassal = c.makeOwnKingdom(founder, pRebellion: false, pFellApart: false);
+                if (!CK3UrgentDecision.Live(vassal) || vassal == k || c.kingdom != vassal)
                 {
-                    if (ruler != null && ruler.data.money >= 35)
-                    {
-                        ruler.data.money -= 35;
-                        resultMsg = string.Format("💰 赐银 35 金减税抚恤，{0} 的起义危机和平化解！", c.name);
-                    }
-                    else
-                    {
-                        if (info != null)
-                        {
-                            info.Mandate = Math.Max(0, info.Mandate - 6);
-                            if (k.data != null) k.data.set("ck3_mandate", info.Mandate);
-                        }
-                        resultMsg = string.Format("📜 颁诏赦免赋税（天命 -6），平息了 {0} 的骚乱。", c.name);
-                    }
-                    AdjustCityUnrest(c, -45);
-                    CK3LordPlaySystem.ApplyVassalActionDelta(0, -10,
-                        "怀柔安抚了 " + c.name + " 的起义动荡。", "Appeased unrest in " + c.name + ".");
-                    break;
+                    msg = "未能成立自治领，未改用其他裁决。";
+                    return false;
                 }
-                case 2: // 准许自治分封
+                if (!CK3TributarySystem.BindVassal(k, vassal, CK3TributarySystem.KindGranted, CK3TributarySystem.ObligationLenient))
                 {
-                    Actor founder = (c.leader != null && c.leader.isAlive()) ? c.leader : null;
-                    if (founder == null && c.units != null)
-                    {
-                        foreach (Actor u in c.units) { if (u != null && u.isAlive() && u.isAdult()) { founder = u; break; } }
-                    }
-                    if (founder != null)
-                    {
-                        Kingdom vas = c.makeOwnKingdom(founder, pRebellion: false, pFellApart: false);
-                        if (vas != null && vas.isAlive())
-                        {
-                            CK3TributarySystem.BindVassal(k, vas, CK3TributarySystem.KindGranted, CK3TributarySystem.ObligationLenient);
-                            resultMsg = string.Format("🏛 准许 {0} 自治，和平析出为宽松契约的效忠封臣！", c.name);
-                            break;
-                        }
-                    }
-                    resultMsg = "分封失败，改以怀柔处理";
-                    break;
+                    msg = c.name + "已析出独立，但未能缔结封臣契约。";
+                    return false;
                 }
-                case 3: // 暗杀/收买首领
-                {
-                    bool isPlayer = CK3LordPlaySystem.IsActive && CK3LordPlaySystem.GetPlayerKingdom() == k;
-                    if (isPlayer) CK3LordPlaySystem.TrySpendPrestige(30);
-                    if (UnityEngine.Random.value < 0.65f)
-                    {
-                        if (info != null)
-                        {
-                            info.Mandate = Math.Min(100, info.Mandate + 5);
-                            if (k.data != null) k.data.set("ck3_mandate", info.Mandate);
-                        }
-                        AdjustCityUnrest(c, -35);
-                        resultMsg = string.Format("🗡 首领「{0}」被收买瓦解，{1} 叛乱不战而散（天命 +5）！", ev.LeaderName, c.name);
-                    }
-                    else
-                    {
-                        SpawnRebelArmy(k, c, extraCity: true);
-                        resultMsg = string.Format("⚠ 密谋败露！{0} 联络周边城邑扩大起义！", c.name);
-                    }
-                    break;
-                }
+                msg = c.name + "已获自治，按宽松契约向本国称臣。";
+                return true;
             }
 
-            CloseEventWindow();
-            CK3TributarySystem.BumpHierarchyVersion();
-            CK3InstitutionSystem.NotifyExternalStateChanged();
-            if (TabletopControlUI.Instance != null && !string.IsNullOrEmpty(resultMsg))
-                TabletopControlUI.Instance.ShowToast(resultMsg);
-            return true;
-        }
-
-        private static void SpawnRebelArmy(Kingdom liege, City primaryCity, bool extraCity)
-        {
-            Actor founder = (primaryCity.leader != null && primaryCity.leader.isAlive()) ? primaryCity.leader : null;
-            if (founder == null && primaryCity.units != null)
+            WarTypeAsset warType = WarTypeLibrary.rebellion ?? WarTypeLibrary.normal;
+            if (World.world.wars == null || warType == null)
             {
-                foreach (Actor u in primaryCity.units) { if (u != null && u.isAlive() && u.isAdult()) { founder = u; break; } }
+                msg = "战争系统尚未就绪，未动用兵力或威望。";
+                return false;
             }
-            if (founder == null) return;
+            if (choice == 0) return SpawnRebelArmy(k, c, founder, warType, false, out msg);
 
-            Kingdom formerOwner = GetFormerOwnerKingdom(primaryCity);
-            bool isLoyalist = formerOwner != null && formerOwner != liege && GetCityUnrest(primaryCity) >= 75;
-
-            Kingdom rebel = primaryCity.makeOwnKingdom(founder, pRebellion: true, pFellApart: false);
-            if (rebel == null || !rebel.isAlive()) return;
-            MarkAsUprisingKingdom(rebel);
-            AdjustCityUnrest(primaryCity, -60);
-
-            if (isLoyalist)
+            bool paid = CK3LordPlaySystem.IsActive;
+            if (paid && !CK3LordPlaySystem.TrySpendPrestige(30))
             {
-                rebel.setName(formerOwner.name + "归义军", pTrack: false);
-                CK3TributarySystem.BindVassal(formerOwner, rebel, CK3TributarySystem.KindDeJure, CK3TributarySystem.ObligationLenient);
-                if (TabletopControlUI.Instance != null)
-                {
-                    TabletopControlUI.Instance.ShowToast(string.Format(
-                        CK3InstitutionSystem.L("🏴 故土归义军：{0} 高举「{1}归义军」大旗起兵，遥奉旧主 {1}！",
-                            "Loyalist Rising: {0} rose as {1} Loyalists!"),
-                        primaryCity.name, formerOwner.name));
-                }
+                msg = "离间首领需要 30 威望。威望不足，起义仍待裁决。";
+                return false;
+            }
+            bool success = true;
+            if (!ev.IntrigueFailed && UnityEngine.Random.value < 0.65f)
+            {
+                int gain = CK3UrgentDecision.AdjustMandate(k, 5);
+                AdjustCityUnrest(c, -35);
+                msg = "首领「" + ev.LeaderName + "」被收买，" + c.name + "的叛乱不战而散（天命 +" + gain + "）。";
             }
             else
             {
-                rebel.setName(primaryCity.name + "起义军", pTrack: false);
+                // A failed native split can be retried, but it cannot reroll the scheme.
+                ev.IntrigueFailed = true;
+                success = SpawnRebelArmy(k, c, founder, warType, true, out msg);
+                if (success) msg = "离间败露！" + msg;
+                else if (c.kingdom == k) msg += " 再试离间仍会触发起兵。";
+            }
+            if (paid)
+            {
+                if (success) msg += " 威望 −30。";
+                else msg += " 已返还 30 威望。";
+                CK3LordPlaySystem.ApplyVassalActionDelta(success ? 0 : 30, 0, success ? msg : null, null);
+            }
+            return success;
+        }
+
+        private static bool SpawnRebelArmy(Kingdom liege, City city, Actor founder, WarTypeAsset type, bool extraCity, out string msg)
+        {
+            Kingdom former = GetFormerOwnerKingdom(city);
+            bool loyalist = former != null && former != liege && GetCityUnrest(city) >= 75;
+            Kingdom rebel = city.makeOwnKingdom(founder, pRebellion: true, pFellApart: false);
+            if (!CK3UrgentDecision.Live(rebel) || rebel == liege || city.kingdom != rebel)
+            {
+                msg = "起义军未能建国，未能开战。";
+                return false;
             }
 
+            // The vanilla rebellion hook labels the defender. In this event the
+            // newly founded rebels attack the incumbent, so keep its old flag.
+            bool prior = IsUprisingKingdom(liege);
+            War war = World.world.wars.newWar(rebel, liege, type);
+            if (!prior && IsUprisingKingdom(liege)) liege.data.set(KeyIsUprising, false);
+            if (war == null || !war.isAlive() || war.hasEnded() || war.main_attacker != rebel || war.main_defender != liege)
+            {
+                msg = city.name + "已脱离本国，但未能建立平叛战争。";
+                return false;
+            }
+            CK3TributarySystem.RegisterFeudalWar(war.id, CK3TributarySystem.FeudalWarUprising);
+            MarkAsUprisingKingdom(rebel);
+            AdjustCityUnrest(city, -60);
+            bool returned = loyalist && CK3TributarySystem.BindVassal(former, rebel,
+                CK3TributarySystem.KindDeJure, CK3TributarySystem.ObligationLenient);
+            rebel.setName(returned ? former.name + "归义军" : city.name + "起义军", pTrack: false);
+            msg = city.name + "已举兵" + (returned ? "归附" + former.name : "反叛") + "，平叛战争已开始。";
             if (extraCity && liege.cities != null && liege.countCities() >= 2)
             {
                 City bonus = null;
                 float bestD2 = float.MaxValue;
                 for (int i = 0; i < liege.cities.Count; i++)
                 {
-                    City oc = liege.cities[i];
-                    if (oc == null || !oc.isAlive() || oc == liege.capital || oc.isCapitalCity()) continue;
-                    float d2 = (oc.city_center - primaryCity.city_center).sqrMagnitude;
-                    if (d2 < bestD2) { bestD2 = d2; bonus = oc; }
+                    City other = liege.cities[i];
+                    if (!Province(liege, other) || CK3WarSystem.IsCityOccupied(other)) continue;
+                    float d2 = (other.city_center - city.city_center).sqrMagnitude;
+                    if (d2 < bestD2) { bestD2 = d2; bonus = other; }
                 }
-                if (bonus != null) bonus.joinAnotherKingdom(rebel, pCaptured: false, pRebellion: true);
+                if (bonus != null)
+                {
+                    bonus.joinAnotherKingdom(rebel, pCaptured: false, pRebellion: true);
+                    if (bonus.kingdom == rebel) msg += bonus.name + "响应起义。";
+                }
             }
-
-            WarTypeAsset wt = WarTypeLibrary.rebellion ?? WarTypeLibrary.normal;
-            if (World.world != null && World.world.wars != null && wt != null)
-            {
-                War w = World.world.wars.newWar(rebel, liege, wt);
-                if (w != null) CK3TributarySystem.RegisterFeudalWar(w.id, CK3TributarySystem.FeudalWarUprising);
-            }
+            return true;
         }
 
         // =====================================================================
-        // Native WorldBox Stone-Framed Event ScrollWindow ("ck3_uprising_event")
+        // Route old uprising shortcuts to the urgent court decisions.
         // =====================================================================
         public static void OpenEventWindow()
         {
@@ -663,7 +809,7 @@ namespace CK3TabletopMod
             Kingdom k = (World.world != null && World.world.kingdoms != null)
                 ? World.world.kingdoms.get(PendingEvent.KingdomId)
                 : null;
-            if (k != null && k.isAlive()) CK3InternalAffairsNativeWindow.Open(k);
+            if (k != null && k.isAlive()) CK3CourtWindow.Open(k);
         }
 
         public static void CloseEventWindow()

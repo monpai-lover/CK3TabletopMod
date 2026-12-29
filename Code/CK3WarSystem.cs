@@ -64,6 +64,7 @@ namespace CK3TabletopMod
 
     public sealed class WarUltimatum
     {
+        internal readonly MapStats SourceMap = World.world?.map_stats;
         public long SenderId;
         public long TargetId;
         public string SenderName;
@@ -102,6 +103,7 @@ namespace CK3TabletopMod
         private static bool _settlingWarGuard;
         public static int OccupationVersion { get; private set; }
         public static WarUltimatum PendingPlayerUltimatum { get; private set; }
+        private static bool _answeringUltimatum;
 
         public static void OnWorldCleared()
         {
@@ -175,6 +177,7 @@ namespace CK3TabletopMod
         public static void FlushToMapStats()
         {
             if (World.world == null || World.world.map_stats == null) return;
+            EnsureLoaded();
             if (World.world.map_stats.custom_data == null) World.world.map_stats.custom_data = new SaveCustomData();
 
             if (Occupations.Count == 0)
@@ -1193,10 +1196,18 @@ namespace CK3TabletopMod
         /// </summary>
         public static bool TrySendWarUltimatum(Kingdom sender, Kingdom target, int cbKind, out string msg)
         {
-            msg = string.Empty;
-            if (sender == null || target == null || sender == target || !sender.isAlive() || !target.isAlive())
+            if (_answeringUltimatum || !CK3UrgentDecision.Ready || !CK3UrgentDecision.Live(sender) ||
+                !CK3UrgentDecision.Live(target) || sender == target || (uint)cbKind > CK3PersonalDiplomacySystem.CbSubjugation ||
+                (!CK3UrgentDecision.MayRule(sender) && !CK3UrgentDecision.MayRule(target)))
             {
-                msg = CK3InstitutionSystem.L("战书目标无效。", "Invalid ultimatum target.");
+                msg = CK3InstitutionSystem.L("战书目标、宣战理由或领主权限无效。", "Invalid ultimatum or authority.");
+                return false;
+            }
+            if (cbKind == CK3PersonalDiplomacySystem.CbSubjugation &&
+                (CK3TributarySystem.GetHegemon(target) == sender ||
+                CK3TributarySystem.GetEffectiveTitleTier(sender) <= CK3TributarySystem.GetEffectiveTitleTier(target)))
+            {
+                msg = CK3InstitutionSystem.L("对方已臣服或爵位不低于本国，不能要求称臣。", "Cannot demand vassalage from this realm.");
                 return false;
             }
             if (sender.isEnemy(target))
@@ -1211,8 +1222,19 @@ namespace CK3TabletopMod
                 return false;
             }
 
-            WarUltimatum u = BuildUltimatum(sender, target, cbKind);
             Kingdom playerK = CK3LordPlaySystem.IsActive ? CK3LordPlaySystem.GetPlayerKingdom() : null;
+            WarUltimatum pending = PendingPlayerUltimatum;
+            if (pending != null && !CurrentUltimatum(pending, World.world.kingdoms.get(pending.SenderId),
+                World.world.kingdoms.get(pending.TargetId)))
+                pending = PendingPlayerUltimatum = null;
+            if (pending != null && (target == playerK ||
+                (pending.SenderId == sender.id && pending.TargetId == target.id) ||
+                (pending.SenderId == target.id && pending.TargetId == sender.id)))
+            {
+                msg = CK3InstitutionSystem.L("已有待决战书，请先裁决原件。", "Resolve the existing ultimatum first.");
+                return false;
+            }
+            WarUltimatum u = BuildUltimatum(sender, target, cbKind);
 
             // If target is player-controlled, hold for player's decision + auto-pause!
             if (playerK != null && target == playerK)
@@ -1244,80 +1266,140 @@ namespace CK3TabletopMod
             yieldChance += opinion * 0.0025f;
             yieldChance = Mathf.Clamp(yieldChance, 0.03f, 0.80f);
 
-            if (UnityEngine.Random.value < yieldChance)
+            _answeringUltimatum = true;
+            try
             {
-                string execMsg;
-                ExecuteUltimatumYield(u, sender, target, out execMsg);
-                msg = string.Format(
-                    CK3InstitutionSystem.L("🕊 {0} 慑于国威，屈辱接受战书：{1}", "{0} yielded to your ultimatum: {1}"),
-                    target.name, execMsg);
-                if (TabletopControlUI.Instance != null) TabletopControlUI.Instance.ShowToast(msg);
+                if (UnityEngine.Random.value < yieldChance)
+                {
+                    if (!ExecuteUltimatumYield(u, sender, target, out msg)) return false;
+                    msg = string.Format(CK3InstitutionSystem.L("{0} 接受战书，{1}。", "{0} yielded to your ultimatum, {1}."),
+                        target.name, msg);
+                    return true;
+                }
+                if (!StartUltimatumWar(u, sender, target))
+                {
+                    msg = string.Format(CK3InstitutionSystem.L("{0} 拒绝战书，宣战未能生效。",
+                        "{0} refused the ultimatum. War declaration failed."), target.name);
+                    return false;
+                }
+                string cause = cbKind == CK3PersonalDiplomacySystem.CbSubjugation ? CK3InstitutionSystem.L("迫使称臣战", "Subjugation War") :
+                    cbKind == CK3PersonalDiplomacySystem.CbDeJureClaim ? CK3InstitutionSystem.L("法理宣称战", "De Jure Claim War") :
+                    CK3InstitutionSystem.L("征服战争", "Conquest War");
+                msg = string.Format(CK3InstitutionSystem.L("{0} 拒绝战书，{1}已经开始。",
+                    "{0} refused the ultimatum. The {1} has begun."), target.name, cause);
+                if (CK3UrgentDecision.MayRule(sender)) CK3LordPlaySystem.ApplyVassalActionDelta(15, 4, msg, msg);
                 return true;
             }
-            else
-            {
-                string warMsg;
-                bool started = CK3PersonalDiplomacySystem.TryDeclareWarWithCB(sender, target, cbKind, out warMsg);
-                msg = string.Format(
-                    CK3InstitutionSystem.L("⚔ {0} 严词拒绝战书！{1}", "{0} rejected the ultimatum! {1}"),
-                    target.name, warMsg);
-                if (TabletopControlUI.Instance != null) TabletopControlUI.Instance.ShowToast(msg);
-                return started;
-            }
+            finally { _answeringUltimatum = false; }
         }
 
         public static bool AcceptPlayerUltimatum(out string msg)
         {
-            msg = string.Empty;
-            WarUltimatum u = PendingPlayerUltimatum;
-            PendingPlayerUltimatum = null;
-            if (u == null || World.world == null || World.world.kingdoms == null)
-            {
-                msg = CK3InstitutionSystem.L("当前无待决战书。", "No pending ultimatum.");
-                return false;
-            }
-            Kingdom sender = World.world.kingdoms.get(u.SenderId);
-            Kingdom target = World.world.kingdoms.get(u.TargetId);
-            if (sender == null || !sender.isAlive() || target == null || !target.isAlive())
-            {
-                msg = CK3InstitutionSystem.L("局势已变，战书作废。", "Situation changed; ultimatum expired.");
-                return true;
-            }
-            string execMsg;
-            ExecuteUltimatumYield(u, sender, target, out execMsg);
-            msg = string.Format(
-                CK3InstitutionSystem.L("🕊 忍辱求和：接受 {0} 战书（{1}），换取 10 年和平。", "Accepted {0}'s ultimatum ({1}) for 10y truce."),
-                sender.name, execMsg);
-            CK3LordPlaySystem.ApplyVassalActionDelta(-25, 12, msg, msg);
-            if (TabletopControlUI.Instance != null) TabletopControlUI.Instance.ShowToast(msg);
-            return true;
+            return AnswerPlayerUltimatum(true, out msg);
         }
 
         public static bool RejectPlayerUltimatum(out string msg)
         {
-            msg = string.Empty;
+            return AnswerPlayerUltimatum(false, out msg);
+        }
+
+        private static bool AnswerPlayerUltimatum(bool accept, out string msg)
+        {
             WarUltimatum u = PendingPlayerUltimatum;
-            PendingPlayerUltimatum = null;
-            if (u == null || World.world == null || World.world.kingdoms == null)
+            if (u == null || _answeringUltimatum || !CK3UrgentDecision.Ready)
             {
-                msg = CK3InstitutionSystem.L("当前无待决战书。", "No pending ultimatum.");
+                msg = CK3InstitutionSystem.L("当前无可裁决的战书。", "No ultimatum available.");
                 return false;
             }
             Kingdom sender = World.world.kingdoms.get(u.SenderId);
             Kingdom target = World.world.kingdoms.get(u.TargetId);
-            if (sender == null || !sender.isAlive() || target == null || !target.isAlive())
+            if (!CurrentUltimatum(u, sender, target))
             {
-                msg = CK3InstitutionSystem.L("对方已亡，战书作废。", "Sender vanished; ultimatum expired.");
+                PendingPlayerUltimatum = null;
+                msg = CK3InstitutionSystem.L("战局、条约或所索城邑已有变化。原战书作废，未付款。", "Ultimatum expired. No payment made.");
+                return false;
+            }
+            if (!CK3UrgentDecision.MayRule(target))
+            {
+                msg = CK3InstitutionSystem.L("仅受书国领主可裁决战书。", "Only the recipient can answer this ultimatum.");
+                return false;
+            }
+
+            _answeringUltimatum = true;
+            try
+            {
+                if (accept)
+                {
+                    if (!ExecuteUltimatumYield(u, sender, target, out msg)) return false;
+                    msg = string.Format(CK3InstitutionSystem.L("接受{0}战书，{1}。对方十年内不得再向我方开战。",
+                        "Accepted {0}'s ultimatum ({1}) for a 10-year truce."), sender.name, msg);
+                }
+                else
+                {
+                    if (!StartUltimatumWar(u, sender, target))
+                    {
+                        msg = CK3InstitutionSystem.L("对方未能宣战，战书仍待裁决。", "War declaration failed. Ultimatum remains pending.");
+                        return false;
+                    }
+                    msg = string.Format(CK3InstitutionSystem.L("拒绝{0}的战书，两国已开战。", "Rejected {0}'s ultimatum. War has begun."), sender.name);
+                }
+
+                PendingPlayerUltimatum = null;
+                if (CK3UrgentDecision.MayRule(target))
+                    CK3LordPlaySystem.ApplyVassalActionDelta(accept ? -25 : 20, accept ? 12 : 5, msg, msg);
                 return true;
             }
-            string warMsg;
-            bool ok = CK3PersonalDiplomacySystem.TryDeclareWarWithCB(sender, target, u.CbKind, out warMsg);
-            msg = string.Format(
-                CK3InstitutionSystem.L("⚔ 严词拒绝 {0} 战书，拔剑迎战！", "Rejected {0}'s ultimatum — War declared!"),
-                sender.name);
-            CK3LordPlaySystem.ApplyVassalActionDelta(20, 5, msg, msg);
-            if (TabletopControlUI.Instance != null) TabletopControlUI.Instance.ShowToast(msg);
-            return ok;
+            finally { _answeringUltimatum = false; }
+        }
+
+        // The general declaration action breaks alliances and grants the active
+        // player an attacker bonus. Here the player can be on either side.
+        private static bool StartUltimatumWar(WarUltimatum order, Kingdom sender, Kingdom target)
+        {
+            WarTypeAsset type = WarTypeLibrary.normal;
+            if (type == null || type.total_war || World.world.wars == null) return false;
+            bool allied = CK3PersonalDiplomacySystem.ArePersonallyAllied(sender, target);
+            if (type.alliance_join && sender.hasAlliance() && sender.getAlliance() == target.getAlliance())
+            {
+                // startWar enlists a shared alliance on BOTH sides. Leave common
+                // allies neutral for this war, without changing the global asset.
+                type = new WarTypeAsset
+                {
+                    id = type.id, name_template = type.name_template, localized_type = type.localized_type,
+                    localized_war_name = type.localized_war_name, path_icon = type.path_icon,
+                    kingdom_for_name_attacker = type.kingdom_for_name_attacker, can_end_with_plot = type.can_end_with_plot,
+                    forced_war = type.forced_war, alliance_join = false
+                };
+            }
+            War war = World.world.diplomacy != null ? World.world.diplomacy.startWar(sender, target, type) :
+                World.world.wars.newWar(sender, target, type);
+            if (war == null || !war.isAlive() || war.hasEnded() || war.main_attacker != sender || war.main_defender != target)
+                return false;
+            if (allied) CK3PersonalDiplomacySystem.TryBreakPersonalAlliance(sender, target, out _);
+            if (order.CbKind == CK3PersonalDiplomacySystem.CbSubjugation)
+                CK3TributarySystem.RegisterFeudalWar(war.id, CK3TributarySystem.FeudalWarSubjugation);
+            CK3TributarySystem.BumpHierarchyVersion();
+            CK3InstitutionSystem.NotifyExternalStateChanged();
+            return true;
+        }
+
+        private static bool DemandCity(Kingdom target, City city)
+        {
+            return city != null && city.data != null && city.isAlive() && !city.isRekt() && city.kingdom == target &&
+                target.countCities() > 1 && city != target.capital && !city.isCapitalCity() &&
+                World.world.cities != null && World.world.cities.get(city.id) == city && !IsCityOccupied(city);
+        }
+
+        private static bool CurrentUltimatum(WarUltimatum order, Kingdom sender, Kingdom target)
+        {
+            if ((uint)order.CbKind > CK3PersonalDiplomacySystem.CbSubjugation ||
+                !ReferenceEquals(order.SourceMap, World.world.map_stats) || !CK3UrgentDecision.Live(sender) ||
+                !CK3UrgentDecision.Live(target) || sender == target || sender.isEnemy(target) ||
+                HasActiveTruceOrDisarm(sender, target, out _)) return false;
+            if (order.CbKind == CK3PersonalDiplomacySystem.CbSubjugation)
+                return CK3TributarySystem.GetHegemon(target) != sender;
+            return order.DemandCityId <= 0 ? order.DemandGold == 40 :
+                DemandCity(target, World.world.cities?.get(order.DemandCityId));
         }
 
         private static WarUltimatum BuildUltimatum(Kingdom sender, Kingdom target, int cbKind)
@@ -1351,7 +1433,7 @@ namespace CK3TabletopMod
             else
             {
                 u.DemandGold = 40;
-                u.DemandSummaryZh = CK3InstitutionSystem.L("奉纳 40 金岁币", "Pay 40 Gold Tribute");
+                u.DemandSummaryZh = CK3InstitutionSystem.L("一次奉纳 40 金", "One-time payment of 40 gold");
             }
             return u;
         }
@@ -1364,7 +1446,7 @@ namespace CK3TabletopMod
             for (int i = 0; i < target.cities.Count; i++)
             {
                 City c = target.cities[i];
-                if (c == null || !c.isAlive() || c.isCapitalCity()) continue;
+                if (!DemandCity(target, c)) continue;
                 string rsn;
                 int cost = EvaluateCityPeaceCostInternal(sender, c, null, null, out rsn);
                 if (cost < bestScore)
@@ -1376,59 +1458,57 @@ namespace CK3TabletopMod
             return best;
         }
 
-        private static void ExecuteUltimatumYield(WarUltimatum u, Kingdom sender, Kingdom target, out string execMsg)
+        private static bool ExecuteUltimatumYield(WarUltimatum u, Kingdom sender, Kingdom target, out string execMsg)
         {
-            execMsg = string.Empty;
-            int curYear = Date.getCurrentYear();
             if (u.CbKind == CK3PersonalDiplomacySystem.CbSubjugation)
             {
-                CK3TributarySystem.GodMakeTributary(sender, target);
-                execMsg = CK3InstitutionSystem.L("已奉表称臣", "Submitted as vassal");
+                if (!CK3TributarySystem.GodMakeTributary(sender, target))
+                {
+                    execMsg = CK3InstitutionSystem.L("未能缔结封臣契约，停战条约未生效。", "Vassalage failed. No truce signed.");
+                    return false;
+                }
+                execMsg = CK3InstitutionSystem.L("奉表称臣", "Submitted as vassal");
             }
-            else if (u.DemandCityId > 0 && World.world != null && World.world.cities != null)
+            else if (u.DemandCityId > 0)
             {
-                City c = World.world.cities.get(u.DemandCityId);
-                if (c != null && c.isAlive() && c.kingdom == target && target.countCities() > 1)
+                City c = World.world.cities?.get(u.DemandCityId);
+                if (!DemandCity(target, c))
                 {
-                    if (c.data != null) c.data.set(CK3UprisingEventSystem.KeyFormerKingdomId, target.id.ToString());
-                    c.joinAnotherKingdom(sender, pCaptured: false, pRebellion: false);
-                    execMsg = string.Format(CK3InstitutionSystem.L("割让「{0}」", "Ceded {0}"), c.name);
+                    execMsg = CK3InstitutionSystem.L("所索城邑不可割让，未改收金钱。", "The demanded city cannot be ceded. No gold taken.");
+                    return false;
                 }
-                else
+                c.joinAnotherKingdom(sender, pCaptured: false, pRebellion: false);
+                if (c.kingdom != sender)
                 {
-                    TransferGoldBetweenRulers(target, sender, 40);
-                    execMsg = CK3InstitutionSystem.L("赔付 40 金岁币", "Paid 40g tribute");
+                    execMsg = CK3InstitutionSystem.L("割让未完成，停战条约未生效。", "Cession failed. No truce signed.");
+                    return false;
                 }
+                c.data.set(CK3UprisingEventSystem.KeyFormerKingdomId, target.id.ToString());
+                execMsg = string.Format(CK3InstitutionSystem.L("割让「{0}」", "Ceded {0}"), c.name);
             }
             else
             {
-                int amt = u.DemandGold > 0 ? u.DemandGold : 40;
-                TransferGoldBetweenRulers(target, sender, amt);
-                execMsg = string.Format(CK3InstitutionSystem.L("赔付 {0} 金岁币", "Paid {0}g tribute"), amt);
+                if (!CK3UrgentDecision.TryPay(target, sender, u.DemandGold, out execMsg)) return false;
+                execMsg = string.Format(CK3InstitutionSystem.L("一次赔付 {0} 金", "Paid {0} gold in full"), u.DemandGold);
             }
 
-            // Grant 10-year truce so sender cannot immediately double-dip
-            AddOrUpdateTreaty(target.id, sender.id, curYear + TreatyDurationYears, true, false, 0);
+            // Only a completed concession prevents the sender from demanding more.
+            AddOrUpdateTreaty(target.id, sender.id, Date.getCurrentYear() + TreatyDurationYears, true, false, 0);
             FlushToMapStats();
             CK3TributarySystem.BumpHierarchyVersion();
             CK3InstitutionSystem.NotifyExternalStateChanged();
+            return true;
         }
 
+        // Annual reparations may be partial, unlike the price in a war ultimatum.
         private static void TransferGoldBetweenRulers(Kingdom payer, Kingdom receiver, int amount)
         {
-            if (amount <= 0) return;
-            Actor pRuler = payer != null && payer.hasKing() && payer.king != null && payer.king.isAlive() ? payer.king : null;
-            Actor rRuler = receiver != null && receiver.hasKing() && receiver.king != null && receiver.king.isAlive() ? receiver.king : null;
-            int actual = amount;
-            if (pRuler != null)
-            {
-                actual = Math.Min(amount, Math.Max(0, pRuler.money));
-                if (actual > 0) pRuler.addLoot(-actual);
-            }
-            if (rRuler != null && actual > 0)
-            {
-                rRuler.addLoot(actual);
-            }
+            Actor from = CK3UrgentDecision.Ruler(payer), to = CK3UrgentDecision.Ruler(receiver);
+            if (from == null || to == null || from == to) return;
+            int actual = Math.Min(amount, Math.Min(from.money, 99999 - to.money));
+            if (actual <= 0) return;
+            from.spendMoney(actual);
+            to.addMoney(actual);
         }
 
         /// <summary>Settles war cleanly: transfers occupied cities via Peace Cost Budget, triggers feudal outcomes, clears occupations!</summary>
@@ -1634,7 +1714,7 @@ namespace CK3TabletopMod
             {
                 Kingdom s = World.world.kingdoms.get(PendingPlayerUltimatum.SenderId);
                 Kingdom tgt = World.world.kingdoms.get(PendingPlayerUltimatum.TargetId);
-                if (s == null || !s.isAlive() || tgt == null || !tgt.isAlive() || s.isEnemy(tgt))
+                if (!_answeringUltimatum && !CurrentUltimatum(PendingPlayerUltimatum, s, tgt))
                 {
                     PendingPlayerUltimatum = null;
                 }
