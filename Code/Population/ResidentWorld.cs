@@ -228,6 +228,7 @@ namespace CK3TabletopMod
 
         static bool Special(ActorData a)
         {
+            if(CK3Cavalry.ProtectFromCensus(a))return true;
             if (a.favorite || a.custom_name || a.profession != UnitProfession.Unit ||
                 a.clan >= 0 || a.army >= 0 || a.plot >= 0 || a.transportID >= 0 ||
                 a.id == CK3LordPlaySystem.PlayerActorId || a.kills > 0 || a.level >= 5) return true;

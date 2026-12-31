@@ -587,6 +587,44 @@ namespace CK3TabletopMod
             }
         }
 
+        private static string MountAction(Actor actor)
+        {
+            if (CK3Cavalry.IsMounted(actor)) return CK3InstitutionSystem.L("下马  →", "Dismount  →");
+            if (CK3Cavalry.GetHorse(actor) != null) return CK3InstitutionSystem.L("上马  →", "Mount  →");
+            return CK3InstitutionSystem.L("领马并骑乘  →", "Claim and mount  →");
+        }
+
+        private static void ShowMountRows(UnitWindow window, Actor actor)
+        {
+            if (CK3NativeEngine.IsActive || !actor.isAlive()) return;
+            if (CK3Cavalry.IsHorse(actor))
+            {
+                AddRow(window, CK3InstitutionSystem.L("战马", "Warhorse"), CK3Cavalry.Describe(actor), "iconKings");
+                return;
+            }
+            if (!CK3Cavalry.Eligible(actor)) return;
+            KeyValueField status = window.showStatRow(CK3InstitutionSystem.L("坐骑", "Steed"),
+                CK3Cavalry.Describe(actor), null, MetaType.None, -1L, false, "iconKings", null, null, false);
+            if (CK3LordPlaySystem.IsActive && (actor.kingdom == null ||
+                actor.kingdom != CK3LordPlaySystem.GetPlayerKingdom())) return;
+            KeyValueField action = window.showStatRow(CK3InstitutionSystem.L("骑乘指令", "Riding"),
+                MountAction(actor), null, MetaType.None, -1L, false, "iconKings", null, null, false);
+            if (action == null) return;
+            long id = actor.id;
+            action.on_click_value = () =>
+            {
+                if (SelectedUnit.unit != actor || !CK3Cavalry.Eligible(actor) || actor.id != id ||
+                    action == null || action.value == null || action.value.text != MountAction(actor) ||
+                    (CK3LordPlaySystem.IsActive && (actor.kingdom == null ||
+                    actor.kingdom != CK3LordPlaySystem.GetPlayerKingdom()))) return;
+                string message;
+                CK3Cavalry.TryToggle(actor, out message);
+                if (status != null && status.value != null) status.value.text = CK3Cavalry.Describe(actor);
+                action.value.text = MountAction(actor);
+                TabletopControlUI.Instance?.ShowToast(message);
+            };
+        }
+
         [HarmonyPatch(typeof(UnitWindow), "showStatsRows")]
         public static class Patch_UnitWindow_ShowStatsRows
         {
@@ -597,6 +635,7 @@ namespace CK3TabletopMod
                 {
                     Actor a = SelectedUnit.unit;
                     if (a == null || a.isRekt()) return;
+                    ShowMountRows(__instance,a);
 
                     if (a.isKing() && a.kingdom != null)
                     {

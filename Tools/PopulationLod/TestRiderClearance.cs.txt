@@ -1,0 +1,122 @@
+using System;
+namespace CK3TabletopMod
+{
+    public static class RiderClearanceCases
+    {
+        static void Posture()
+        {
+            var seat = new SaddleView();
+            if (seat.Fraction(0,false)!=0 || seat.Fraction(.25f,false)!=.25f ||
+                seat.Fraction(-1,false)!=0 || seat.Fraction(8,false)!=1)
+                throw new Exception("live animation");
+            seat=default(SaddleView);
+            if (seat.Fraction(0,true)!=1 || seat.Fraction(0,false)!=1 ||
+                seat.Fraction(.5f,false)!=1) throw new Exception("paused boarding");
+            seat=default(SaddleView);
+            if (seat.Fraction(.25f,false)!=.25f || seat.Fraction(.3f,true)!=1 ||
+                seat.Fraction(.3f,false)!=1) throw new Exception("pause then resume");
+            foreach(float w in new[]{800f,1280f,1920f,3840f})
+            foreach(float cell in new[]{18f,32f,56f,84f,124f})
+            for(int i=0;i<=120;i++)
+            {
+                float foot=i*w/120;
+                var c=RiderClearance.Project(foot,400,cell,w);
+                float mark=c.NativeOffset(foot,cell,w);
+                float bx=foot+mark*cell;
+                if(Math.Abs(mark)<1.10f || bx<.42f*cell || bx>w-.42f*cell ||
+                    (mark*c.Shift>0 && Math.Abs(mark-c.Shift)<1.06f))
+                    throw new Exception("mounted standard overlap");
+            }
+        }
+
+        static void Coverage()
+        {
+            const int limit=50;
+            var inactive=SaddleSight.Start(1,2,3,0,0,0);
+            if(inactive.Active || inactive.Opacity(1,2,3,.1f,.1f,.1f)!=1)
+                throw new Exception("inactive coverage");
+            for(int i=-limit;i<=limit;i++)
+            for(int j=-limit;j<=limit;j++)
+            {
+                float x=i*.02f,y=j*.02f,z=-.6f;
+                var p=SaddleSight.Start(15,10,0,x,y,z);
+                if(!p.Active || p.Opacity(15+3*x,10+3*y,3*z,.6f,.6f,1.2f)>.2f ||
+                   p.Opacity(15-3*x,10-3*y,-3*z,.5f,.4f,.35f)!=1 ||
+                   p.Opacity(15+38*x,10+38*y,38*z,.25f,.27f,.33f)!=1 ||
+                   p.Opacity(22+2*x,10+2*y,2*z,.1f,.2f,.25f)!=1)
+                    throw new Exception("wrong side of sight line");
+            }
+            var direct=SaddleSight.Start(0,0,0,0,0,-1);
+            float last=0;
+            for(int j=0;j<2048;j++)
+            {
+                float a=direct.Opacity(j/1024f,0,-2,.8f,.8f,.9f);
+                if(a<last-1e-6f || a<.17f || a>1)throw new Exception("fade discontinuity");
+                last=a;
+            }
+        }
+
+        static void Edges()
+        {
+            // The coarse bounds include empty corners after yaw. A foot-wide
+            // beam must not obscure a rider several feet clear of the long edge.
+            var line=SaddleSight.Start(0,0,0,0,0,-1);
+            float r=(float)Math.Sqrt(.5);
+            for(int i=0;i<512;i++)
+            {
+                float u=(float)Math.Cos(i*.032),v=(float)Math.Sin(i*.032);
+                SightAxis x=new SightAxis(u*2,v*2,0),y=new SightAxis(-v*3,u*3,0),z=new SightAxis(0,0,-.5f);
+                if(line.Oriented(0,0,-2,2,.1f,1,x,y,z,false)>.2f ||
+                    line.Oriented(-v*1.1f,u*1.1f,-2,2,.1f,1,x,y,z,false)!=1 ||
+                    line.Oriented(u*4.6f,v*4.6f,-2,2,.1f,1,x,y,z,false)!=1 ||
+                    line.Oriented(0,0,2,2,.1f,1,x,y,z,false)!=1 ||
+                    line.Oriented(0,0,-2,2,.1f,1,x,y,z,true)>.2f)
+                    throw new Exception("oriented sight and signed scales");
+            }
+            var sa=new SightAxis(r,r,0);
+            var sb=new SightAxis(-r,r,0);
+            var sc=new SightAxis(0,0,1);
+            if(line.Opacity(-1,1,-2,4,4,1)>.2f ||
+                line.Oriented(-1,1,-2,4,.1f,.3f,sa,sb,sc,false)!=1)
+                throw new Exception("rotated empty corner");
+            var straight=new SightAxis(1,0,0);
+            var up=new SightAxis(0,1,0);
+            if(line.Oriented(1.7f,1.7f,-3,2,2,2,straight,up,sc,true)<.95f ||
+               line.Oriented(0,0,-3,2,2,2,straight,up,sc,true)>.2f ||
+               line.Oriented(1.7f,1.7f,-3,2,2,2,straight,up,sc,false)>.2f)
+                throw new Exception("canopy silhouette");
+        }
+
+        public static string Check()
+        {
+            Coverage();
+            Edges();
+            Posture();
+            int tested=0;
+            if(RiderClearance.Project(40,50,4,900).Active)throw new Exception("distant");
+            var sample=RiderClearance.Project(848,464,56,1920);
+            if(!sample.Overlaps(810,378,76,22))throw new Exception("missed original overlap");
+            foreach (int width in new[]{ 960,1280,1920,2560,3840 })
+            foreach (float cell in new[]{ 6f,10f,16f,18f,28f,54f,80f,98f,140f })
+            foreach (float badge in new[]{72f,118f,208f})
+            for(int i=0;i<=18;i++)
+            for(int j=0;j<=20;j++)
+            {
+                float x=10+(width-20)*i/18f;
+                float floor=width*.44f;
+                float feet=20+(floor-20f)*j/20f;
+                var c=RiderClearance.Project(x,feet,cell,width);
+                if (!c.Active || Math.Abs(c.Shift)>1.321f ||
+                    (cell>=18f && Math.Abs(c.Shift)<1.31f))throw new Exception("flag distance");
+                float y=feet-cell*1.2f;
+                c.Adjust(ref x,ref y,badge,floor,width);
+                x=(float)Math.Round(Math.Max(2,Math.Min(width-badge-2,x-badge*.5f)));
+                y=(float)Math.Round(y-11);
+                if (c.Overlaps(x-1,y-1,badge+2,24) || x<2 || x+badge>width-2 ||
+                    y<43 || y+22>floor)throw new Exception("rider clearance "+width+" "+cell+" "+i+" "+j+" "+x+" "+y);
+                tested++;
+            }
+            return "PASS "+tested+" projected mounted captains, paused boarding, 2420 pennant positions, 10201 selected rider rays, 512 rotated bounds and crowns, HUD edges, horse clearance and banner scaling";
+        }
+    }
+}

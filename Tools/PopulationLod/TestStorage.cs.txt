@@ -49,6 +49,13 @@ namespace CK3TabletopMod
     sealed class World
     {
         internal static World world;
+        internal WorldTile Active;
+        internal int Reads;
+        internal WorldTile GetTile(int x,int y)
+        {
+            Reads++;
+            return Active!=null && Active.pos.x==x && Active.pos.y==y ? Active : null;
+        }
         internal World subspecies;
         internal Subspecies get(long id) { return null; }
     }
@@ -84,6 +91,7 @@ namespace CK3TabletopMod
         internal WorldTile status {get {return this;}}
         internal int housing_total;
         internal WorldTile pos;
+        internal int tile_id;
         internal int x,y;
         internal long id;
     }
@@ -113,7 +121,7 @@ namespace CK3TabletopMod
         internal sealed class Trip {}
         internal readonly partial struct Resident
         {
-            internal void Address() {}
+            internal void ChangeAddress(int location) { PlaceId=location; }
         }
     }
 }
@@ -1264,6 +1272,58 @@ public static class StorageTests
         Console.WriteLine("PASS "+total+" adult, child, annual, stock and hunger boundaries");
     }
 
+    static void CheckStreetPositions()
+    {
+        var original=World.world;
+        try
+        {
+            var w=World.world=new World();
+            int total=0;
+            foreach(bool unpack in new[]{false,true})
+            foreach(long house in new[]{-1L,0L,123L,long.MaxValue})
+            foreach(int coord in new[]{0,12,short.MaxValue,short.MinValue,72191})
+            foreach(bool canonical in new[]{false,true})
+            {
+                int mark=++total;
+                var town=new ResidentWorld.Town();
+                var input=NewCitizen(48100+mark);
+                input.homeBuildingID=house;
+                input.x=11;
+                input.y=12;
+                var person=Add(town,input);
+                if(person.Full!=null)throw new Exception("Street fixture was not packed");
+                if(unpack && person.Data.id!=input.id)throw new Exception("Street fixture changed identity");
+                var lease=new ResidentWorld.ReadLease();
+                var frozen=town.Book.Share(lease,1);
+                try
+                {
+                    var position=new WorldTile{ x=coord,y=coord+1 };
+                    var target=new WorldTile{pos=position,tile_id=441};
+                    w.Active=canonical?new WorldTile{pos=position,tile_id=113}:null;
+                    int reads=w.Reads;
+                    person.PositionAt(target);
+                    int place=house>=0 || !canonical ? -1 : 113;
+                    var after=person.Export();
+                    if((person.Full!=null)!=unpack || person.Id!=input.id || person.House!=house ||
+                        after.x!=coord || after.y!=coord+1 || person.PlaceId!=place ||
+                        w.Reads-reads!=(house>=0?0:1))throw new Exception("Incorrect walker "+mark);
+                    if(!unpack && (frozen[0][0].X!=11 || frozen[0][0].Y!=12 ||
+                        frozen[0][0].House!=house))throw new Exception("Position mutated snapshot");
+                    person.PositionAt(target);
+                    if(person.PlaceId!=place)throw new Exception("Repeat position edit");
+                    person.House=house<0 ? 45 : -1;
+                    person.PositionAt(target);
+                    if(person.PlaceId!=(house>=0 && canonical ? 113 : -1))
+                        throw new Exception("Shelter reassignment");
+                }
+                finally { lease.Close(); }
+            }
+            if(total!=80)throw new Exception("Street coverage");
+            Console.WriteLine("PASS 80 full and packed walker positions with leases, wide coordinates, housing and missing tiles");
+        }
+        finally { World.world=original; }
+    }
+
     public static string Check()
     {
         CheckFamilySharing();
@@ -1282,6 +1342,7 @@ public static class StorageTests
         CheckIdentityFields();
         CheckWideLinks();
         CheckPageSize();
+        CheckStreetPositions();
         var t=new ResidentWorld.Town();
         var first=NewCitizen(1);
         var a=Add(t,first);

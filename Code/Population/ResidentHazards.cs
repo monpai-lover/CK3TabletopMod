@@ -34,7 +34,11 @@ namespace CK3TabletopMod
             internal void Address()
             {
                 int location = CurrentPlace();
-                if (location == PlaceId) return;
+                if (location!=PlaceId) ChangeAddress(location);
+            }
+
+            void ChangeAddress(int location)
+            {
                 if (PlaceId != -2) LeaveAddress();
                 var book = Home.Addresses;
                 Home.SampledAt = -1;

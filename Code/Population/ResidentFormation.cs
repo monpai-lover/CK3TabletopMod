@@ -64,4 +64,58 @@ namespace CK3TabletopMod
             return safe && far && quiet && ((group+(actor>>2)+tick)&3)!=0;
         }
     }
+
+    // A native batch may revisit a given idle guard at intervals other
+    // than one frame. Four-frame spacing can always miss his assigned
+    // phase. Limit one pending decision by elapsed frames, even across
+    // skipped visits and the signed frame counter wrapping.
+    internal sealed class MusterWait<T> where T : class
+    {
+        sealed class Stamp
+        {
+            internal long Person, Army;
+            internal int Start;
+            internal bool Pending;
+        }
+
+        readonly System.Runtime.CompilerServices.ConditionalWeakTable<T,Stamp> requests =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<T,Stamp>();
+        internal int Expired { get; private set; }
+        internal int ChangedOrders { get; private set; }
+
+        // The game owns the actor. A stamp neither retains that actor nor
+        // follows a replacement character assigned the same native object.
+        internal bool Wait(T actor,long person,long army,int frame,bool eligible)
+        {
+            if (actor==null) return false;
+            if (!requests.TryGetValue(actor,out var state))
+            {
+                if (!eligible) return false;
+                requests.Add(actor,state=new Stamp());
+            }
+            if (!eligible)
+            {
+                state.Pending=false;
+                return false;
+            }
+            if (!state.Pending || state.Person!=person)
+            {
+                state.Pending=true;
+                state.Person=person;
+                state.Army=army;
+                state.Start=frame;
+                return true;
+            }
+            if (state.Army!=army)
+            {
+                state.Pending=false;
+                ChangedOrders++;
+                return false;
+            }
+            if (unchecked((uint)(frame-state.Start))<3u) return true;
+            state.Pending=false;
+            Expired++;
+            return false;
+        }
+    }
 }

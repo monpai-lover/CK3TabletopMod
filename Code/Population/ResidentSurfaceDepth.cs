@@ -33,11 +33,12 @@ namespace CK3TabletopMod
         float Height(int k,int x,int y)
         {
             float v=vertices[k];
-            if(v!=0)return v-1;
-            // Terrain displacement is non-negative. Offset the cached
-            // value by one to distinguish untouched vertices from water.
+            // Ground displacement is non-negative. Keep every positive
+            // float unchanged, reserve -1 for water, and 0 for a cold sample.
+            if(v>0)return v;
+            if(v<0)return 0;
             float h=sample(x*wx,y*wy);
-            vertices[k]=h+1;
+            vertices[k]=h>0?h:-1f;
             return h;
         }
 
@@ -61,6 +62,7 @@ namespace CK3TabletopMod
                 float a=Height(k,i,j), b=Height(k+1,i+1,j);
                 float c=Height(k+stride,i,j+1),d=Height(k+stride+1,i+1,j+1);
                 if(a<=result && b<=result && c<=result && d<=result)continue;
+                if(a==b && a==c && a==d){result=a; continue;}
                 float l=x0>i?x0-i:0,r=x1<i+1?x1-i:1;
                 float s=y0>j?y0-j:0,t=y1<j+1?y1-j:1;
                 // On either side of the grid diagonal the plane has a

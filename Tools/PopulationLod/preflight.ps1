@@ -321,3 +321,23 @@ try {
 } finally {
     Pop-Location
 }
+
+$reunionSource = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../Code/CavalryReunion.cs'))
+$reunionTests = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'TestReunion.cs.txt')).Replace('using System;','')
+Add-Type -TypeDefinition ($reunionSource + [Environment]::NewLine + $reunionTests)
+[CK3TabletopMod.ReunionCases]::Check()
+
+$riderSource = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../Code/RiderClearance.cs'))
+$riderTests = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'TestRiderClearance.cs.txt')).Replace('using System;','')
+Add-Type -TypeDefinition ($riderSource + [Environment]::NewLine + $riderTests)
+[CK3TabletopMod.RiderClearanceCases]::Check()
+
+$patrolSource = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../Code/PatrolSight.cs'))
+$patrolTests = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'TestPatrol.cs.txt'))
+Add-Type -TypeDefinition (("using System;"+[Environment]::NewLine)+$patrolSource + [Environment]::NewLine + $patrolTests.Replace('using System;',''))
+[CK3TabletopMod.PatrolCases]::Check()
+
+$seedWalkSource = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../Code/Population/ResidentSeedWalk.cs'))
+$seedWalkTests = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'TestSeedWalk.cs.txt')).Replace('using System;','')
+Add-Type -TypeDefinition ($seedWalkSource + [Environment]::NewLine + $seedWalkTests)
+[CK3TabletopMod.SeedWalkCases]::Check()

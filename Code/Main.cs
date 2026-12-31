@@ -24,6 +24,7 @@ namespace CK3TabletopMod
             LogInfo("Loading CK3 3D Antique Tabletop Mod from: " + ModFolderPath);
 
             TabletopConfig.Initialize(ModFolderPath);
+            CK3Cavalry.RegisterStud();
             ApplyHarmonyPatches();
 
             GameObject host = new GameObject("CK3TabletopMod_RuntimeHost");
@@ -34,6 +35,7 @@ namespace CK3TabletopMod
 
             host.AddComponent<ResidentPacing>();
             host.AddComponent<MapModeBridge>();
+            host.AddComponent<CK3StudPowers>();
             host.AddComponent<CK3EraAtmosphereController>();
             host.AddComponent<CK3InstitutionRuntime>();
             host.AddComponent<CK3InstitutionPanelUI>();
@@ -98,6 +100,7 @@ namespace CK3TabletopMod
         {
             if (_harmony != null)
             {
+                CK3Cavalry.OnUnload();
                 ResidentPacing.Release();
                 ResidentDispatch.Clear();
                 _harmony.UnpatchSelf();

@@ -48,7 +48,7 @@ namespace CK3TabletopMod
     {
         static bool Prefix(Actor pActor, ref BehResult __result)
         {
-            if (!(pActor?.army!=null && ResidentMuster.Hold(pActor)) && !ResidentWorld.DeferPlan(pActor)) return true;
+            if (!(pActor?.army!=null && ResidentMuster.Defer(pActor)) && !ResidentWorld.DeferPlan(pActor)) return true;
             __result = BehResult.RepeatStep;
             return false;
         }

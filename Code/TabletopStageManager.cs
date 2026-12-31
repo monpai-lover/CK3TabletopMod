@@ -1065,7 +1065,7 @@ namespace CK3TabletopMod
             ApplyTransformsAndVisuals();
         }
 
-        private Shader ResolveShader(string shaderName)
+        internal Shader ResolveShader(string shaderName)
         {
             Shader s;
             if (_bundleShaders.TryGetValue(shaderName, out s) && s != null)

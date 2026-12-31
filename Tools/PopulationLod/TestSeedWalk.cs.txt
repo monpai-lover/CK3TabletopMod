@@ -1,0 +1,81 @@
+using System;
+namespace CK3TabletopMod
+{
+    public static class SeedWalkCases
+    {
+        sealed class Tile
+        {
+            internal int Id;
+            internal Tile[] Adj;
+            public override bool Equals(object obj){return obj is Tile;}
+            public override int GetHashCode(){return 0;}
+        }
+        static Tile[] Make(int w,int h)
+        {
+            var tiles=new Tile[w*h];
+            for(int i=0;i<tiles.Length;i++)tiles[i]=new Tile{Id=i};
+            int[] dx={-1,1,0,0,-1,-1,1,1},dy={0,0,-1,1,-1,1,-1,1};
+            for(int i=0;i<tiles.Length;i++)
+            {
+                int x=i%w,y=i/w;
+                var v=new System.Collections.Generic.List<Tile>();
+                for(int j=0;j<8;j++)
+                {
+                    int a=x+dx[j],b=y+dy[j];
+                    if(a>=0 && b>=0 && a<w && b<h)v.Add(tiles[b*w+a]);
+                }
+                tiles[i].Adj=v.ToArray();
+            }
+            return tiles;
+        }
+        public static string Check()
+        {
+            int visited=0,fast=0,odd=0;
+            for(int shape=0;shape<9;shape++)
+            {
+                int w=shape==0?1:shape*5+3,h=shape==1?1:shape*3+7;
+                Tile[] t=Make(w,h);
+                var board=new ResidentSeedWalk(t.Length,w);
+                var r=new System.Random(210+shape);
+                var u=new System.Random(210+shape);
+                for(int pass=0;pass<2;pass++)
+                {
+                    if(pass==1)
+                    {
+                        // Rebuild the adjacency order between maps. Unequal
+                        // references may compare equal through Equals.
+                        for(int i=5;i<t.Length;i+=13)Array.Reverse(t[i].Adj);
+                        board=new ResidentSeedWalk(t.Length,w);
+                    }
+                    for(int trial=0;trial<16384;trial++)
+                    {
+                        Tile p=t[trial%t.Length];
+                        int count=1+(trial*7)%27;
+                        var goal=p;
+                        for(int j=0;j<count;j++)goal=goal.Adj[r.Next(0,goal.Adj.Length)];
+                        int key=p.Id;
+                        for(int j=0;j<count;j++)
+                        {
+                            if(!board.Known(key))board.Learn(key,t,t[key].Adj);
+                            if(board.Regular(key))
+                            {
+                                key=board.Pick(key,u);
+                                fast++;
+                            }
+                            else
+                            {
+                                var list=t[key].Adj;
+                                key=list[u.Next(0,list.Length)].Id;
+                                odd++;
+                            }
+                            visited++;
+                        }
+                        if(!object.ReferenceEquals(t[key],goal) || u.Next()!=r.Next())throw new Exception("seed or random order");
+                    }
+                }
+            }
+            if(fast<1800000 || odd<600000)throw new Exception("coverage");
+            return "PASS "+visited+" seed steps, "+fast+" verified offsets, "+odd+" edge and irregular neighbours";
+        }
+    }
+}

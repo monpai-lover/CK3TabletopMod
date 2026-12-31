@@ -733,6 +733,9 @@ namespace CK3TabletopMod
         {
             if (b == null || b.asset == null) return false;
             BuildingAsset asset = b.asset;
+            // Both CollectSprites and FilterReplacedSprites pass here on the render thread.
+            if (replaceBuildings && CK3Cavalry.IsStudAsset(asset))
+                return CK3StudModels.DrawStable(b);
 
             if (replaceNatural)
             {
@@ -1606,6 +1609,8 @@ namespace CK3TabletopMod
 
         private void LateUpdate()
         {
+            LastRiderCutaways=RiderBoxHits=0;
+            _riderSight=default(SaddleSight);
             _lastRenderedTreeCount = 0;
             _lastRenderedBushCount = 0;
             _lastRenderedCliffCount = 0;
@@ -1688,6 +1693,8 @@ namespace CK3TabletopMod
 
             Camera cam = World.world.camera;
             if (cam == null) return;
+
+            _riderSight=CK3Cavalry.SelectedSight(cam);
 
             // 1. Maintain spatial chunks (1-shot full rebuild on load/settings change; max 1 dirty chunk/frame during play!)
             if (NeedsFullSpatialRebuild())
@@ -2164,6 +2171,8 @@ namespace CK3TabletopMod
             float yFlatten = Mathf.Lerp(minYFlatten, 1.0f, flatFactor);
             float baseZ = TabletopStageManager.MapPlaneZ + zBias;
 
+            bool clearView = _riderSight.Active && (kind == BucketKind.Building ||
+                kind == BucketKind.Tree || kind == BucketKind.Bush);
             int partCount = proto.Parts.Count;
             int visChunks = _visibleChunks.Count;
             int countedInstances = 0;
@@ -2239,7 +2248,7 @@ namespace CK3TabletopMod
 
                                 if (batchLen == MaxBatchSize)
                                 {
-                                    FlushBatch(drawMesh, part.SubmeshIndex, part.Material, batchLen, cam);
+                                    FlushBatch(drawMesh, part.SubmeshIndex, part.Material, batchLen, cam, clearView, kind!=BucketKind.Building);
                                     batchLen = 0;
                                 }
                             }
@@ -2276,7 +2285,7 @@ namespace CK3TabletopMod
 
                                 if (batchLen == MaxBatchSize)
                                 {
-                                    FlushBatch(drawMesh, part.SubmeshIndex, part.Material, batchLen, cam);
+                                    FlushBatch(drawMesh, part.SubmeshIndex, part.Material, batchLen, cam, clearView, kind!=BucketKind.Building);
                                     batchLen = 0;
                                 }
                             }
@@ -2286,7 +2295,7 @@ namespace CK3TabletopMod
 
                 if (batchLen > 0)
                 {
-                    FlushBatch(drawMesh, part.SubmeshIndex, part.Material, batchLen, cam);
+                    FlushBatch(drawMesh, part.SubmeshIndex, part.Material, batchLen, cam, clearView, kind!=BucketKind.Building);
                 }
 
                 if (partIdx == 0) countedInstances = partSubmitted;
@@ -2295,8 +2304,45 @@ namespace CK3TabletopMod
             return countedInstances;
         }
 
-        private void FlushBatch(Mesh mesh, int submeshIndex, Material mat, int count, Camera cam)
+        private SaddleSight _riderSight;
+        internal int LastRiderCutaways { get; private set; }
+        internal int RiderBoxHits { get; private set; }
+
+        private void ClearRiderView(Mesh mesh, int count, bool foliage)
         {
+            // Work on the upload copy after culling, never on the cached
+            // transforms, shared materials, physics or actor render data.
+            Bounds bounds = mesh.bounds;
+            Vector3 centre = bounds.center;
+            Vector3 e = bounds.extents;
+            for (int i = 0; i < count; i++)
+            {
+                Matrix4x4 m = _uploadMatrices[i];
+                if (Mathf.Abs(m.m03 - _riderSight.X) > 18f ||
+                    Mathf.Abs(m.m13 - _riderSight.Y) > 18f) continue;
+                Vector3 p = m.MultiplyPoint3x4(centre);
+                float x = Mathf.Abs(m.m00)*e.x + Mathf.Abs(m.m01)*e.y + Mathf.Abs(m.m02)*e.z;
+                float y = Mathf.Abs(m.m10)*e.x + Mathf.Abs(m.m11)*e.y + Mathf.Abs(m.m12)*e.z;
+                float z = Mathf.Abs(m.m20)*e.x + Mathf.Abs(m.m21)*e.y + Mathf.Abs(m.m22)*e.z;
+                float a = _riderSight.Opacity(p.x,p.y,p.z,x,y,z);
+                if (a >= 1f) continue;
+                RiderBoxHits++;
+                float refined = _riderSight.Oriented(p.x,p.y,p.z,e.x,e.y,e.z,
+                    new SightAxis(m.m00,m.m10,m.m20),
+                    new SightAxis(m.m01,m.m11,m.m21),
+                    new SightAxis(m.m02,m.m12,m.m22),foliage);
+                if(refined>=1f) continue;
+                a=Mathf.Max(a,refined);
+                // Both built-in prop shaders multiply the per-instance
+                // alpha into their existing screen-space Bayer coverage.
+                _uploadColors[i].w *= a;
+                LastRiderCutaways++;
+            }
+        }
+
+        private void FlushBatch(Mesh mesh, int submeshIndex, Material mat, int count, Camera cam, bool clearView=false, bool foliage=false)
+        {
+            if (clearView) ClearRiderView(mesh,count,foliage);
             _mpb.Clear();
             _mpb.SetVectorArray(PropInstanceColor, _uploadColors);
             Graphics.DrawMeshInstanced(

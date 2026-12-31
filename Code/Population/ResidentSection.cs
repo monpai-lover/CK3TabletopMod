@@ -240,8 +240,10 @@ namespace CK3TabletopMod
             }
             else if(paged)
             {
-                CopyNamesAndFlags(a,data);
+                if(a.custom_data_flags!=null)
+                    data.custom_data_flags=new HashSet<string>(a.custom_data_flags,a.custom_data_flags.Comparer);
                 ActorPage.Clear(data);
+                return data;
             }
             else CopyHistory(a,data);
             if(a.saved_items!=null) data.saved_items=new List<long>(a.saved_items);
@@ -385,7 +387,7 @@ namespace CK3TabletopMod
             return true;
         }
 
-        static object Detach(BaseSystemData row, bool stores)
+        static object Detach(BaseSystemData row, bool stores,ZonePoint[][] pages=null,int index=0)
         {
             if (!actorShape || !Known(row)) return null;
             BaseSystemData result;
@@ -405,7 +407,7 @@ namespace CK3TabletopMod
             else
             {
                 result=(BaseSystemData)copy(row);
-                if (row is MetaObjectData && Civic(row.GetType()) && !CopyCivic(row,result)) return null;
+                if (row is MetaObjectData && Civic(row.GetType()) && !CopyCivic(row,result,pages,index)) return null;
                 if (row is BuildingData b && (b.resources!=null || b.books!=null) &&
                     (!stores || !CopyStores(b,(BuildingData)result))) return null;
             }
@@ -508,6 +510,7 @@ namespace CK3TabletopMod
             {
                 // The section is attached to the frame before dispatch. A worker
                 // may fill only its private slots. The source is held until join.
+                if(typeof(T)==typeof(CityData))result.zonePages=new ZonePoint[source.Count][];
                 int parts=Math.Min(32,(source.Count+7)/8);
                 var counts=new int[parts];
                 group.Add(parts,p=>
@@ -521,7 +524,7 @@ namespace CK3TabletopMod
                             !Ordinary(v.custom_data_int) || !Ordinary(v.custom_data_long) ||
                             !Ordinary(v.custom_data_float) || !Ordinary(v.custom_data_bool) ||
                             !Ordinary(v.custom_data_string))continue;
-                        var item=Detach(v,false);
+                        var item=Detach(v,false,result.zonePages,i);
                         if(item==null)continue;
                         result.entries[i]=item;
                         n++;
@@ -617,6 +620,8 @@ namespace CK3TabletopMod
             // A second writer must not access arrays already returned to the pool.
             var rows = System.Threading.Interlocked.Exchange(ref entries, null);
             if (rows == null) throw new InvalidOperationException("Section already encoded");
+            var coordinates=zonePages;
+            zonePages=null;
             if(history)
             {
                 // Same field order and default quoting as the
@@ -709,7 +714,8 @@ namespace CK3TabletopMod
             {
                 using (var writer = new StreamWriter(destination,new UTF8Encoding(false,true),rows.Length<1024 ? 4096 : 65536,true))
                 using (var json = new JsonTextWriter(writer))
-                    if (PackedRows>0) WritePages(serializer,json,rows);
+                    if (coordinates!=null) WriteCities(serializer,json,rows,coordinates);
+                    else if (PackedRows>0) WritePages(serializer,json,rows);
                     else serializer.Serialize(json,rows);
             }
             finally

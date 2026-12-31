@@ -36,6 +36,7 @@ public static class WriterChecks
                 Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Newtonsoft.Json.dll"));
                 CheckActorPages(mod);
                 CheckColumns(mod);
+                CheckActorLists(mod);
                 return;
             }
             if(args[3]=="sections")
@@ -47,6 +48,7 @@ public static class WriterChecks
                 CheckRepeatedTerrain(mod);
                 CheckSections(mod);
                 CheckCivicTables(mod);
+                CheckTownCoordinates(mod);
                 CheckFrontier(mod);
                 return;
             }
@@ -384,6 +386,80 @@ public static class WriterChecks
         Console.WriteLine("PASS "+reads+" ordered A* removals including ties, split paths and mutable scores");
     }
 
+    static void CheckTownCoordinates(Assembly mod)
+    {
+        const BindingFlags inst=BindingFlags.NonPublic | BindingFlags.Instance;
+        var section=mod.GetType("CK3TabletopMod.ResidentSection",true);
+        var split=section.GetMethod("Partition",BindingFlags.NonPublic|BindingFlags.Static)
+            .MakeGenericMethod(typeof(CityData));
+        var write=section.GetMethod("Write",inst);
+        var storage=section.GetField("zonePages",inst);
+        if(storage==null)throw new Exception("City zone pages missing");
+        var towns=new List<CityData>();
+        int packed=0,coords=0;
+        int[] sizes={0,1,7,8,19,57,177,20,420,8,98};
+        for(int i=0;i<172;i++)
+        {
+            var c=new CityData { id=i+15, name="城"+i };
+            int size=sizes[i%sizes.Length];
+            for(int j=0;j<size;j++)
+                c.zones.Add(new ZoneData{x=j==0?int.MinValue:j==1?int.MaxValue:i-j,y=j==1?int.MinValue:j%3});
+            if(i==18)c.zones[2]=null;
+            if(i==9)c.zones=null;
+            if(i==4)c.custom_data_flags=new HashSet<string>(StringComparer.OrdinalIgnoreCase){"Watch"};
+            if(c.zones!=null && size>=8 && i!=4 && i!=18) { packed++;coords+=size; }
+            towns.Add(c);
+        }
+        towns.Add(null);
+        string expected;
+        using(var s=new StringWriter(CultureInfo.InvariantCulture))
+        using(var j=new JsonTextWriter(s))
+        {
+            JsonHelper.writer.Serialize(j,towns);
+            j.Flush(); expected=s.ToString();
+        }
+        Func<int,Action<int>,Action,bool> run=(n,copy,owner)=>{
+            System.Threading.Tasks.Parallel.For(0,n,k=>copy(n-1-k));
+            return true;
+        };
+        Func<int,Action<int>,Action,bool> cancel=(n,copy,owner)=>false;
+        var parallel=split.Invoke(null,new object[]{towns,run});
+        var serial=split.Invoke(null,new object[]{towns,cancel});
+        Array pages=(Array)storage.GetValue(parallel);
+        int found=0,count=0;
+        for(int i=0;i<towns.Count;i++)
+        {
+            var town=towns[i];
+            var cells=pages.GetValue(i) as Array;
+            if(cells!=null)
+            {
+                if(town==null || town.zones==null || cells.Length!=town.zones.Count ||
+                    i==4 || i==18 || cells.Length<8 || !cells.GetType().GetElementType().IsValueType)
+                    throw new Exception("Unsafe zone packing at city "+i);
+                found++;count+=cells.Length;
+            }
+            if(town==null)continue;
+            if(town.zones!=null)
+            {
+                foreach(var z in town.zones)
+                    if(z!=null){ z.x=999;z.y=-1024; }
+                town.zones.Clear();
+            }
+            town.zones=null;town.name="改名";
+        }
+        if(found!=packed || count!=coords || coords<10000)throw new Exception("Incomplete zone packing");
+        foreach(var frame in new object[]{parallel,serial})
+        using(var stream=new MemoryStream())
+        {
+            write.Invoke(frame,new object[]{stream});
+            if(System.Text.Encoding.UTF8.GetString(stream.ToArray())!=expected)
+                throw new Exception("Frozen city coordinates or JSON changed");
+            if(storage.GetValue(frame)!=null)throw new Exception("Retained city coordinate pages");
+        }
+        Console.WriteLine("PASS 172 cities, "+coords+" frozen coordinates, mixed rows, owner fallback and identical JSON");
+    }
+
+
     static void CheckCivicTables(Assembly mod)
     {
         var sections=mod.GetType("CK3TabletopMod.ResidentSection",true);
@@ -573,6 +649,102 @@ public static class WriterChecks
             DumpNotes(a.custom_data_float)+"\n"+DumpNotes(a.custom_data_string)+"\n"+DumpNotes(a.custom_data_bool);
     }
 
+    static string ActorListKey(ActorData a)
+    {
+        const BindingFlags f=BindingFlags.NonPublic|BindingFlags.Public|BindingFlags.Instance;
+        object[] bag=null;
+        if(a.inventory!=null)bag=new object[]{
+            typeof(ActorBag).GetField("dict",f).GetValue(a.inventory),
+            typeof(ActorBag).GetField("last_item_to_render",f).GetValue(a.inventory)};
+        return JsonConvert.SerializeObject(new object[]{a.saved_items,a.saved_traits,a.past_names,bag});
+    }
+
+    static void CheckActorLists(Assembly mod)
+    {
+        var type=mod.GetType("CK3TabletopMod.ResidentSection",true).GetNestedType("ActorPage",BindingFlags.NonPublic);
+        const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public;
+        var store=type.GetMethod("Store",flags);
+        var fill=type.GetMethod("Fill",flags);
+        var clear=type.GetMethod("Clear",BindingFlags.Static|BindingFlags.NonPublic);
+        var scratch=Activator.CreateInstance(mod.GetType("CK3TabletopMod.ResidentWorld+Notes+Scratch",true),true);
+        var dict=typeof(ActorBag).GetField("dict",flags);
+        var last=typeof(ActorBag).GetField("last_item_to_render",flags);
+        int packed=0;
+        for(int p=0;p<9;p++)
+        {
+            object page=Activator.CreateInstance(type,true);
+            var rows=new ActorData[128];
+            var expected=new string[128];
+            for(int i=0;i<128;i++)
+            {
+                int k=i+p;
+                var item=new ActorData{id=k+20,name="张"+k,custom_data_int=new CustomDataContainer<int>()};
+                item.custom_data_int["x"]=i;
+                if(k%6!=0)item.saved_items=new List<long>();
+                if(k%7!=0)item.saved_traits=new List<string>();
+                if(k%5!=0)item.past_names=new List<NameEntry>();
+                if(k%4!=0)
+                {
+                    item.inventory=new ActorBag();
+                    var data=new Dictionary<string,ResourceContainer>();
+                    if(k%4!=1)dict.SetValue(item.inventory,data);
+                    last.SetValue(item.inventory,k%2==0?null:"稻"+i);
+                    if(k%4==2)
+                    {
+                        data.Add("0",new ResourceContainer("铁",1));
+                        data.Add("1",new ResourceContainer("木",i));
+                        data.Remove("0");
+                        data.Add("二",new ResourceContainer("石",-i));
+                    }
+                }
+                int count=(i==121?65:i==122?64:k%5);
+                for(int j=0;j<count;j++)
+                {
+                    if(item.saved_items!=null)item.saved_items.Add(j==2?long.MaxValue:k-j);
+                    if(item.saved_traits!=null)item.saved_traits.Add(j==1?null:"艺"+i);
+                    if(item.past_names!=null)item.past_names.Add(new NameEntry(j%2==0?"名"+k:null,j>1,j,k+j*.25));
+                }
+                if(i==121){item.saved_items=new List<long>();for(int j=0;j<65;j++)item.saved_items.Add(j);}
+                expected[i]=ActorListKey(item);
+                rows[i]=(ActorData)store.Invoke(page,new object[]{i,item});
+                if(rows[i]==null)throw new Exception("Failed standard actor");
+                if(i!=121 && (rows[i].saved_items!=null||rows[i].saved_traits!=null||rows[i].past_names!=null||rows[i].inventory!=null))
+                    throw new Exception("Expected packed actor collections");
+                if(item.saved_traits!=null)item.saved_traits.Add("new");
+                if(item.saved_items!=null)item.saved_items.Clear();
+                if(item.past_names!=null)item.past_names.Clear();
+                if(item.inventory!=null)
+                {
+                    var map=dict.GetValue(item.inventory) as Dictionary<string,ResourceContainer>;
+                    if(map!=null)map.Clear();
+                    last.SetValue(item.inventory,"其他");
+                }
+            }
+            for(int pass=0;pass<2;pass++)
+            for(int r=0;r<128;r++)
+            {
+                int i=pass==0?r:127-r;
+                var row=rows[i];
+                bool bound=(bool)fill.Invoke(page,new object[]{i,row,scratch});
+                if(bound!=(i!=121))throw new Exception("Wrong large-list fallback");
+                if(ActorListKey(row)!=expected[i])throw new Exception("Changed packed actor "+i+" pass "+pass);
+                if(bound)
+                {
+                    packed++;
+                    clear.Invoke(null,new object[]{row});
+                    if(row.saved_traits!=null || row.saved_items!=null || row.past_names!=null || row.inventory!=null)
+                        throw new Exception("Writer retains active collections");
+                }
+            }
+        }
+        var invalid=new ActorData { inventory=new ActorBag() };
+        dict.SetValue(invalid.inventory,new Dictionary<string,ResourceContainer>(StringComparer.OrdinalIgnoreCase));
+        if(store.Invoke(Activator.CreateInstance(type,true),new object[]{0,invalid})!=null)
+            throw new Exception("Unexpected inventory comparer");
+        Console.WriteLine("PASS {0} active actor collection restores with empty, null, oversized, reordered and modified inputs",packed);
+    }
+
+
     static void CheckColumns(Assembly mod)
     {
         var type=mod.GetType("CK3TabletopMod.ResidentSection",true).GetNestedType("ActorPage",BindingFlags.NonPublic);
@@ -640,8 +812,8 @@ public static class WriterChecks
             if(a.custom_data_string!=null)a.custom_data_string["changed"]="changed";
             if(a.custom_data_long!=null)a.custom_data_long["changed"]=42L;
             a.name="";a.saved_traits.Clear();a.saved_items.Clear();a.custom_data_flags.Clear();a.past_names.Clear();
-            if(b.name!="人"+i || b.saved_traits.Count!=1 || b.saved_items[1]!=i || b.custom_data_flags.Count!=1 ||
-               b.past_names.Count!=1)throw new Exception("Mutable actor columns");
+            if(b.name!="人"+i || b.custom_data_flags.Count!=1)
+                throw new Exception("Mutable actor columns");
             handled++;
         }
         // Noncontiguous normal fallbacks use the original serializer, never
@@ -654,6 +826,8 @@ public static class WriterChecks
             bool bound=(bool)fill.Invoke(pages[i/128],new object[]{i%128,b,scratch});
             if(i%31==0 && bound)throw new Exception("Follower slot overwritten");
             if(NotesKey(b)!=expected[i])throw new Exception("Custom table order or value "+i);
+            if(i%31!=0 && (b.saved_traits.Count!=1 || b.saved_items[1]!=i || b.past_names.Count!=1))
+                throw new Exception("Mutable actor lists");
             if(!bound)continue;
             fast++;
             clear.Invoke(null,new object[]{b});

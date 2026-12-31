@@ -176,7 +176,62 @@ namespace CK3TabletopMod
             return true;
         }
 
-        static bool CopyCivic(BaseSystemData source,BaseSystemData target)
+        // A town used to allocate a second ZoneData object for every zone
+        // while the world was stopped. Keep coordinates in the worker's
+        // private row and reconstruct a shared scratch list on the writer.
+        readonly struct ZonePoint
+        {
+            internal readonly int X,Y;
+            internal ZonePoint(ZoneData zone) { X=zone.x; Y=zone.y; }
+        }
+
+        ZonePoint[][] zonePages;
+
+        static bool PackZones(CityData source,CityData target,ZonePoint[][] pages,int index)
+        {
+            var zones=source.zones;
+            if(pages==null || zones.Count<8)return false;
+            var cells=new ZonePoint[zones.Count];
+            for(int i=0;i<cells.Length;i++)
+            {
+                var z=zones[i];
+                if(z==null || !Standard(z))return false;
+                cells[i]=new ZonePoint(z);
+            }
+            target.zones=null;
+            pages[index]=cells;
+            return true;
+        }
+
+        static void WriteCities(Newtonsoft.Json.JsonSerializer serializer,Newtonsoft.Json.JsonTextWriter json,
+            object[] rows,ZonePoint[][] pages)
+        {
+            var storage=new List<ZoneData>();
+            var view=new List<ZoneData>();
+            json.WriteStartArray();
+            for(int i=0;i<rows.Length;i++)
+            {
+                var points=pages[i];
+                if(points==null) { serializer.Serialize(json,rows[i]); continue; }
+                var city=(CityData)rows[i];
+                view.Clear();
+                for(int j=0;j<points.Length;j++)
+                {
+                    if(j==storage.Count)storage.Add(new ZoneData());
+                    var z=storage[j];
+                    z.x=points[j].X;
+                    z.y=points[j].Y;
+                    view.Add(z);
+                }
+                city.zones=view;
+                try { serializer.Serialize(json,city); }
+                finally { city.zones=null; }
+            }
+            json.WriteEndArray();
+        }
+
+
+        static bool CopyCivic(BaseSystemData source,BaseSystemData target,ZonePoint[][] pages,int index)
         {
             // The history on BaseSystemData is detached by CopyHistory.
             // A war owns six independent lists, including fallen participants.
@@ -205,7 +260,7 @@ namespace CK3TabletopMod
                 var c=(CityData)target;
                 if(!Standard(city.zones) || !Rulers(city.past_rulers,out c.past_rulers) ||
                     !Stockroom(city.equipment,out c.equipment))return false;
-                if(city.zones==null)return true;
+                if(city.zones==null || PackZones(city,c,pages,index))return true;
                 c.zones=new List<ZoneData>(city.zones.Count);
                 foreach(var z in city.zones)
                 {

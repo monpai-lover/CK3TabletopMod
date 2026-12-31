@@ -51,6 +51,7 @@ namespace CK3TabletopMod
             public string KingdomName;
             public int UnitCount;
             public Vector3 WorldPos;
+            internal RiderClearance Saddle;
             public Color KingdomColor;
             public bool IsPlayerOwned;
             public bool IsPlayerEnemy;
@@ -364,6 +365,28 @@ namespace CK3TabletopMod
                         ? CK3LordPlayUI.Instance.RallyDetail(cam, a, rep, ref worldPos) : 0f;
                     Color kc = k?.getColor()?.getColorMain() ?? Color.white;
                     bool isEnemy = playerK != null && k != null && playerK.isEnemy(k);
+                    // Do not displace a selection ring, order origin or actor.
+                    // Only the pole moves, on the camera's horizontal axis.
+                    Vector3 standard = worldPos;
+                    RiderClearance saddle = default(RiderClearance);
+                    if (CK3Cavalry.IsMounted(rep))
+                    {
+                        var foot = cam.WorldToScreenPoint(worldPos);
+                        if (foot.z > .1f)
+                        {
+                            var lateral = cam.transform.right;
+                            lateral.z = 0;
+                            lateral.Normalize();
+                            float cell = Mathf.Abs(cam.WorldToScreenPoint(worldPos + lateral).x - foot.x);
+                            saddle = RiderClearance.Project(foot.x, Screen.height - foot.y, cell, Screen.width);
+                            if (saddle.Active)
+                            {
+                                standard += lateral * saddle.Shift;
+                                if (t3d != null)
+                                    standard.z = t3d.SampleEntityZ(standard.x, standard.y);
+                            }
+                        }
+                    }
                     VisibleArmies.Add(new VisibleArmyMarker
                     {
                         ArmyId = a.id,
@@ -371,6 +394,7 @@ namespace CK3TabletopMod
                         KingdomName = k != null ? k.name : string.Empty,
                         UnitCount = a.units.Count,
                         WorldPos = worldPos,
+                        Saddle = saddle,
                         KingdomColor = kc,
                         IsPlayerOwned = isOwned,
                         IsPlayerEnemy = isEnemy,
@@ -389,10 +413,10 @@ namespace CK3TabletopMod
                     if (_protos[bp].Valid)
                     {
                         float pulse = isSelected ? (1.25f + Mathf.Sin(time * 4.5f) * 0.08f) : 1.0f;
-                        float bannerScale = 1.65f * scaleMul * pulse * (1f - .54f * detail);
+                        float bannerScale = 1.65f * scaleMul * pulse * (1f - .54f * Mathf.Max(detail, .68f * saddle.Detail));
                         float yaw = Mathf.Sin(time * 1.4f + (a.id & 63L)) * 6.0f;
                         Matrix4x4 m = Matrix4x4.TRS(
-                            worldPos + new Vector3(0f, 0f, 0.05f),
+                            standard + new Vector3(0f, 0f, 0.05f),
                             UprightBaseRot * Quaternion.Euler(0.0f, yaw, 0.0f),
                             new Vector3(bannerScale, bannerScale, bannerScale));
                         Color col = isSelected ? Color.Lerp(kc, new Color(1.0f, 0.88f, 0.35f, 1.0f), 0.42f) : Color.Lerp(kc, Color.white, 0.15f);

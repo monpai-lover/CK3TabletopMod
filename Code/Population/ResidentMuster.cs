@@ -17,6 +17,9 @@ namespace CK3TabletopMod
         internal static double SavedTiles;
         internal static int Holds,Reviews,Alarms,Near,Planned,Seats,Shared;
         static bool? supported;
+        static MusterWait<Actor> waits=new MusterWait<Actor>();
+        internal static int LateDecisions { get { return waits.Expired; } }
+        internal static int ChangedArmies { get { return waits.ChangedOrders; } }
 
         sealed class Column
         {
@@ -34,6 +37,7 @@ namespace CK3TabletopMod
         internal static void Clear()
         {
             columns.Clear();
+            waits=new MusterWait<Actor>();
             Holds=Reviews=Alarms=Near=Planned=Seats=Shared=Watches=Orders=ShortWalks=OnPatrol=0;
             SavedTiles=0;
             supported=null;
@@ -65,7 +69,7 @@ namespace CK3TabletopMod
 
         static bool InAction(Actor actor)
         {
-            return actor.has_attack_target || actor.attackedBy!=null || actor.ai?.task?.in_combat==true ||
+            return CK3Cavalry.HorseAlert(actor) || actor.has_attack_target || actor.attackedBy!=null || actor.ai?.task?.in_combat==true ||
                 actor._aggression_targets.Count!=0 || actor.under_forces || actor.is_unconscious ||
                 actor.is_inside_boat || actor.is_inside_building || actor.isInMagnet() ||
                 actor._has_status_possessed || actor._has_status_strange_urge ||
@@ -139,7 +143,7 @@ namespace CK3TabletopMod
                 for(int i=0;i<members.Count;i++)
                 {
                     var member=members[i];
-                    if(member!=null && !member.has_attack_target && member.attackedBy==null &&
+                    if(member!=null && !CK3Cavalry.HorseAlert(member) && !member.has_attack_target && member.attackedBy==null &&
                         member.ai?.task?.in_combat!=true && member._aggression_targets.Count==0)continue;
                     Alarms++;
                     return null;
@@ -148,6 +152,17 @@ namespace CK3TabletopMod
             if(column.Contact || a.current_tile.chunk!=chief.current_tile.chunk && Contact(a.current_tile,a.kingdom))
             {Alarms++;return null;}
             return column;
+        }
+
+        // Pure eligibility probes are also used by the in-game interaction
+        // checks. Only an actual job request may start or consume a wait.
+        internal static bool Defer(Actor actor)
+        {
+            if (actor==null) return false;
+            bool hold=Hold(actor);
+            bool result=waits.Wait(actor,hold ? actor.id : -1,hold ? actor.army.id : -1,Time.frameCount,hold);
+            if (hold && !result) Holds--;
+            return result;
         }
 
         internal static bool Hold(Actor actor)

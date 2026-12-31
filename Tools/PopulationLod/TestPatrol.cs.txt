@@ -1,0 +1,54 @@
+using System;
+namespace CK3TabletopMod
+{
+    public static class PatrolCases
+    {
+        sealed class Tile
+        {
+            // Multiple chunks may compare equal by value, e.g. a pooled id.
+            public override bool Equals(object value){return value is Tile;}
+            public override int GetHashCode(){return 1;}
+        }
+        public static string Check()
+        {
+            Tile[] tiles=new Tile[9];
+            for(int i=0;i<tiles.Length;++i)tiles[i]=new Tile();
+            int hits=0,checks=0;
+            for(int pass=0;pass<128;pass++)
+            {
+                var watch=new PatrolSight<Tile>();
+                if(watch.Clear(null) || watch.Friendly(0) || watch.Friendly(-1))
+                    throw new Exception("missing terrain or unverified realm");
+                watch.Remember(null);
+                watch.Remember(tiles[0]);
+                if(!watch.Clear(tiles[0]) || watch.Clear(tiles[1]) || watch.Clear(null))
+                    throw new Exception("chunk identity");
+                watch.Friend(0);
+                watch.Friend(-1);
+                if(!watch.Friendly(0) || !watch.Friendly(-1) || watch.Friendly(9))
+                    throw new Exception("wild kingdoms");
+                var fresh=new PatrolSight<Tile>();
+                if(fresh.Clear(tiles[0]) || fresh.Friendly(-1))
+                    throw new Exception("retained across patrols");
+                int hostile=pass%9;
+                for(int i=0;i<1024;i++)
+                {
+                    var key=(i*3+(i/13)+pass)%tiles.Length;
+                    if(fresh.Clear(tiles[key]))
+                    {
+                        if(key==hostile)throw new Exception("missed alarm");
+                        hits++;
+                    }
+                    else if(key!=hostile)
+                    {
+                        fresh.Remember(tiles[key]);
+                        checks++;
+                    }
+                    if(fresh.Clear(tiles[hostile])) throw new Exception("false negative");
+                }
+            }
+            if(hits<30000 || checks==0)throw new Exception("no reuse");
+            return "PASS 131072 local patrol visits, fresh enemy checks after each column, "+hits+" safe hits";
+        }
+    }
+}

@@ -1,0 +1,61 @@
+using System;
+namespace CK3TabletopMod
+{
+    public static class ReunionCases
+    {
+        public static string Check()
+        {
+            int count=0;
+            var wait=new CavalryReunion();
+            for(int i=0;i<240;i++)
+            {
+                double t=i*.5;
+                if(wait.Expired(t,36,true,false))throw new Exception("manual ownership");
+                count++;
+            }
+            if(wait.Expired(200,1800,true,true)|| wait.Expired(205.9,2000,true,true) ||
+               !wait.Expired(206,2000,true,true))throw new Exception("distance");
+            count++;
+            wait.Clear();
+            if(wait.Expired(300,1,false,true) || wait.Expired(305,4,false,true) ||
+               !wait.Expired(306,1,false,true))throw new Exception("island");
+            count++;
+            wait.Clear();
+            for(int i=0;i<50;i++)
+            {
+                float range=35f-i*.55f;
+                if(wait.Expired(400+i,range*range,true,true))throw new Exception("closing in");
+                count++;
+            }
+            wait.Clear();
+            if(wait.Expired(500,100,true,true) || wait.Expired(517.999,144,true,true) ||
+               !wait.Expired(518,121,true,true))throw new Exception("stuck");
+            count++;
+            wait.Clear();
+            for(int i=0;i<60;i++)
+            {
+                float range=35f-i*.4f;
+                if(wait.Expired(600+i,range*range,true,true))throw new Exception("initial budget");
+                count++;
+            }
+            if(!wait.Expired(660,121,true,true))throw new Exception("time limit");
+            count++;
+            wait.Clear();
+            if(wait.Expired(710,2600,true,true) || wait.Expired(715,225,true,true) ||
+               wait.Expired(716,2200,true,true) || wait.Expired(719,2100,true,true) ||
+               wait.Expired(720,1,true,true) || wait.Expired(742,3000,true,true) ||
+               wait.Expired(740,3000,true,true) || wait.Expired(745,3000,true,true) ||
+              !wait.Expired(746,3000,true,true))throw new Exception("interrupted or clock changed");
+            count++;
+            wait.Clear();
+            for(int i=0;i<2000;i++)
+            {
+                double t=900+i*24;
+                if(wait.Expired(t,100,true,true) || wait.Expired(t+17,100,true,true) ||
+                   wait.Expired(t+18,4,true,true))throw new Exception("rendezvous cleared");
+                count++;
+            }
+            return "PASS "+count+" horse rendezvous checks, distance, island, stalling, manual orders and clock rewind";
+        }
+    }
+}

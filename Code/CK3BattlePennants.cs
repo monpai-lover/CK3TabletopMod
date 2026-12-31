@@ -510,6 +510,9 @@ namespace CK3TabletopMod
             }
         }
 
+        readonly System.Collections.Generic.List<RiderClearance> _saddles =
+            new System.Collections.Generic.List<RiderClearance>(8);
+
         bool FreePlate(Rect plate,float bottom,out Rect gap)
         {
             gap=new Rect(plate.x-1,plate.y-1,plate.width+2,plate.height+2);
@@ -519,6 +522,8 @@ namespace CK3TabletopMod
                 MapModeBridge.OverlapsQuickBar(plate) ||
                 _rulerCardRect.width>1 && _rulerCardRect.Overlaps(plate) ||
                 _outlinerRect.width>1 && _outlinerRect.Overlaps(plate))return false;
+            for(int i=0;i<_saddles.Count;i++)
+                if(_saddles[i].Overlaps(gap.x,gap.y,gap.width,gap.height))return false;
             for(int i=0;i<_armyBadgeRects.Count;i++)if(_armyBadgeRects[i].Overlaps(gap))return false;
             return true;
         }
@@ -614,6 +619,7 @@ namespace CK3TabletopMod
                 _badgeSample.text=row.Label;
                 row.Width=Mathf.Clamp(Mathf.Ceil(st.CalcSize(_badgeSample).x)+10,mode>=0?108:72,208);
             }
+            if(m.Saddle.Active)m.Saddle.Adjust(ref gx,ref gy,row.Width,bottom,Screen.width);
             var rect=new Rect(gx-row.Width*.5f,gy-11,row.Width,22);
             if(!PlacePlate(ref rect,bottom,m.IsSelected))return false;
             _armyBadgeRects.Add(rect);
@@ -653,6 +659,12 @@ namespace CK3TabletopMod
         void DrawBattlePlates(CK3Warfare3DRenderer war,Camera cam,float bottom,float paper)
         {
             if(!_armyGlyphsReady)PrepareArmyLabels();
+            _saddles.Clear();
+            if(war!=null)for(int i=0;i<war.VisibleArmies.Count;i++)
+            {
+                var saddle=war.VisibleArmies[i].Saddle;
+                if(saddle.Active)_saddles.Add(saddle);
+            }
             if(Event.current.type==EventType.Repaint)
             {
                 VisibleStandards=0;
@@ -686,7 +698,7 @@ namespace CK3TabletopMod
                 var p=m.WorldPos;
                 var v=cam.WorldToScreenPoint(new Vector3(p.x,p.y,p.z-2.6f));
                 float x=v.x,y=Screen.height-v.y;
-                if(v.z<=.1f || x<10 || x>Screen.width-10 || y<42 || y>bottom-12)continue;
+                if(v.z<=.1f || x<10 || x>Screen.width-10 || (!m.Saddle.Active && (y<42 || y>bottom-12)))continue;
                 if(ArmyPlate(i,m,x,y,bottom,null,paper))SelectArmyPlate(m);
             }
         }
@@ -732,6 +744,11 @@ namespace CK3TabletopMod
                 // moving front rank would make the click target bob between
                 // IMGUI passes. Reserve its depth in projected tile units.
                 float cell=Mathf.Sqrt((b-v).sqrMagnitude);
+                if(CK3Cavalry.IsMounted(d.Captain))
+                {
+                    var foot=camera.WorldToScreenPoint(new Vector3(p.x,p.y,z));
+                    m.Saddle=RiderClearance.Project(foot.x,Screen.height-foot.y,cell,Screen.width);
+                }
                 float lift=BannerLift(cell,Screen.height-v.y,Screen.height);
                 if(ArmyPlate(MaxBadges+_activePlateCount,m,v.x,Screen.height-v.y-lift,bottom,d,paper))SelectArmyPlate(m);
                 if(_armyBadgeRects.Count>before)_activePlates[_activePlateCount++]=d.ArmyId;

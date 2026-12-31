@@ -1347,9 +1347,32 @@ namespace CK3TabletopMod
 
             internal void PositionAt(WorldTile tile)
             {
-                if (Full == null) { ref var data=ref Home.Book.Touch(Index); data.X = tile.pos.x; data.Y = tile.pos.y; }
-                else { Full.x = tile.pos.x; Full.y = tile.pos.y; }
-                Address();
+                // Resolve the generation and owner once for this position edit.
+                // Keep the page lease, full record, shelter and native tile
+                // lookup consistent with Address() during relocation and saves.
+                var page=Checked;
+                int at=Offset;
+                ref var row=ref page.Rows[at];
+                var full=page.Person(at);
+                int x=tile.pos.x,y=tile.pos.y;
+                long house;
+                if (full==null)
+                {
+                    var town=page.Owners==null ? page.Primary : page.Owners[at];
+                    ref var value=ref town.Book.Touch(row.Index);
+                    value.X=x;
+                    value.Y=y;
+                    house=value.House;
+                }
+                else
+                {
+                    full.x=x;
+                    full.y=y;
+                    house=full.homeBuildingID;
+                }
+                var actual=house<0 ? World.world.GetTile(x,y) : null;
+                int location=actual!=null ? actual.tile_id : -1;
+                if (location!=row.PlaceId) ChangeAddress(location);
             }
 
             // Full == null identifies a packed citizen. A full record

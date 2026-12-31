@@ -19,6 +19,27 @@ public static class DepthTest
 
     public static void Check()
     {
+        // A fresh and a cached vertex must be bit-identical. With the
+        // former +1 encoding even a tiny crest can become zero on a cache hit.
+        var crest=new ResidentSurfaceDepth();
+        int fetch=0;
+        float h0=1f/33554432f;
+        float Sample(float x,float y){fetch++;return x==0 && y==0 ? h0 : 0;}
+        crest.Reset(2,2,1,1,Sample);
+        float first=crest.Top(0,0,0,0);
+        float second=crest.Top(0,0,0,0);
+        Require(first==h0 && first==second && fetch==4,"rounded a cached vertex");
+        for(int i=0;i<=255;i++)
+        {
+            h0=(float)Math.Pow(i/255d,1.35d)*15f;
+            crest.Reset(2,2,1,1,Sample);
+            first=crest.Top(0,0,0,0);
+            second=crest.Top(0,0,0,0);
+            Require(first==h0 && first==second && fetch==4*(i+2),"inconsistent sprite height");
+        }
+        crest.Reset(2,2,1,1,(u,v)=>.33333334f);
+        Require(crest.Top(0,.25f,2,2)==.33333334f && crest.Top(.1f,1,.2f,1.5f)==.33333334f,
+            "flat landmark depth changed");
         var p=new ResidentSurfaceDepth();
         int reads=0;
         float[,] field={{0,2,3},{1,5,6},{2,6,15}};

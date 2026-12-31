@@ -32,6 +32,7 @@ namespace CK3TabletopMod
             ResidentCitySteps.Clear();
             ResidentBuildingCosts.Clear();
             ResidentMuster.Clear();
+            ResidentSeeder.Clear();
         }
 
         [HarmonyPatch(typeof(ActorManager),nameof(ActorManager.prepareForMetaChecks))]

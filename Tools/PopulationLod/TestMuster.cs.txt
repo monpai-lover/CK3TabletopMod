@@ -86,7 +86,45 @@ namespace MusterTest
             for(int next=0;next<=256;next++)
                 if(ResidentFormation.Shorter(distance,next)!=(distance>=100 && next>0 && next<distance))
                     throw new Exception("Longer or unnecessary garrison step");
-            return "PASS "+options+" decision priorities, 66049 distances, "+ring.Count+" garrison posts, "+n+" formation positions, "+allocations+" alternate seats and "+alerts+" wake checks";
+            var gate=new MusterWait<object>();
+            int samples=0;
+            for(int step=1;step<=16;step++)
+            for(int first=0;first<4;first++)
+            {
+                var owner=new object();
+                int held=-1;
+                for(int i=0;i<128;i++)
+                {
+                    int f=first+i*step;
+                    bool eligible=ResidentFormation.Hold(8,9,f,true,true,true);
+                    bool delayed=gate.Wait(owner,9,8,f,eligible);
+                    if(!eligible && delayed)throw new Exception("missed duty");
+                    if(step==1 && delayed!=eligible)throw new Exception("changed consecutive duty");
+                    if(held>=0 && f-held>=3 && delayed)throw new Exception("starved soldier");
+                    if(!delayed)held=-1;
+                    else if(held<0)held=f;
+                    samples++;
+                }
+            }
+            var reuse=new object();
+            if(!gate.Wait(reuse,21,2,int.MaxValue-1,true) ||
+               !gate.Wait(reuse,21,2,int.MinValue,true) ||
+                gate.Wait(reuse,21,2,int.MinValue+1,true))throw new Exception("frame rollover");
+            if(!gate.Wait(reuse,21,2,5,true) || gate.Wait(reuse,21,3,6,true) ||
+               !gate.Wait(reuse,21,3,8,true) || !gate.Wait(reuse,22,9,12,true) ||
+                gate.Wait(reuse,22,9,13,false) || !gate.Wait(reuse,22,9,16,true) ||
+                gate.Wait(null,-1,-1,20,true))throw new Exception("identity, transfer or immediate wake");
+            if(gate.ChangedOrders!=1 || gate.Expired==0 || samples!=8192)throw new Exception("retry coverage");
+            object[] force=new object[16384];
+            for(int i=0;i<force.Length;i++)
+            {
+                force[i]=new object();
+                if(!gate.Wait(force[i],long.MaxValue-i,i,100,true))throw new Exception("new guard");
+            }
+            for(int i=force.Length-1;i>=0;i--)
+                if(gate.Wait(force[i],long.MaxValue-i,i,104,true))throw new Exception("missed large cohort");
+
+            return "PASS "+options+" decision priorities, 66049 distances, "+ring.Count+" garrison posts, "+n+" formation positions, "+allocations+" alternate seats and "+alerts+" wake checks, 8192 staggered retries and 16384 simultaneous guards";
         }
     }
 }

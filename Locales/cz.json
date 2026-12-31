@@ -1,4 +1,13 @@
 {
+  "ck3_build_stable": "建造马厩",
+  "ck3_build_stable_description": "点击城内 5×3 格空地，南侧留出马道。每四个月育成一匹军马，就近配给骑兵。",
+  "ck3_build_stable Description": "点击城内 5×3 格空地，南侧留出马道。每四个月育成一匹军马，就近配给骑兵。",
+  "ck3_war_stable": "马厩",
+  "building_ck3_war_stable": "马厩",
+  "ck3_spawn_horse_description": "点击陆地放置一匹战马，从人物面板上马或下马。",
+  "ck3_warhorse": "战马",
+  "ck3_spawn_horse": "召唤战马",
+  "ck3_spawn_horse Description": "点击陆地放置一匹战马，从人物面板上马或下马。",
   "CK3TT_POPULATION_FAST_SAVE": "大人口快速存档",
   "CK3TT_POPULATION_FAST_SAVE Description": "后台居民达到 5 万时，并行处理普通居民数据，并降低手动存档的压缩等级。格式不变，文件可能较大。关闭可恢复原版写入和压缩。",
   "CK3TT_POPULATION_PACING": "大人口 60 帧平滑",

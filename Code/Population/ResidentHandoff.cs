@@ -267,6 +267,7 @@ namespace CK3TabletopMod
 
         static bool CanRest(Actor a, double now)
         {
+            if(CK3Cavalry.ProtectFromCensus(a?.data))return false;
             if (a == null || a.data == null || !a.isAlive() || a.city == null || a.batch == null ||
                 a.current_tile == null || a.current_tile.zone == null || !a.city.isAlive() ||
                 a.city.isInDanger() || a.current_tile.isOnFire() || a.isFighting() || a.isInAir() ||

@@ -330,6 +330,7 @@ namespace CK3TabletopMod
             CK3MapReplaySystem.OnWorldCleared();
             CK3NationWikiSystem.OnWorldCleared();
             CK3KingdomArchive.OnWorldCleared();
+            CK3Cavalry.OnWorldCleared();
             CK3DynastySystem.OnWorldCleared();
             CK3WanguoMetaSystem.OnWorldCleared();
             CK3NationalFlagSystem.OnWorldCleared();
@@ -375,6 +376,7 @@ namespace CK3TabletopMod
             }
 
             _ready = _zoneDuchy != null && Duchies.Count > 0;
+            CK3Cavalry.OnWorldReady();
             CK3DynastySystem.OnWorldReadySync();
             CK3WanguoMetaSystem.OnWorldReadySync();
             CK3NationalFlagSystem.EnsureLoaded();
