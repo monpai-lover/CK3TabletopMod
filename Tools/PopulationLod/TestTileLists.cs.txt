@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection.Emit;
 
 namespace ListSwapTests
 {
@@ -16,13 +17,19 @@ namespace ListSwapTests
         {
             var random = new Random(83637);
             var pool = new ResidentTileLists();
+            var storage=typeof(List<Actor>).GetField("_items",
+                System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance);
+            if(storage==null || storage.FieldType!=typeof(Actor[]))throw new Exception("Check the host runtime layout");
             var cells = new WorldTile[12000];
+            var initial=new Dictionary<WorldTile,List<Actor>>();
+            var buffers=new HashSet<Actor[]>();
             var old = new List<WorldTile>();
             var ids = new HashSet<List<Actor>>();
             for (int i=0;i<cells.Length;i++)
             {
                 cells[i] = new WorldTile();
                 ids.Add(cells[i]._units);
+                initial.Add(cells[i],cells[i]._units);
             }
             var orders = new Dictionary<WorldTile,List<Actor>>();
             var team = new Actor[3000];
@@ -57,11 +64,17 @@ namespace ListSwapTests
                     if(old[k]!=expected[k]) throw new Exception("Changed dirty tile order");
                 pool.End();
                 var check=new HashSet<List<Actor>>();
+                buffers.Clear();
                 int used=0;
                 foreach (var t in cells)
                 {
                     if (!check.Add(t._units) || !ids.Contains(t._units)) throw new Exception("Aliased list");
-                    if(t._units.Capacity>0)used++;
+                    if(!ReferenceEquals(t._units,initial[t]))throw new Exception("Reassigned tile field");
+                    if(t._units.Capacity>0)
+                    {
+                        used++;
+                        if(!buffers.Add((Actor[])storage.GetValue(t._units)))throw new Exception("Aliased array");
+                    }
                     if(!orders.TryGetValue(t,out var list))
                     {
                         if(t._units.Count!=0) throw new Exception("Stale actor");
@@ -76,7 +89,42 @@ namespace ListSwapTests
             pool.End(); // A serial clear or a missing pass cannot borrow a stale list.
             pool.Reset();
             if(pool.Exchanges!=0)throw new Exception("Crossed worlds");
-            return "PASS 840000 checks, "+placed+" placed, no list alias, capacity on "+held+" / "+cells.Length+" tiles";
+            var donor=new WorldTile();
+            var fresh=new WorldTile();
+            var member=new Actor();
+            donor._units.Capacity=73;
+            var source=donor._units;
+            var dest=fresh._units;
+            object donated=storage.GetValue(source);
+            old.Clear();
+            old.Add(donor);
+            pool.Begin(old);
+            old.Clear();
+            pool.Assign(fresh);
+            pool.End();
+            if(!ReferenceEquals(donor._units,source)||!ReferenceEquals(fresh._units,dest)||
+               !ReferenceEquals(storage.GetValue(dest),donated)||source.Capacity!=0)
+                throw new Exception("Expected original buffer, no tile writes");
+            dest.Add(member);
+            old.Add(fresh);
+            pool.Begin(old);
+            old.Clear();
+            pool.Assign(donor);
+            if(source.Capacity!=0 || dest.Count!=1 || dest[0]!=member)throw new Exception("Occupied donor");
+            // A cancelled pass must not leak its donors into a later pass or map.
+            dest.Clear();
+            old.Add(fresh);
+            pool.Begin(old);
+            old.Clear();
+            pool.Begin(old);
+            pool.Assign(donor);
+            pool.End();
+            if(source.Capacity!=0 || dest.Capacity!=73)throw new Exception("Borrow after interrupted batch");
+            pool.Begin(new List<WorldTile>{fresh});
+            pool.Reset();
+            pool.Assign(donor);
+            if(source.Capacity!=0 || dest.Capacity!=73)throw new Exception("Borrow after reset");
+            return "PASS 840000 checks, "+placed+" placed, private lists and buffers, capacity on "+held+" / "+cells.Length+" tiles";
         }
     }
 }

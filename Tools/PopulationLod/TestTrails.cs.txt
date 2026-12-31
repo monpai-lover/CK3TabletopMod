@@ -1,0 +1,117 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+
+namespace CK3TabletopMod
+{
+    public sealed class MapRegion
+    {
+        public int id, path_wave_id=-1;
+        public bool is_checked_path;
+        public readonly List<MapRegion> neighbours=new List<MapRegion>();
+        public readonly List<int> tiles=new List<int>();
+    }
+
+    public static class TrailsTest
+    {
+        static void Assert(bool pass) { if(!pass)throw new Exception("Wrong region frontier or key"); }
+
+        public static string Check()
+        {
+            var rng=new Random(7825);
+            int hits=0;
+            var saved=CultureInfo.CurrentCulture;
+            try
+            {
+                foreach(string sign in new[]{"-","minus","~"})
+                {
+                    var setting=(CultureInfo)CultureInfo.InvariantCulture.Clone();
+                    setting.NumberFormat.NegativeSign=sign;
+                    CultureInfo.CurrentCulture=setting;
+                    for(int i=0;i<32768;i++)
+                    {
+                        int x=i%17==0?int.MinValue:i<16384?i%73:rng.Next();
+                        int y=i%7==0?-33:i<16384?i%23:int.MaxValue;
+                        var s=ResidentTrails.Key(x,y);
+                        Assert(s==x+"_"+y);
+                        if(ReferenceEquals(s,ResidentTrails.Key(x,y)))hits++;
+                    }
+                }
+            }
+            finally{CultureInfo.CurrentCulture=saved;}
+            Assert(hits>72000);
+            int found=0;
+            for(int trial=0;trial<4096;trial++)
+            {
+                int n=2+rng.Next(84);
+                var graph=new MapRegion[n];
+                for(int i=0;i<n;i++)
+                {
+                    var item=graph[i]=new MapRegion{id=i};
+                    if(rng.Next(11)>0)item.tiles.AddRange(new int[256]);
+                }
+                for(int i=0;i<n;i++)
+                {
+                    if(trial%8==0){if(i+1<n)graph[i].neighbours.Add(graph[i+1]);continue;}
+                    int m=rng.Next(8);
+                    for(int j=0;j<m;j++)
+                    {
+                        graph[i].neighbours.Add(graph[rng.Next(n)]);
+                    }
+                }
+
+                // The reference stores complete breadth-first layers. Stop at
+                // discovery, before any later sibling or its links are inspected.
+                var seen=new HashSet<MapRegion>{graph[0]};
+                var order=new List<MapRegion>{graph[0]};
+                var prior=new List<MapRegion>();
+                var next=new List<MapRegion>{graph[0]};
+                int[] depth=new int[n];
+                bool simple=graph[0].tiles.Count==256;
+                var goal=graph[n-1];
+                int wave=0;
+                bool hit=false;
+                while(next.Count>0 && !hit)
+                {
+                    wave++;
+                    prior=next;
+                    next=new List<MapRegion>();
+                    foreach(var node in prior)
+                    {
+                        foreach(var child in node.neighbours)
+                        {
+                            if(!seen.Add(child))continue;
+                            order.Add(child);
+                            depth[child.id]=wave;
+                            if(child.tiles.Count!=256)simple=false;
+                            next.Add(child);
+                            if(child==goal){hit=true;break;}
+                        }
+                        if(hit)break;
+                    }
+                }
+                if(hit)found++;
+                graph[0].is_checked_path=true;
+                graph[0].path_wave_id=0;
+                var queue=new List<MapRegion>{graph[0]};
+                var before=new List<MapRegion>();
+                var after=new List<MapRegion>{graph[0]};
+                bool light=graph[0].tiles.Count==256;
+                var result=new List<MapRegion>();
+                bool reached=ResidentTrails.Expand(queue,before,after,goal,result,ref light,out int count);
+                Assert(reached==hit && light==simple && wave==count && order.Count==queue.Count);
+                for(int j=0;j<n;j++)
+                    Assert(graph[j].is_checked_path==seen.Contains(graph[j]) &&
+                        graph[j].path_wave_id==(seen.Contains(graph[j])?depth[j]:-1));
+                for(int j=0;j<order.Count;j++)Assert(order[j]==queue[j]);
+                Assert(prior.Count==before.Count && next.Count==after.Count);
+                for(int j=0;j<prior.Count;j++)Assert(prior[j]==before[j]);
+                for(int j=0;j<next.Count;j++)Assert(next[j]==after[j]);
+                Assert(result.Count==0 && result.Capacity==(hit?count+1:0));
+            }
+            Assert(found>500 && found<4000);
+            ResidentTrails.Reset();
+            return "PASS 4096 region graphs, "+found+" hits, 98304 culture-sensitive region pairs";
+        }
+    }
+}

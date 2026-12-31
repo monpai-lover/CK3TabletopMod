@@ -13,16 +13,15 @@ namespace CK3TabletopMod
 
         internal void Begin(int w,int h)
         {
-            if (raw==null || width!=w || height!=h)
-            {
-                width=w; height=h;
-                raw=new byte[w*h];
-                left=new int[h];
-                right=new int[h];
-            }
-            else Array.Clear(raw,0,raw.Length);
+            width=w; height=h;
+            int size=checked(w*h);
+            if (raw==null || size>raw.Length) raw=new byte[size];
+            else Array.Clear(raw,0,size);
+            if (left==null || left.Length<h) { left=new int[h];right=new int[h]; }
             for(int y=0;y<h;y++) { left[y]=w; right[y]=0; }
         }
+
+        internal bool Owns(int index) { return raw[index]!=0; }
 
         internal void Add(int x0,int y0,int x1,int y1,byte value)
         {
@@ -34,6 +33,17 @@ namespace CK3TabletopMod
                 for(int x=x0;x<x1;x++)
                     if(value>raw[row+x]) raw[row+x]=value;
             }
+        }
+
+        // Interior samples only. A uniform 3x3 patch keeps its exact
+        // opacity, including the integer rounding of the four corners.
+        internal int Coverage(int j)
+        {
+            var v=raw;
+            int lo=j-width, hi=j+width;
+            int total=4*v[j]+v[j-1]+v[j+1]+v[lo]+v[hi]+
+                (v[lo-1]+v[lo+1]+v[hi-1]+v[hi+1])/2;
+            return Math.Min(185,total/10);
         }
 
         internal void Paint(Color32[] canvas)
@@ -49,9 +59,8 @@ namespace CK3TabletopMod
                 for(int x=Math.Max(1,first-1);x<end;x++)
                 {
                     int j=y*width+x;
-                    int total=4*raw[j]+raw[j-1]+raw[j+1]+raw[j-width]+raw[j+width]+
-                        (raw[j-width-1]+raw[j-width+1]+raw[j+width-1]+raw[j+width+1])/2;
-                    if(total>=10)canvas[j].b=(byte)Math.Min(185,total/10);
+                    int alpha=Coverage(j);
+                    if(alpha>0)canvas[j].b=(byte)alpha;
                 }
             }
         }

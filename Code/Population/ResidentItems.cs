@@ -21,6 +21,7 @@ namespace CK3TabletopMod
             pending.Clear();
             scan = true;
             ResidentFavorites.Clear();
+            ResidentChanges.Clear();
             edits.Clear();
             natural=null;
             Shrinks=0;
@@ -43,6 +44,11 @@ namespace CK3TabletopMod
         {
             static void Refresh(BaseSystemManager system)
             {
+                if(ResidentChanges.Refresh(system))
+                {
+                    if(system is ItemManager)edits.Clear();
+                    return;
+                }
                 if(!(system is ItemManager items) || !items._dirty_list)
                 {
                     system.checkLists();
@@ -114,8 +120,9 @@ namespace CK3TabletopMod
                 yield return AccessTools.Method(typeof(ItemManager),"newItem");
                 yield return AccessTools.Method(typeof(ItemManager),"loadObject");
             }
-            static void Postfix(Item __result)
+            static void Postfix(ItemManager __instance,Item __result)
             {
+                ResidentChanges.Equipment.Entries?.Added(__instance._hashset,__result);
                 if (__result == null || !ResidentWorld.Enabled || Config.worldLoading) return;
                 pending.Add(__result);
                 ResidentFavorites.Changed(__result);
@@ -160,6 +167,10 @@ namespace CK3TabletopMod
         [HarmonyPatch(typeof(ItemManager),nameof(ItemManager.removeObject))]
         internal static class Remove
         {
+            static void Prefix(ItemManager __instance,Item pObject)
+            {
+                ResidentChanges.Equipment.Entries?.Removing(__instance._hashset,pObject);
+            }
             static void Postfix(ItemManager __instance,Item pObject)
             {
                 if(ResidentWorld.Enabled && __instance==World.world.items) edits.Removed(pObject);

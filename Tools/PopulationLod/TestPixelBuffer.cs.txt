@@ -1,0 +1,32 @@
+using System;
+using CK3TabletopMod;
+
+public static class PreviewBufferTest
+{
+    static void Require(bool p) { if(!p)throw new InvalidOperationException("preview lease"); }
+    public static void Check()
+    {
+        var bank=new ResidentPixelBuffer<int>();
+        int[] a=bank.Take(4096);a[37]=71;
+        Require(bank.Take(4096)!=a);
+        bank.Return(a,false);
+        Require(bank.Take(4096)!=a);
+        bank.Return(a,true);
+        int[] b=bank.Take(4096);
+        Require(a==b && b[37]==71 && b!=bank.Take(4096));
+        bank.Return(a,true);
+        Require(bank.Take(2048).Length==2048 && bank.Take(4096)!=a);
+        bank.Return(a,true);
+        bank.Clear();
+        Require(bank.Take(4096)!=a);
+        int[] big=new int[1024*1024+1];
+        bank.Return(big,true);
+        Require(bank.Take(big.Length)!=big);
+        for(int i=0;i<4096;i++){
+            bank.Return(a,true);
+            int[] other=bank.Take(a.Length);
+            Require(other==a && other!=bank.Take(2));
+        }
+        Console.WriteLine("PASS 4096 preview buffer loans, discard busy, failed, resized and oversize images");
+    }
+}

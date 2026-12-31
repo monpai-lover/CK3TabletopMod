@@ -6,6 +6,11 @@ namespace CK3TabletopMod
         static void Check(bool ok,string what){if(!ok)throw new Exception(what);}
         public static string Check()
         {
+            Check(KinNames.ResolveSpouseName(-1,null,20,null)=="","Unknown spouse stays unnamed");
+            Check(KinNames.ResolveSpouseName(20,"张甲",20,null)=="张甲","Keep spelling for the same ID");
+            Check(KinNames.ResolveSpouseName(20,"张甲",21,null)=="","Do not reuse previous spouse name");
+            Check(KinNames.ResolveSpouseName(20,"张甲",21,"李乙")=="李乙","Use new spouse name");
+            Check(KinNames.ResolveSpouseName(20,"张甲",20,"自定义·名")=="自定义·名","Use renamed spouse");
             Check(KinNames.Matches("上官云","上官",0) && !KinNames.Matches("云上官","上官",0),"East Asian position");
             Check(KinNames.Matches("楓纪子","楓",4) && !KinNames.Matches("纪楓子","楓",4),"Japanese position");
             Check(KinNames.Matches("阿姆·黎明","黎明",1) && !KinNames.Matches("黎明·阿姆","黎明",1),"Western suffix");

@@ -6,6 +6,170 @@ namespace SiegeTest
     internal struct Color32 { internal byte r,g,b,a; }
     public static class CheckSiege
     {
+        static bool Sea(float x,float y) { return x<1 || (x>=11 && x<13); }
+
+        static void VerifyTerrain()
+        {
+            const int w=19,h=11;
+            var oldMap=new byte[w*h];
+            var newMap=new byte[w*h];
+            var rng=new Random(102);
+            for (int t=0;t<100;t++)
+            {
+                int x0=rng.Next(w),x1=rng.Next(x0+1,w+1);
+                int y0=rng.Next(h),y1=rng.Next(y0+1,h+1);
+                int pad=t%7;
+                if (ResidentOccupationInk.ChangedIn(oldMap,newMap,w,x0,y0,x1,y1,pad))
+                    throw new Exception("Stationary terrain");
+                for (int p=0;p<oldMap.Length;p++)
+                {
+                    newMap[p]=1;
+                    int x=p%w,y=p/w;
+                    bool expected=x>=x0-pad && x<x1+pad && y>=y0-pad && y<y1+pad;
+                    if (expected!=ResidentOccupationInk.ChangedIn(oldMap,newMap,w,x0,y0,x1,y1,pad))
+                        throw new Exception("Changed terrain bounds");
+                    newMap[p]=0;
+                }
+            }
+            if (!ResidentOccupationInk.ChangedIn(null,newMap,w,0,0,w,h,0) ||
+                !ResidentOccupationInk.ChangedIn(oldMap,new byte[4],w,0,0,w,h,0))
+                throw new Exception("Changed terrain dimensions");
+        }
+
+        static void VerifyInk()
+        {
+            const int w=98,h=74;
+            var mask=new ResidentSiegeMask();
+            var ink=new ResidentOccupationInk();
+            mask.Begin(w,h);
+            mask.Add(1,1,97,49,180);
+            mask.Add(1,49,49,73,180);
+            var blue=new Color32{r=15,g=68,b=220,a=255};
+            var red=new Color32{r=226,g=8,b=15,a=255};
+            ink.Project(mask,w,h,0,0,1f/3,1f/3,1,0,Sea);
+            int live=0,onLeft=0;
+            for(int i=0;i<ink.Pixels.Length;i++)
+            {
+                int x=i%w,y=i/w;
+                if(x>0 && x<=96 && y>0 && y<=72 && (y<=48 || x<=48) && !Sea((x-.5f)/3,(y-.5f)/3))
+                {live++;if(x<=48)onLeft++;}
+            }
+            if(ink.Count!=live)throw new Exception("City or shore clipping");
+            // Make both a fresh and a cached copy, then jump backwards and
+            // forwards to check that partial repaints never leave old bands.
+            var clean=new ResidentOccupationInk();
+            var random=new Random(88);
+            foreach(OccupationPhase phase in new[]{OccupationPhase.Assault,OccupationPhase.Held,
+                OccupationPhase.Relief,OccupationPhase.Challenge})
+            {
+                for(int j=0;j<36;j++)
+                {
+                    float p=j==0?0:j==1?1:(float)random.NextDouble();
+                    var attacker=j%7==1 ? red : blue;
+                    float width=j%4==0 ? 1.5f : 1;
+                    clean.Project(mask,w,h,0,0,1f/3,1f/3,1,0,Sea);
+                    clean.Paint(phase,red,attacker,p,width);
+                    ink.Paint(phase,red,attacker,p,width);
+                    if(ink.Paint(phase,red,attacker,p,width))throw new Exception("Unchanged front repainted");
+                    int visible=0;
+                    for(int i=0;i<ink.Pixels.Length;i++)
+                    {
+                        var a=ink.Pixels[i];
+                        var b=clean.Pixels[i];
+                        if(a.r!=b.r || a.g!=b.g || a.b!=b.b || a.a!=b.a)throw new Exception("Stale ink");
+                        if(a.a==0)continue;
+                        visible++;
+                        if(!mask.Owns(i) || Sea(((i%w)-.5f)/3,((i/w)-.5f)/3))throw new Exception("Ink leaked");
+                    }
+                    if(j<2 && visible!=((phase==OccupationPhase.Assault && j==0 ||
+                        phase==OccupationPhase.Relief && j==1) ? 0 : live))throw new Exception("Phase endpoints "+phase);
+                }
+            }
+            int prior=0;
+            for(int p=0;p<=100;p++)
+            {
+                ink.Paint(OccupationPhase.Assault,red,blue,p*.01f,1);
+                int written=0;
+                for(int i=0;i<ink.Pixels.Length;i++)if(ink.Pixels[i].a>0)written++;
+                if(written<prior || Math.Abs(written-(float)live*p/100)>live*.12f)throw new Exception("Unsynced front");
+                prior=written;
+                if(p==20 && (written>=onLeft || ink.Pixels[20*w+80].a!=0))
+                    throw new Exception("Direction ignored");
+            }
+            ink.Paint(OccupationPhase.Held,red,blue,1,1);
+            if(ink.Paint(OccupationPhase.Held,red,blue,1,2.8f))
+                throw new Exception("Static occupation re-uploaded on zoom");
+            var covered=(Color32[])ink.Pixels.Clone();
+            ink.Paint(OccupationPhase.Challenge,red,blue,0,1);
+            for(int i=0;i<covered.Length;i++)
+                if(covered[i].a!=ink.Pixels[i].a || covered[i].r!=ink.Pixels[i].r)throw new Exception("Start transfer");
+            ink.Paint(OccupationPhase.Challenge,red,blue,1,1);
+            covered=(Color32[])ink.Pixels.Clone();
+            ink.Paint(OccupationPhase.Held,blue,blue,1,1);
+            for(int i=0;i<covered.Length;i++)
+                if(covered[i].a!=ink.Pixels[i].a || covered[i].r!=ink.Pixels[i].r)throw new Exception("End transfer");
+            var pearl=new Color32{r=250,g=250,b=249,a=255};
+            ink.Paint(OccupationPhase.Held,pearl,pearl,1,1);
+            int bright=0,dark=0;
+            foreach(var pixel in ink.Pixels)
+            {
+                if (pixel.a>60 && pixel.r>=180) bright++;
+                if (pixel.a>90 && pixel.r<70) dark++;
+            }
+            if (bright*5>=live || bright*10<=live || dark*25<=live)
+                throw new Exception("Lost contrast or oversized stripes on pale realms");
+            float current=.5f;
+            for(int i=0;i<70;i++)current=ResidentOccupationInk.Approach(current,.1f,1f/60);
+            if(current!=.1f || ResidentOccupationInk.Approach(.3f,.8f,0)!=.3f)throw new Exception("Reverse or pause");
+            var start=GC.GetAllocatedBytesForCurrentThread();
+            for(int i=0;i<2048;i++) ink.Paint(OccupationPhase.Assault,red,blue,(i%101)*.01f,1);
+            if(GC.GetAllocatedBytesForCurrentThread()!=start)throw new Exception("Heap growth");
+            mask.Begin(w,h);
+            ink.Project(mask,w,h,0,0,1f/3,1f/3,-1,0,Sea);
+            ink.Paint(OccupationPhase.Held,red,blue,1,1);
+            foreach(var pixel in ink.Pixels)if(pixel.a!=0)throw new Exception("Stale area");
+        }
+
+        static void VerifyProjection()
+        {
+            const int n=256;
+            var map=new byte[149*71];
+            var refInk=new ResidentOccupationInk();
+            var ink=new ResidentOccupationInk();
+            var shape=new ResidentSiegeMask();
+            var rng=new Random(115);
+            rng.NextBytes(map);
+            for(int i=0;i<map.Length;i++)map[i]&=1;
+            shape.Begin(n,n);
+            shape.Add(1,1,n-1,n-1,180);
+            shape.Add(4,81,103,120,223);
+            Func<float,float,bool> water=(x,y)=>map[Math.Min(148,Math.Max(0,(int)Math.Floor(x)))+
+                Math.Min(70,Math.Max(0,(int)Math.Floor(y)))*149]!=0;
+            refInk.Project(shape,n,n,-8,-9,.68f,.39f,.8f,-.6f,water);
+            ink.Project(shape,n,n,-8,-9,.68f,.39f,.8f,-.6f,null,map,149,71);
+            var blue=new Color32{r=17,g=66,b=171,a=255};
+            var gold=new Color32{r=215,g=152,b=60,a=255};
+            if(ink.Count!=refInk.Count || ink.Count<=0) throw new Exception("Water atlas");
+            for(int j=0;j<12;j++)
+            {
+                var phase=(OccupationPhase)(j/3);
+                float progress=j%3==0?.86f:j%3==1?.28f:1;
+                refInk.Paint(phase,blue,gold,progress,1.25f);
+                ink.Paint(phase,blue,gold,progress,1.25f);
+                for(int k=0;k<ink.Pixels.Length;k++)
+                {
+                    var a=refInk.Pixels[k];var b=ink.Pixels[k];
+                    if(a.r!=b.r || a.g!=b.g || a.b!=b.b || a.a!=b.a)
+                        throw new Exception("Water atlas changes pixels");
+                }
+            }
+            shape.Begin(32,32);
+            shape.Add(1,1,31,31,180);
+            ink.Project(shape,32,32,0,0,1,1,0,1,water,new byte[1],149,71);
+            ink.Paint(OccupationPhase.Held,gold,blue,1,1);
+            if(ink.Pixels.Length!=1024 || ink.Count>900)throw new Exception("Recycled front");
+        }
+
         public static string Check()
         {
             var mask=new ResidentSiegeMask();
@@ -61,7 +225,10 @@ namespace SiegeTest
             Array.Clear(buffer,0,buffer.Length);
             mask.Paint(buffer);
             foreach(var c in buffer)if(c.b!=0)throw new Exception("Old siege after reload");
-            return "PASS "+pixels+" siege and selection pixels, changing map sizes, "+delta+" bytes";
+            VerifyTerrain();
+            VerifyInk();
+            VerifyProjection();
+            return "PASS "+pixels+" siege and selection pixels, takeover, retreat, line widths, 2048 moving frames, static zoom, 20900 terrain changes, "+delta+" bytes";
         }
     }
 }

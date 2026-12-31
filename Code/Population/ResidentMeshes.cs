@@ -179,6 +179,7 @@ namespace CK3TabletopMod
                 !TabletopConfig.Enabled) return false;
             bool lifted = CK3Terrain3DRenderer.FastElevationActive;
             var elevations = CK3Terrain3DRenderer.FastUnitLandUp;
+            var surface=CK3Terrain3DRenderer.SpriteSurface;
             int width = CK3Terrain3DRenderer.FastLutW, height = CK3Terrain3DRenderer.FastLutH;
             float heightScale = CK3Terrain3DRenderer.FastHeightMul;
             float plane = TabletopStageManager.MapPlaneZ - .34f -
@@ -217,6 +218,12 @@ namespace CK3TabletopMod
                     int x = Mathf.Clamp((int)trip.Position.x,0,width-1);
                     int y = Mathf.Clamp((int)trip.Position.y,0,height-1);
                     z = plane - Mathf.Max(0,elevations[y * width + x]) * heightScale;
+                    if(surface!=null)
+                    {
+                        var p=trip.Position;
+                        float up=surface.Top(p.x-.66f,p.y-.15f,p.x+.66f,p.y+1.28f);
+                        z=Mathf.Min(z,TabletopStageManager.MapPlaneZ-.14f-up*heightScale);
+                    }
                 }
                 if ((stamp.Page.LastFrame == frame ? stamp.Page.Size : 0) + stamp.Vertices.Length > 65000)
                     return false;

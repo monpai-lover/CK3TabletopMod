@@ -1,0 +1,69 @@
+using System;
+using CK3TabletopMod;
+
+public static class DepthTest
+{
+    static void Require(bool ok,string msg)
+    {
+        if(!ok)throw new InvalidOperationException(msg);
+    }
+    static float Interp(float[,] field,float x,float y)
+    {
+        int nx=field.GetLength(0)-1,ny=field.GetLength(1)-1;
+        x=Math.Max(0,Math.Min(nx,x));y=Math.Max(0,Math.Min(ny,y));
+        int i=Math.Min(nx-1,(int)x),j=Math.Min(ny-1,(int)y);
+        float u=x-i,v=y-j;
+        if(v<u)return field[i,j]*(1-u)+field[i+1,j]*(u-v)+field[i+1,j+1]*v;
+        return field[i,j]*(1-v)+field[i,j+1]*(v-u)+field[i+1,j+1]*u;
+    }
+
+    public static void Check()
+    {
+        var p=new ResidentSurfaceDepth();
+        int reads=0;
+        float[,] field={{0,2,3},{1,5,6},{2,6,15}};
+        float At(float x,float y){reads++;return field[(int)Math.Round(x*.5f),(int)Math.Round(y*.25f)];}
+        p.Reset(4,8,2,2,At);
+        Require(Math.Abs(p.Top(1,2,1,2)-2.5f)<.0001f,"diagonal mismatch");
+        Require(Math.Abs(p.Top(1.5f,1,1.5f,1)-1.75f)<.0001f,"lower triangle mismatch");
+        Require(Math.Abs(p.Top(.5f,3,.5f,3)-2.25f)<.0001f,"upper triangle mismatch");
+        Require(Math.Abs(p.Top(-1,-1,6,10)-15)<.0001f && reads==9,"clamp and visit exactly once");
+        // The adjacent high diagonal also touches the query. Check that
+        // the cache retains the original surface until Reset, then that
+        // the exact 12.075 peak on the sloping edge is included.
+        field[1,1]=12;
+        Require(p.Top(1.6f,3.8f,2.05f,4.4f)<7,"unexpected cache edit");
+        p.Reset(4,8,2,2,At);
+        Require(Math.Abs(p.Top(1.6f,3.8f,2.05f,4.4f)-12.075f)<.0001f,"new terrain not recognized");
+        field[0,0]=8;field[1,1]=10;field[0,1]=field[1,0]=0;
+        p.Reset(4,8,2,2,At);
+        Require(Math.Abs(p.Top(.1f,.2f,1.8f,2.5f)-9.25f)<.0001f,"edge maximum on diagonal");
+        var r=new Random(276);
+        const int cols=19,rows=13;
+        field=new float[cols+1,rows+1];
+        for(int i=0;i<=cols;i++)for(int j=0;j<=rows;j++)field[i,j]=(float)r.NextDouble()*15;
+        p.Reset(cols*2,rows*4,cols,rows,At);
+        int count=0;
+        for(int i=0;i<1800;i++)
+        {
+            float x=(float)r.NextDouble()*22-1.5f,y=(float)r.NextDouble()*16-1.5f;
+            float w=.03f+(float)r.NextDouble()*1.8f,h=.03f+(float)r.NextDouble()*2.1f;
+            float max=p.Top(x*2,y*4,(x+w)*2,(y+h)*4),sample=0;
+            for(int a=0;a<=20;a++)for(int b=0;b<=20;b++)
+            {
+                float exact=Interp(field,x+w*(a/20f),y+h*(b/20f));
+                Require(exact<=max+.0001f,"surface intersects sprite");
+                sample=Math.Max(sample,exact);
+                count++;
+            }
+            Require(max<=sample+1.6f,"unrelated terrain lifts sprite");
+        }
+        float sum=0;
+        for(int i=0;i<1000;i++)sum+=p.Top(i%30,5,i%30+.5f,6);
+        long marker=GC.GetAllocatedBytesForCurrentThread();
+        for(int i=0;i<45000;i++)sum+=p.Top(i%30,5,i%30+.5f,6);
+        long alloc=GC.GetAllocatedBytesForCurrentThread()-marker;
+        Require(alloc==0 && sum>0,"allocating hot path");
+        Console.WriteLine("PASS surface depth: "+count+" probes, grid/diagonal seams, cache resets and "+alloc+" B in 45000 queries");
+    }
+}

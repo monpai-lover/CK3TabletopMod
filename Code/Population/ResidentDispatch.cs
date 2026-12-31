@@ -40,6 +40,8 @@ namespace CK3TabletopMod
             workers?.Dispose();
             workers = null;
             width = 0;
+            nativeDrawing=null;
+            SplitFrames=SplitActors=0;
             Simulation<BatchActors,Actor>.fastPost = null;
             Simulation<BatchBuildings,Building>.fastPost = null;
             Simulation<BatchBuildings,Building>.buffers = null;
@@ -150,6 +152,105 @@ namespace CK3TabletopMod
             }
             readers.Run(count,index,token,owner);
             return true;
+        }
+
+        static bool? nativeDrawing;
+        static MethodInfo drawRange;
+        internal static int SplitFrames,SplitActors;
+
+        static bool CompatibleDrawing()
+        {
+            if(drawRange==null)return false;
+            var hooks=Harmony.GetPatchInfo(drawRange);
+            if(hooks!=null)
+                foreach(var owner in hooks.Owners)
+                    if(owner!=Main.ModGuid)return false;
+            foreach(string name in new[]{"calculateBatchBeg","calculateBatchEnd","calcTotalBatches"})
+                if(!ResidentQueries.Local(typeof(ParallelHelper),name))return false;
+            foreach(string name in new[]{"fillVisibleObjects","precalculateRenderDataParallel"})
+                if(!ResidentQueries.Local(typeof(ActorManager),name))return false;
+            foreach(string name in new[]{"updatePos","updateRotation","getAnimationFrameData",
+                "getRenderedItemSprite","canParallelSetColoredSprite","calculateMainSprite","checkHasRenderedItem",
+                "hasColoredSprite","getLastColoredSprite","isColoredSpriteNeedsCheck","getCachedHandRendererAsset",
+                "getHandRendererAsset","checkAnimationContainer"})
+                if(!ResidentQueries.Local(typeof(Actor),name))return false;
+            return ResidentQueries.Local(typeof(ItemRendering),"getItemMainSpriteFrame") &&
+                ResidentQueries.Local(typeof(DynamicSprites),"getCachedAtlasItemSprite") &&
+                ResidentQueries.Local(typeof(AnimationHelper),"getSpriteFromList");
+        }
+
+        // Only the existing, already-parallel actor preparation pass is split.
+        // The exact native range is also used for counts outside these limits,
+        // serial worlds and when another mod has changed these callbacks.
+        internal static int DrawWidth(ActorManager manager)
+        {
+            int n=manager.visible_units.count;
+            if(n<128 || n>8192 || !ResidentQueries.Ready || !Config.parallel_jobs_updater ||
+                Config.time_scale_asset?.multiplier!=5 || ResidentWorld.Registered<90000 ||
+                !WideGrid || !TabletopConfig.Enabled || !Available(World.world.parallel_options) ||
+                !ReferenceEquals(manager,World.world.units))return 256;
+            if(!nativeDrawing.HasValue)nativeDrawing=CompatibleDrawing();
+            int result=ResidentRenderSlices.Width(n,nativeDrawing.Value);
+            if(result!=256)
+            {
+                // A custom sprite provider can carry shared state even with no
+                // Harmony patches. Keep the original range for that entire pass.
+                var visible=manager.visible_units.array;
+                if(visible==null || n>visible.Length)return 256;
+                for(int i=0;i<n;i++)
+                {
+                    var asset=visible[i]?.asset;
+                    if(asset==null || asset.has_override_sprite)return 256;
+                }
+                SplitFrames++;
+                SplitActors+=n;
+            }
+            return result;
+        }
+
+        // Check the complete tail that stores the size and computes the loop.
+        // A different compiler layout or a second constant keeps stock batches.
+        internal static int DrawSite(List<CodeInstruction> ops,MethodInfo parallel,out MethodInfo range)
+        {
+            range=null;
+            int site=-1,run=-1;
+            for(int i=0;i<ops.Count;i++)
+            {
+                if(ops[i].LoadsConstant(256))
+                {
+                    if(site>=0)return -1;
+                    site=i;
+                }
+                if(ops[i].Calls(parallel))
+                {
+                    if(run>=0)return -1;
+                    run=i;
+                }
+            }
+            if(site<1 || run!=site+15 || ops.Count!=run+3)return -1;
+            for(int i=site-1;i<=run+1;i++)
+                if(ops[i].blocks.Count!=0 || ops[i].labels.Count!=0)return -1;
+            if(ops[site-1].opcode!=OpCodes.Ldloc_0 || ops[site+1].opcode!=OpCodes.Stfld ||
+                !(ops[site+1].operand is FieldInfo width) || width.Name!="tDynamicBatchSize" ||
+                width.FieldType!=typeof(int) || width.DeclaringType?.DeclaringType!=typeof(ActorManager) ||
+                ops[site+2].opcode!=OpCodes.Ldloc_0 || ops[site+3].opcode!=OpCodes.Ldfld ||
+                !(ops[site+3].operand is FieldInfo count) || count.Name!="tTotalVisibleObjects" ||
+                count.FieldType!=typeof(int) || count.DeclaringType!=width.DeclaringType ||
+                ops[site+4].opcode!=OpCodes.Ldloc_0 || !ops[site+5].LoadsField(width) ||
+                !ops[site+6].Calls(AccessTools.Method(typeof(ParallelHelper),"calcTotalBatches")) ||
+                ops[site+7].opcode!=OpCodes.Stloc_1 || !ops[site+8].LoadsConstant(0) ||
+                ops[site+9].opcode!=OpCodes.Ldloc_1 ||
+                !ops[site+10].Calls(AccessTools.PropertyGetter(typeof(World),"world")) ||
+                !ops[site+11].LoadsField(AccessTools.Field(typeof(MapBox),"parallel_options")) ||
+                ops[site+12].opcode!=OpCodes.Ldloc_0 || ops[site+13].opcode!=OpCodes.Ldftn ||
+                !(ops[site+13].operand is MethodInfo m) || m.DeclaringType!=width.DeclaringType ||
+                m.ReturnType!=typeof(void) || m.GetParameters().Length!=1 ||
+                m.GetParameters()[0].ParameterType!=typeof(int) ||
+                ops[site+14].opcode!=OpCodes.Newobj || !(ops[site+14].operand is ConstructorInfo ctor) ||
+                ctor.DeclaringType!=typeof(Action<int>) || ops[run+1].opcode!=OpCodes.Pop ||
+                ops[run+2].opcode!=OpCodes.Ret)return -1;
+            range=m;
+            return site;
         }
 
         static void Render(int begin, int end, ParallelOptions options, Action<int> operation)
@@ -346,6 +447,16 @@ namespace CK3TabletopMod
             var after = AccessTools.Method(typeof(ResidentDispatch),render ? nameof(Render) :
                 units ? nameof(Actors) : nameof(Buildings));
             var ops = new List<CodeInstruction>(instructions);
+            if(render && units)
+            {
+                int site=DrawSite(ops,before,out var draw);
+                if(site>=0)
+                {
+                    drawRange=draw;
+                    ops[site]=new CodeInstruction(OpCodes.Call,AccessTools.Method(typeof(ResidentDispatch),nameof(DrawWidth)));
+                    ops.Insert(site,new CodeInstruction(OpCodes.Ldarg_0));
+                }
+            }
             for (int i = 0; i < ops.Count; i++)
             {
                 if (!ops[i].Calls(before)) continue;

@@ -1,0 +1,207 @@
+using System;
+using System.Collections.Generic;
+namespace CK3BattleTests
+{
+    public static class FormationTests
+    {
+        static void Require(bool yes,string reason)
+        {
+            if (!yes) throw new Exception(reason);
+        }
+
+        static void PlanTests()
+        {
+            float previous=0;
+            for(int i=0;i<8192;i++)
+            {
+                float cell=i*.25f;
+                float amount=BattlePost.Detail(cell),offset=BattlePost.Underfoot(cell);
+                Require(amount>=previous && amount<=1 && (cell>15 || amount==0) &&
+                    (cell<36 || amount==1),"field scale");
+                if(BattlePost.Size(cell)!=0)Require(offset>=2 && offset<=5 && offset<cell*.18f,"foot offset");
+                previous=amount;
+            }
+            Require(BattlePost.Detail(float.NaN)==0 && BattlePost.Underfoot(float.NaN)==0,"bad field scale");
+
+            // A bow at the back of a slope used to be covered by its button.
+            var rear=new BattleClearance(986,210,53);
+            Require(rear.Overlaps(928,188,124,22),"hidden bow");
+            Require(!rear.Overlaps(928,68,124,22) && !rear.Overlaps(1080,188,124,22),"clear plate");
+            int pattern=0;
+            for(int i=0;i<13;i++)
+            {
+                int row=BattleClearance.Row(i);
+                Require(Math.Abs(row)<=6 && (pattern&(1<<(row+6)))==0,"repeated plate position");
+                pattern|=1<<(row+6);
+            }
+            Require(pattern==8191,"lost fallback position");
+
+            // A deep column has no clear row within 144 px of the
+            // projected badge. Check the two outer positions for all ranks.
+            var block=new BattleClearance(985,326,55);
+            var flank=new BattleClearance(1093,318,55);
+            Require(block.Overlaps(925,313,126,22),"column example");
+            float l=925,r=1051;
+            block.Extend(ref l,ref r,313,22);
+            flank.Extend(ref l,ref r,313,22);
+            Require(l<=945.5f && r>=1132.5f,"clearance bounds");
+            Require(!block.Overlaps(l-128,313,126,22) && !flank.Overlaps(r+2,313,126,22),"lateral clearance");
+            var distant=new BattleClearance(1480,460,55);
+            float earlier=r;
+            distant.Extend(ref l,ref r,313,22);
+            Require(earlier==r,"unrelated row");
+            for(int j=0;j<4;j++)
+            for(int k=0;k<4;k++)
+            {
+                var rank=(BattleShape)j;
+                var chase=(BattleShape)k;
+                Require(BattleRanks.Standard(rank,chase,true)==rank,"individual pursuit changed the army pennant");
+                Require(BattleRanks.Standard(rank,chase,false)==chase,"expired rally masked the new order");
+            }
+
+            var posts=new BattleStations(2);
+            for(int i=0;i<512;i++)posts.Add(new BattlePost(10000000000L+i,15+i,20-i,(i&1)!=0));
+            for(int i=511;i>=0;i--)
+                Require(posts.At(10000000000L+i,15+i,20-i) && !posts.At(10000000000L+i,15+i,21-i) &&
+                    !posts.At(i,15+i,20-i) && posts[i].Unit==10000000000L+i,"post lookup");
+            posts.Add(new BattlePost(10000000000L,22,27,true));
+            Require(posts.Count==512 && posts[0].Bow && posts.At(10000000000L,22,27) &&
+                !posts.At(10000000000L,15,20),"revised route");
+            posts.Clear();
+            Require(posts.Count==0 && !posts.At(10000000000L,22,27),"cancelled route");
+            posts.Add(new BattlePost(1,22,27,false));
+            Require(posts.Count==1 && !posts.At(10000000000L,22,27) && posts.At(1,22,27),"new order");
+
+            var arrival=new BattleAssembly();
+            Require(arrival.Review(12) && !arrival.Hold(12,false),"unnecessary hold");
+            arrival=default;
+            Require(arrival.Review(16.7) && arrival.Hold(16.7,true),"captain left without his bow");
+            Require(!arrival.Review(16.85) && arrival.Hold(16.85,false),"one query per member");
+            for(int n=172;n<=262;n+=5)
+                Require(arrival.Hold(n*.1,n<262),"arrival window lost at "+n);
+            Require(arrival.Hold(27.4,false) && !arrival.Hold(28.8,false),"grace after last arrival");
+            Require(!arrival.Hold(-1,true) && !arrival.Hold(double.NaN,true),"invalid clock");
+            arrival=default;
+            Require(arrival.Hold(35,true) && !arrival.Hold(36,true) && !arrival.Hold(40,true),"blocked indefinitely");
+
+            Require(BattleRanks.Preference(2,1,1)==BattleStance.Pincer,"lost commander choice");
+            Require(BattleRanks.Preference(2,1,2)==BattleStance.Auto &&
+                BattleRanks.Preference(2,-1,-1)==BattleStance.Auto &&
+                BattleRanks.Preference(99,1,1)==BattleStance.Auto,"stale command");
+            Require(BattleRanks.Choose(BattleStance.Auto,16,2,false,true)==BattleShape.Column,"march");
+            Require(BattleRanks.Choose(BattleStance.Auto,16,2,true,true)==BattleShape.Pincer,"wings");
+            Require(BattleRanks.Choose(BattleStance.Auto,6,6,true,true)==BattleShape.Screen,"missile heavy");
+            Require(BattleRanks.Choose(BattleStance.Auto,4,1,true,true)==BattleShape.Line,"small squad");
+            Require(BattleRanks.Choose(BattleStance.Pincer,24,2,true,false)==BattleShape.Column,"choke");
+            Require(BattleRanks.Choose(BattleStance.Line,18,12,true,true)==BattleShape.Line,"line override");
+            Require(BattleRanks.Choose(BattleStance.Screen,24,0,true,true)==BattleShape.Line,"no archers");
+            Require(BattleRanks.Choose(BattleStance.Pincer,3,12,true,true)==BattleShape.Line,"insufficient wings");
+            var p=new BattleRanks(BattleShape.Pincer,20,4,0,1);
+            p.Seat(false,0,0,out _,out int center);
+            p.Seat(false,5,0,out int left,out int a);
+            p.Seat(false,6,0,out int right,out int b);
+            Require(left*right<0 && a>center && a==b,"wings must advance symmetrically");
+        }
+
+        public static string Check()
+        {
+            PlanTests();
+            var s=new BattlePost(900124589221L,323,785,true);
+            Require(s.Unit==900124589221L && s.X==323 && s.Y==785 && s.Bow,"post identity");
+            int[] compass={0,1,1,1,0,-1,-1,-1};
+            for(int n=0;n<8;n++)
+            for(int scale=1;scale<512;scale+=7)
+            {
+                float dx=compass[n]*scale,dy=compass[(n+2)&7]*scale;
+                Require(BattlePost.Direction(dx,dy)==n,"turn to the projected course");
+                Require(BattlePost.Direction(dx-dy*.18f,dy+dx*.18f)==n,"round to closest octant");
+            }
+            Require(BattlePost.Direction(0,0)==0 && BattlePost.Direction(0,-10)==4,"southbound posts");
+            for(int j=0;j<16;j++)
+            {
+                bool tasked=(j&1)!=0,here=(j&2)!=0,following=(j&4)!=0,changed=(j&8)!=0;
+                int expected=!tasked || changed ? -1:here ? 1:following ? 0:-1;
+                Require(s.Check(tasked,here,following,changed)==expected,"incorrect active order");
+            }
+            Require(BattlePost.Size(7f)==0 && BattlePost.Size(float.NaN)==0 &&
+                BattlePost.Size(float.PositiveInfinity)==0,"invalid scale");
+            for(int scale=12;scale<=200;scale++)
+                Require(BattlePost.Size(scale)>=8 && BattlePost.Size(scale)<=27 &&
+                    BattlePost.Size(scale)<scale,"overdrawn tactical mark");
+            int posts=0,aims=0;
+            var set=new HashSet<int>();
+            foreach(BattleShape shape in Enum.GetValues(typeof(BattleShape)))
+            for(int n=2;n<=138;n+=3)
+            for(int bow=0;bow<=n;bow+=1+n/6)
+            for(int dx=-1;dx<=1;dx++)
+            for(int dy=-1;dy<=1;dy++)
+            {
+                if(dx==0 && dy==0)continue;
+                var plan=new BattleRanks(shape,n-bow,bow,dx,dy);
+                int rearmost=int.MaxValue,frontBow=int.MinValue;
+                set.Clear();
+                for(int k=0;k<2;k++)
+                for(int i=0;i<n;i++)
+                {
+                    bool ranged=i<bow;
+                    int ordinal=ranged?i:i-bow;
+                    if(!plan.Seat(ranged,ordinal,k,out int x,out int y))continue;
+                    Require(x!=0 || y!=0,"captain seat");
+                    Require(Math.Abs(x)<=10 && Math.Abs(y)<=10,"unbounded deployment");
+                    Require(set.Add((x+11)*25+y+11),"duplicate primary or alternate");
+                    int along=x*dx+y*dy;
+                    if(shape==BattleShape.Column)Require(along<0,"overtaking captain");
+                    if(k==0)
+                    {
+                        if(ranged)frontBow=Math.Max(frontBow,along);
+                        else rearmost=Math.Min(rearmost,along);
+                    }
+                    posts++;
+                }
+                Require(frontBow<rearmost,"bows in front of infantry");
+            }
+            var wings=new BattleRanks(BattleShape.Pincer,20,12,0,1);
+            int shots=0,lefts=0,rights=0;
+            for(int x=-22;x<=22;x++)
+            for(int y=-22;y<=22;y++)
+            for(int i=0;i<12;i++)
+            for(int pass=0;pass<2;pass++)
+            {
+                bool bow=pass!=0;
+                float reach=bow?8.25f:1.4f;
+                if(!wings.Approach(bow,i,x,y,reach,out int u,out int v))continue;
+                Require(x*x+y*y>reach*reach && u*u+v*v<reach*reach,"wrong attack range");
+                int closer=(x-u)*(x-u)+(y-v)*(y-v);
+                Require(closer>0,"same tile loop");
+                if(bow)
+                {
+                    Require(u*u+v*v>=9 && closer<x*x+y*y,"archer charging into melee");
+                    shots++;
+                }
+                else
+                {
+                    Require(u*u+v*v==1,"calibration loop");
+                    if(u<0)lefts++;
+                    if(u>0)rights++;
+                }
+                aims++;
+            }
+            Require(shots>1000 && lefts>100 && rights>100,"missing actual manoeuvres");
+            Require(!wings.Approach(false,5,7,0,.9f,out _,out _) &&
+                !wings.Approach(true,1,7,0,float.NaN,out _,out _) &&
+                !wings.Approach(true,1,0,0,5f,out _,out _),"unsafe range");
+            long before=GC.GetAllocatedBytesForCurrentThread();
+            int sum=0;
+            for(int i=0;i<50000;i++)
+            {
+                sum+=s.Check(true,i%2==0,true,false)+BattlePost.Size(i%122);
+                var plan=new BattleRanks(BattleShape.Screen,17,9,0,1);
+                if(plan.Seat(false,i%17,0,out int x,out int y))sum+=x+y;
+                if(plan.Approach(true,i%9,3,-15,7f,out int u,out int v))sum+=u+v;
+            }
+            long allocated=GC.GetAllocatedBytesForCurrentThread()-before;
+            Require(allocated==0 && sum!=0,"allocation in battlefield arithmetic");
+            return "PASS "+posts+" unique formation seats, "+aims+" approaches, both wings, range, old owner, 16 post states, 8 projected headings, 0 bytes";
+        }
+    }
+}

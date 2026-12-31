@@ -98,7 +98,15 @@ namespace CK3TabletopMod
                 if (entry.Kin!=null || entry.House>=0 || entry.Gear!=null && entry.Gear.Length!=0) return false;
                 var group=entry.Group;
                 long id=entry.Id;
-                KinLoss(this,cause);
+                if(combine)
+                {
+                    // Consecutive compact casualties can share their labels.
+                    // Ordinary deaths keep the single-record event path.
+                    long city=town.Unsettled?-1:town.City?.id??-1;
+                    CK3KinRegister.RememberPacked(in entry,city,town.Realm,cause,
+                        pending.SamePlace(town,group,city),ref pending.Place);
+                }
+                else KinLoss(this,cause);
                 EndPartnership(id,entry.Lover);
 
                 LeaveAddress();

@@ -79,7 +79,6 @@ namespace CK3TabletopMod
         private readonly Dictionary<long, Color32> _ownerColorMap = new Dictionary<long, Color32>(64);
         private long[] _smoothHighlightOwner;
         private Color32[] _highlightPixels;
-        private readonly ResidentSiegeMask _siegeMask = new ResidentSiegeMask();
 
         // Isolated async worker buffers (allocated lazily only if runtime async rebuild is triggered)
         private Color32[] _bgTerrainPixels;
@@ -158,6 +157,7 @@ namespace CK3TabletopMod
         public Texture2D PoliticalTex { get { return _politicalTex; } }
         public Texture2D CityBorderTex { get { return _cityBorderTex; } }
         public Texture2D HighlightTex { get { return _highlightTex; } }
+        internal byte[] OccupationWater { get { return _isWaterMask; } }
         public int TexWidth { get { return _texWidth; } }
         public int TexHeight { get { return _texHeight; } }
         public int TerrainVersion { get { return _terrainVersion; } }
@@ -344,46 +344,8 @@ namespace CK3TabletopMod
                 }
             }
 
-            // Paint smooth, subtle B-channel hatching mask for sieged & CK3-occupied city zones!
-            // Uses softer intensity (112 sieged / 158 occupied) + 3x3 smoothing pass so hatching hugs
-            // organic curved borders underneath calligraphy names with ZERO chunky square stickers!
-            if (TabletopConfig.EnableCK3Warfare3D && World.world != null && World.world.cities != null &&
-                World.world.cities.list != null && World.world.zone_calculator != null &&
-                World.world.zone_calculator.zones_total_x > 0 && World.world.zone_calculator.zones_total_y > 0)
-            {
-                int zw = World.world.zone_calculator.zones_total_x;
-                int zh = World.world.zone_calculator.zones_total_y;
-                float sx = (float)_hlTexWidth / zw;
-                float sy = (float)_hlTexHeight / zh;
-                _siegeMask.Begin(_hlTexWidth, _hlTexHeight);
-                bool anyOcc = false;
-
-                List<City> cities = World.world.cities.list;
-                for (int ci = 0; ci < cities.Count; ci++)
-                {
-                    City c = cities[ci];
-                    if (c == null || c.isRekt() || c.zones == null || c.zones.Count == 0) continue;
-                    bool isOcc = CK3WarSystem.IsCityOccupied(c);
-                    bool isSieged = c.isGettingCaptured() || c.last_visual_capture_ticks > 0;
-                    if (!isOcc && !isSieged) continue;
-                    byte val = isOcc ? (byte)162 : (byte)112;
-                    anyOcc = true;
-
-                    for (int zi = 0; zi < c.zones.Count; zi++)
-                    {
-                        TileZone z = c.zones[zi];
-                        if (z == null) continue;
-                        int x0 = Mathf.Clamp(Mathf.FloorToInt(z.x * sx), 0, _hlTexWidth - 1);
-                        int x1 = Mathf.Clamp(Mathf.CeilToInt((z.x + 1) * sx), x0 + 1, _hlTexWidth);
-                        int y0 = Mathf.Clamp(Mathf.FloorToInt(z.y * sy), 0, _hlTexHeight - 1);
-                        int y1 = Mathf.Clamp(Mathf.CeilToInt((z.y + 1) * sy), y0 + 1, _hlTexHeight);
-                        _siegeMask.Add(x0, y0, x1, y1, val);
-                    }
-                }
-
-                if (anyOcc) _siegeMask.Paint(_highlightPixels);
-            }
-
+            // Leave blue clear on both maps. CK3OccupationFront owns the
+            // single moving overlay across the terrain-to-paper transition.
             _highlightTex.SetPixels32(_highlightPixels);
             _highlightTex.Apply(false, false);
             _highlightVersion++;
@@ -523,6 +485,8 @@ namespace CK3TabletopMod
                     int total = _texWidth * _texHeight;
                     Buffer.BlockCopy(_bgRawElev, 0, _rawElevation, 0, total);
                     Buffer.BlockCopy(_bgRawBiome, 0, _rawBiome, 0, total);
+                    var warfare=CK3Warfare3DRenderer.Instance;
+                    if (warfare!=null) warfare.Front.BeforeTerrainUpload(this,_isWaterMask,_bgIsWater,_bgSmoothElevA);
                     Buffer.BlockCopy(_bgSmoothElevA, 0, _smoothElevA, 0, total);
                     Buffer.BlockCopy(_bgIsWater, 0, _isWaterMask, 0, total);
                     Buffer.BlockCopy(_bgIsOpenWater, 0, _isOpenWaterMask, 0, total);
@@ -2303,7 +2267,6 @@ namespace CK3TabletopMod
             _polHeight = 0;
             _hlWidth = 0;
             _hlHeight = 0;
-            _siegeMask.Clear();
             _hlTexWidth = 0;
             _hlTexHeight = 0;
             _lastBoundPaperWorldColorTex = null;

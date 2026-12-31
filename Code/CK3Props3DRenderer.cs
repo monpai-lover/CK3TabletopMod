@@ -610,16 +610,41 @@ namespace CK3TabletopMod
         // or carry a kingdom's culture or a model decision across passes.
         sealed class SpriteQueries
         {
+            internal struct Row
+            {
+                internal BuildingAsset Asset;
+                internal int Seen, Hidden;
+            }
+            internal readonly Row[] Rows = new Row[512];
+            internal Kingdom Last;
+            internal int LastStyle;
             internal readonly Dictionary<Kingdom,int> Styles = new Dictionary<Kingdom,int>();
             internal readonly Dictionary<BuildingAsset,bool>[] Models =
                 new Dictionary<BuildingAsset,bool>[CK3InstitutionSystem.ArchStyleCount];
             internal void Clear()
             {
+                // No cached answer may cross this pass. A realm may have
+                // changed hands or a replacement model may have changed.
+                Last = null;
+                Array.Clear(Rows,0,Rows.Length);
                 Styles.Clear();
                 for (int i = 0; i < Models.Length; i++) Models[i]?.Clear();
             }
         }
         readonly SpriteQueries spriteQueries = new SpriteQueries();
+        readonly ResidentSpriteBands bands = new ResidentSpriteBands();
+        bool? nativeSprites;
+        internal int BandCalls { get; private set; }
+        internal long BandItems { get { return bands.Items; } }
+
+        bool MayReadNatural()
+        {
+            if (!nativeSprites.HasValue)
+                nativeSprites = ResidentGrid.Unmodified(typeof(NanoObject),"isAlive") &&
+                    ResidentGrid.Unmodified(typeof(Building),"isRemoved") &&
+                    ResidentGrid.Unmodified(typeof(Building),"isRuin");
+            return nativeSprites.Value;
+        }
 
         // Compact straight into WorldBox's own visible buffer in the same
         // zone, building and draw order as the two-pass path.
@@ -629,6 +654,25 @@ namespace CK3TabletopMod
             int write = 0;
             try
             {
+                // Filter only definitely replaced natural assets in parallel.
+                // Re-evaluate every survivor on the calling thread, in native
+                // order. Oversized bands fall back before any output is written.
+                if (natural && zones.Count>=192 && ResidentWorld.Registered>=90000 &&
+                    Config.time_scale_asset?.multiplier==5 && ResidentDispatch.WideGrid && MayReadNatural() &&
+                    bands.TryRead(zones,_loadedTreeProtoCount>0,_bushProtos[ProtoBushGrass].Valid,_loadedBushProtoCount>0))
+                {
+                    BandCalls++;
+                    for (int part=0; part<bands.Parts; part++)
+                    {
+                        int n=bands.Count(part);
+                        for (int k=0; k<n; k++)
+                        {
+                            var item=bands.Get(zones,part,k);
+                            if (!Replaced(item,true,buildings,queries)) output[write++]=item;
+                        }
+                    }
+                    return write;
+                }
                 for (int i=0; i<zones.Count; i++)
                 {
                     var visible = zones[i].buildings_render_list;
@@ -736,24 +780,59 @@ namespace CK3TabletopMod
                 Kingdom k = (c != null && !c.isRekt()) ? c.kingdom : null;
                 int arch;
                 if (k == null) arch = isTgp ? CK3InstitutionSystem.ArchEastAsia : CK3InstitutionSystem.ArchWestern;
-                else if (queries == null || !queries.Styles.TryGetValue(k,out arch))
+                else if (queries == null) arch = CK3InstitutionSystem.GetKingdomArchStyle(k);
+                else if (ReferenceEquals(k,queries.Last)) arch = queries.LastStyle;
+                else
                 {
-                    arch = CK3InstitutionSystem.GetKingdomArchStyle(k);
-                    if (queries != null) queries.Styles[k] = arch;
+                    if (!queries.Styles.TryGetValue(k,out arch))
+                    {
+                        arch = CK3InstitutionSystem.GetKingdomArchStyle(k);
+                        queries.Styles[k] = arch;
+                    }
+                    queries.Last = k;
+                    queries.LastStyle = arch;
                 }
                 Dictionary<BuildingAsset,bool> known = null;
-                if (queries != null && arch >= 0 && arch < queries.Models.Length)
+                int slot = -1;
+                if (queries != null && (uint)arch < (uint)queries.Models.Length)
                 {
-                    known = queries.Models[arch];
-                    if (known == null) queries.Models[arch] = known = new Dictionary<BuildingAsset,bool>();
-                    bool found;
-                    if (known.TryGetValue(asset,out found)) return found;
+                    // Most adjoining structures share a realm and one of a
+                    // small set of models. Check identity too: a mod may use
+                    // the same library index for more than one asset.
+                    int index = asset.getIndexID();
+                    if ((uint)index < (uint)queries.Rows.Length && arch < 32)
+                    {
+                        ref var row = ref queries.Rows[index];
+                        if (ReferenceEquals(row.Asset,asset))
+                        {
+                            int bit = 1 << arch;
+                            if ((row.Seen & bit) != 0) return (row.Hidden & bit) != 0;
+                            slot = index;
+                        }
+                        else if (row.Asset == null)
+                        {
+                            row.Asset = asset;
+                            slot = index;
+                        }
+                    }
+                    if (slot < 0)
+                    {
+                        known = queries.Models[arch];
+                        if (known == null) queries.Models[arch] = known = new Dictionary<BuildingAsset,bool>();
+                        if (known.TryGetValue(asset,out bool found)) return found;
+                    }
                 }
                 float dummySize;
                 bool dummyDock, dummyCardinal, dummyNeutral;
                 int proto = ClassifyBuildingProto(asset, arch, isTgp, out dummySize, out dummyDock, out dummyCardinal, out dummyNeutral);
                 bool replaced = proto >= 0 && (_buildingProtos[proto].Valid || ResolveFallbackBuildingProto(proto, isTgp) >= 0);
-                if (known != null) known[asset] = replaced;
+                if (slot >= 0)
+                {
+                    ref var row = ref queries.Rows[slot];
+                    row.Seen |= 1 << arch;
+                    if (replaced) row.Hidden |= 1 << arch;
+                }
+                else if (known != null) known[asset] = replaced;
                 return replaced;
             }
 

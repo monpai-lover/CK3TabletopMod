@@ -9,7 +9,7 @@ namespace CK3TabletopMod
     /// Outliner, Diplomacy Bar, Narrative Event Card & Succession Summary Card.
     /// Everything is wired into PlayerControl.isOverUI to guarantee zero click-through!
     /// </summary>
-    public class CK3LordPlayUI : MonoBehaviour
+    public partial class CK3LordPlayUI : MonoBehaviour
     {
         public static CK3LordPlayUI Instance { get; private set; }
 
@@ -48,6 +48,7 @@ namespace CK3TabletopMod
 
         // Right-click short-press army march tracking (zero conflict with Alt+RMB camera orbit!)
         private bool _rmbTracking;
+        private long _rmbArmyId;
         private float _rmbDownTime;
         private Vector2 _rmbDownPos;
         private bool _lmbTracking;
@@ -74,6 +75,8 @@ namespace CK3TabletopMod
             DestroyTex(ref _barBgTex);
             DestroyTex(ref _barStressOkTex);
             DestroyTex(ref _barStressHighTex);
+            DestroyTex(ref _formationSheet);
+            DestroyTex(ref _stationSheet);
         }
 
         private void Update()
@@ -105,6 +108,11 @@ namespace CK3TabletopMod
 
         private void HandleArmyAndDiplomacyClicks()
         {
+            if (!TabletopConfig.Enabled || ArmyInputBlocked() || IsTypingInUi())
+            {
+                _lmbTracking = _rmbTracking = false;
+                return;
+            }
             bool altHeld = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
             bool overAnyUi = CheckPointerOverUI() ||
                              CK3WanguoModalShell.IsPointerOverUI() ||
@@ -118,6 +126,7 @@ namespace CK3TabletopMod
                 if (!altHeld && !overAnyUi && CK3LordPlaySystem.SelectedArmyId > 0)
                 {
                     _rmbTracking = true;
+                    _rmbArmyId = CK3LordPlaySystem.SelectedArmyId;
                     _rmbDownTime = Time.unscaledTime;
                     _rmbDownPos = Input.mousePosition;
                 }
@@ -131,12 +140,15 @@ namespace CK3TabletopMod
                 _rmbTracking = false;
                 float dt = Time.unscaledTime - _rmbDownTime;
                 float dist = Vector2.Distance(_rmbDownPos, (Vector2)Input.mousePosition);
-                if (!altHeld && dt <= 0.35f && dist <= 12.0f && CK3LordPlaySystem.SelectedArmyId > 0)
+                if (!altHeld && !overAnyUi && dt <= 0.35f && dist <= 12.0f && CK3LordPlaySystem.SelectedArmyId == _rmbArmyId)
                 {
                     WorldTile target = World.world.getMouseTilePos();
                     if (target != null)
                     {
-                        CK3LordPlaySystem.IssueMarchOrder(CK3LordPlaySystem.SelectedArmyId, target);
+                        if (!CK3LordPlaySystem.IssueMarchOrder(_rmbArmyId, target) && TabletopControlUI.Instance != null)
+                            TabletopControlUI.Instance.ShowToast(CK3InstitutionSystem.L(
+                                "军团暂不能出发，请确认主将空闲并选择可通行的空地或敌城。",
+                                "Army unavailable. Choose a free captain and open ground or an enemy city."));
                     }
                 }
             }
@@ -198,6 +210,9 @@ namespace CK3TabletopMod
 
             if (CK3LordPlaySystem.IsActive)
             {
+                // Passive, behind the ruler card, outliner and army plates.
+                if(Event.current.type==EventType.Repaint)DrawRallyPosts();
+
                 // 1. Bottom-Left CK3 Ruler Card
                 DrawRulerCard();
 
@@ -242,76 +257,53 @@ namespace CK3TabletopMod
             }
         }
 
-        private void DrawArmyBadges()
+        private static bool ArmyInputBlocked()
         {
-            // Never bleed army badges on top of WorldBox modal windows, Nation Wiki Modal, or Historical Map Replay!
-            if (ScrollWindow.isWindowActive() || CK3WanguoModalShell.IsOpen || CK3MapReplaySystem.IsReplaying) return;
-            if (CK3LordPlaySystem.IsActive &&
+            return ScrollWindow.isWindowActive() || CK3WanguoModalShell.IsOpen || CK3MapReplaySystem.IsReplaying ||
+                CK3LordPlaySystem.IsActive &&
                 (CK3LordPlaySystem.ActiveSuccessionCard != null ||
                  CK3LordPlaySystem.ActiveEvent != null ||
                  CK3CourtDramaSystem.PendingPlayerHostageChoice != null ||
                  CK3CourtDramaSystem.PendingPlayerCourtCrisis != null ||
                  CK3TributarySystem.ActivePlayerFactionUltimatum != null ||
-                 CK3WarSystem.PendingPlayerUltimatum != null)) return;
+                 CK3WarSystem.PendingPlayerUltimatum != null);
+        }
 
+        private void DrawArmyBadges()
+        {
+            if (ArmyInputBlocked()) return;
             CK3Warfare3DRenderer war = CK3Warfare3DRenderer.Instance;
             Camera cam = World.world.camera;
-            if (war == null || cam == null || war.VisibleArmies.Count == 0) return;
+            if (cam == null) return;
             float paperLerp = PaperMapRenderer.Instance != null ? PaperMapRenderer.Instance.CurrentPaperLerp : 0.0f;
-            if (paperLerp > 0.92f) return;
 
             // Exact top Y of WorldBox's vanilla bottom Tab toolbar (automatically relaxes when user collapses Tab!)
             float bottomSafeY = VanillaTabToggleController.GetVanillaBottomBarTopGuiY();
             if (bottomSafeY <= 44f) return;
 
-            int maxBadges = Mathf.Min(war.VisibleArmies.Count, 28);
-            for (int i = 0; i < maxBadges; i++)
+            if (paperLerp <= 0.92f) DrawBattlePlates(war, cam, bottomSafeY, paperLerp);
+            DrawSiegeCaption(war,cam,bottomSafeY);
+        }
+
+        private void SelectArmyPlate(CK3Warfare3DRenderer.VisibleArmyMarker marker)
+        {
+            Army army = World.world?.armies?.get(marker.ArmyId);
+            if (army?.data == null || !army.isAlive() || army.getKingdom()?.data == null ||
+                army.getKingdom().id != marker.KingdomId ||
+                marker.IsPlayerOwned != CK3LordPlaySystem.IsPlayerArmy(army)) return;
+            if (marker.IsPlayerOwned)
             {
-                CK3Warfare3DRenderer.VisibleArmyMarker m = war.VisibleArmies[i];
-                Vector3 sp = cam.WorldToScreenPoint(new Vector3(m.WorldPos.x, m.WorldPos.y, m.WorldPos.z - 2.6f));
-                if (sp.z <= 0.1f) continue;
-
-                float gx = sp.x;
-                float gy = Screen.height - sp.y;
-                if (gx < 10f || gx > Screen.width - 10f || gy < 42f || gy > bottomSafeY - 12f) continue;
-
-                string label = string.Format("◆ {0} | {1}", m.UnitCount, Shorten(m.KingdomName, 6));
-                if (m.HasOrder) label += " ▸";
-
-                float w = Mathf.Clamp(64f + label.Length * 6.5f, 76f, 152f);
-                Rect r = new Rect(gx - w * 0.5f, gy - 11f, w, 22f);
-
-                // Occlude cleanly behind bottom vanilla Tab bar, F8 Control Panel, Institution Panel, MapMode Bar & Lord HUD!
-                if (r.yMax > bottomSafeY) continue;
-                if (TabletopControlUI.OverlapsControlUI(r) ||
-                    CK3InstitutionPanelUI.OverlapsPanelUI(r) ||
-                    MapModeBridge.OverlapsQuickBar(r)) continue;
-                if (_rulerCardRect.width > 1f && _rulerCardRect.Overlaps(r)) continue;
-                if (_outlinerRect.width > 1f && _outlinerRect.Overlaps(r)) continue;
-
-                _armyBadgeRects.Add(r);
-
-                GUIStyle st = m.IsSelected
-                    ? _badgeSelStyle
-                    : (m.IsPlayerOwned ? _badgeOwnStyle : (m.IsPlayerEnemy ? _badgeEnemyStyle : _badgeNeutralStyle));
-
-                if (GUI.Button(r, label, st))
+                CK3LordPlaySystem.SelectArmy(marker.ArmyId);
+                if (TabletopControlUI.Instance != null)
                 {
-                    if (m.IsPlayerOwned)
-                    {
-                        CK3LordPlaySystem.SelectArmy(m.ArmyId);
-                        if (TabletopControlUI.Instance != null)
-                        {
-                            TabletopControlUI.Instance.ShowToast(CK3InstitutionSystem.L(
-                                "已选中军团（" + m.UnitCount + "人）— 右键地图任意陆地或敌城行军进攻！",
-                                "Army Selected (" + m.UnitCount + ") — Right-click land or enemy city to march!"));
-                        }
-                    }
-                    else if (CK3LordPlaySystem.IsActive && m.KingdomId > 0)
-                    {
-                        CK3LordPlaySystem.InspectedForeignKingdomId = m.KingdomId;
-                    }
+                    TabletopControlUI.Instance.ShowToast(CK3InstitutionSystem.L(
+                        "已选中军团（" + marker.UnitCount + "人）— 右键空地集结，右键敌城进攻。",
+                        "Army Selected (" + marker.UnitCount + ") — Right-click open ground to rally or an enemy city to attack."));
                 }
+            }
+            else if (CK3LordPlaySystem.IsActive && marker.KingdomId > 0)
+            {
+                CK3LordPlaySystem.InspectedForeignKingdomId = marker.KingdomId;
             }
         }
 
@@ -570,6 +562,7 @@ namespace CK3TabletopMod
             }
 
             CK3WanguoTheme.DrawFadingRule(2f);
+            DrawSelectedArmyOrders();
             _outlinerScroll = GUILayout.BeginScrollView(_outlinerScroll, false, false);
 
             // 0. 掌舵待决收件箱 (Pending Helm Inbox with 「金碧輿圖」 pennant badges!)

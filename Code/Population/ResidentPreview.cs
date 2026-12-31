@@ -11,6 +11,13 @@ namespace CK3TabletopMod
     // thread-safe. No engine object crosses the thread boundary.
     internal sealed class ResidentPreview
     {
+        internal static readonly ResidentPixelBuffer<Color32> Buffers=new ResidentPixelBuffer<Color32>();
+
+        internal void ReleasePixels(bool complete)
+        {
+            if(SharedTerrain) Buffers.Return(rgba,complete);
+        }
+
         const int Small = 32;
         readonly Color32[] rgba;
         readonly int width, height;
@@ -34,13 +41,24 @@ namespace CK3TabletopMod
         {
             internal ResidentPreview Result;
             internal SavedMap Owner;
-            internal bool Claimed;
+            internal bool Claimed, Recycle;
+            internal ResidentHistoryStrings.Pending History;
         }
 
-        internal static SavedMap CaptureMap(out ResidentPreview preview)
+        // Nested saves and exports must always use the original full text.
+        internal static ResidentHistoryStrings.Pending ClaimHistory(MapStats owner)
+        {
+            var pending=current?.History;
+            if(pending==null)return null;
+            current.History=null;
+            return ResidentSection.CanQueue(owner) &&
+                pending.Begin(owner,owner.custom_data.custom_data_string.dict) ? pending : null;
+        }
+
+        internal static SavedMap CaptureMap(out ResidentPreview preview,ResidentHistoryStrings.Pending history=null,bool recycle=false)
         {
             var prior=current;
-            var request=current=new Request();
+            var request=current=new Request{History=history,Recycle=recycle && prior==null};
             try
             {
                 var map=SaveManager.currentWorldToSavedMap();
@@ -142,10 +160,10 @@ namespace CK3TabletopMod
             internal readonly Stripe[] Stripes;
             readonly Color32[] pixels;
             readonly WorldTile[] map;
-            internal Image(WorldTile[] tiles,int parts)
+            internal Image(WorldTile[] tiles,int parts,bool recycle=false)
             {
                 map=tiles;
-                pixels=new Color32[tiles.Length];
+                pixels=recycle ? Buffers.Take(tiles.Length) : new Color32[tiles.Length];
                 bool plain=PlainIcons();
                 Stripes=new Stripe[parts];
                 for (int i=0; i<parts; i++)
@@ -182,7 +200,7 @@ namespace CK3TabletopMod
         {
             if (current==null || current.Claimed || !CanCopy() || !CanSplit(map)) return null;
             current.Claimed=true;
-            return new Image(map,parts);
+            return new Image(map,parts,current.Recycle);
         }
 
         static ResidentPreview AllPixels(WorldTile[] map)

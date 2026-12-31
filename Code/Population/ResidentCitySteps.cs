@@ -22,7 +22,7 @@ namespace CK3TabletopMod
     internal static class ResidentCitySteps
     {
         internal static int Deferred, Executed, Sheltered, Awakened, Urgent;
-        internal static void Clear(){Deferred=Executed=Sheltered=Awakened=Urgent=0;}
+        internal static void Clear(){Deferred=Executed=Sheltered=Awakened=Urgent=0;ResidentWindmills.Reset();}
 
         static bool Phasing
         {

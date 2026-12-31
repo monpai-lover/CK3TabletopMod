@@ -25,17 +25,26 @@ public static class WriterChecks
             // The original converter locates a nonpublic dictionary. The
             // publicized assembly is suitable for the mod's access, but not
             // for running that converter. Use a fresh CLR for each pass.
+            if(args[3]=="terrain")
+            {
+                Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Newtonsoft.Json.dll"));
+                CheckRepeatedTerrain(mod);
+                return;
+            }
             if(args[3]=="pages")
             {
                 Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Newtonsoft.Json.dll"));
                 CheckActorPages(mod);
+                CheckColumns(mod);
                 return;
             }
             if(args[3]=="sections")
             {
                 Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Newtonsoft.Json.dll"));
                 CheckTimestamps(mod);
+                CheckHistoryBlocks(mod);
                 CheckGrids(mod);
+                CheckRepeatedTerrain(mod);
                 CheckSections(mod);
                 CheckCivicTables(mod);
                 CheckFrontier(mod);
@@ -46,6 +55,61 @@ public static class WriterChecks
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
     }
+
+    static void CheckHistoryBlocks(Assembly mod)
+    {
+        const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
+        var section=mod.GetType("CK3TabletopMod.ResidentSection",true);
+        var make=section.GetConstructor(flags,null,new Type[]{typeof(int),typeof(bool)},null);
+        var coder=section.GetMethod("Write",flags);
+        var source=new Dictionary<string,object>(StringComparer.Ordinal);
+        var native=new Dictionary<string,string>(StringComparer.Ordinal);
+        var rng=new Random(397);
+        int blocks=0;
+        foreach(int n in new int[]{0,1,2,3,4,5,3071,3072,3073,6143,6144,6145,65535,65536,65537,1048577})
+        {
+            byte[] data=new byte[n];
+            rng.NextBytes(data);
+            var key="家谱_\""+n;
+            source.Add(key,data);
+            native.Add(key,Convert.ToBase64String(data));
+            blocks++;
+            string field=blocks%3==1 ? null : blocks%3==2 ? "" : "汉字\t😀\n\\\u2028";
+            source.Add("custom_"+n,field);
+            native.Add("custom_"+n,field);
+        }
+        source.Add("终",new byte[]{0,255,254,253});
+        native.Add("终","AP/+/Q==");
+        using(var expected=new MemoryStream())
+        {
+            using(var txt=new StreamWriter(expected,new System.Text.UTF8Encoding(false,true),32768,true))
+            using(var json=new JsonTextWriter(txt))
+            {
+                var codec=new JsonSerializer { DefaultValueHandling=DefaultValueHandling.IgnoreAndPopulate };
+                codec.Serialize(json,native,typeof(Dictionary<string,string>));
+            }
+            foreach(object table in new object[]{native,source})
+            {
+                object row=make.Invoke(new object[]{1,false});
+                section.GetField("history",flags).SetValue(row,true);
+                ((object[])section.GetField("entries",flags).GetValue(row))[0]=table;
+                using(var stream=new MemoryStream())
+                {
+                    coder.Invoke(row,new object[]{stream});
+                    if(stream.Length!=expected.Length)throw new Exception("Unexpected history size");
+                    byte[] a=stream.GetBuffer(),b=expected.GetBuffer();
+                    for(int i=0;i<expected.Length;i++)if(a[i]!=b[i])
+                        throw new Exception("Unexpected history byte "+i);
+                    bool failed=false;
+                    try {coder.Invoke(row,new object[]{stream});}
+                    catch(TargetInvocationException ex){if(!(ex.InnerException is InvalidOperationException))throw;failed=true;}
+                    if(!failed)throw new Exception("History written twice");
+                }
+            }
+            Console.WriteLine("PASS {0} binary history blocks, {1} UTF-8 bytes, null, Unicode and single-use writer",blocks+1,expected.Length);
+        }
+    }
+
 
     static void CheckTimestamps(Assembly mod)
     {
@@ -82,6 +146,86 @@ public static class WriterChecks
             throw new Exception("Special number must fall back to the serializer");
         Console.WriteLine("PASS 150000 timestamp and scalar trials vs Newtonsoft.Json including subnormal values");
     }
+
+    static void CheckRepeatedTerrain(Assembly mod)
+    {
+        var section=mod.GetType("CK3TabletopMod.ResidentSection",true);
+        var get=section.GetMethod("Grid",BindingFlags.Static|BindingFlags.NonPublic);
+        var emit=section.GetMethod("Write",BindingFlags.Instance|BindingFlags.NonPublic);
+        var reader=typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread",Type.EmptyTypes);
+        var allocated=reader!=null?(Func<long>)Delegate.CreateDelegate(typeof(Func<long>),reader):null;
+        long total=0;
+        int writers=0;
+        Random random=new Random(9721);
+        object[] nullSink={Stream.Null};
+        var cases=new int[7][][] {
+            new int[32][], new int[512][],new int[1024][],new int[1024][],
+            new int[2048][],new int[32][],new int[257][]
+        };
+        for(int pass=0;pass<cases.Length;pass++)
+        {
+            var input=cases[pass];
+            int count=input.Length;
+            var args=new object[]{input};
+            for(int i=0;i<count;i++)
+            {
+                if(pass==0 || (i%17==0 && pass!=4))continue;
+                int n=pass==4?128: pass==5?0: i%19==1?0:random.Next(80,193);
+                input[i]=new int[n];
+                for(int j=0;j<n;j++)input[i][j]=random.Next(0,128);
+                if(n>=4)
+                {
+                    input[i][0]=int.MinValue;
+                    input[i][1]=int.MaxValue;
+                    input[i][2]=-1;
+                    input[i][3]=0;
+                }
+            }
+            if(pass==6)input[1]=new int[300000];
+            object first=get.Invoke(null,args);
+            var expected=JsonConvert.SerializeObject(input);
+            for(int i=0;i<input.Length;i++)if(input[i]!=null && input[i].Length>0)input[i][0]=i;
+            var secondExpected=JsonConvert.SerializeObject(input);
+            object second=get.Invoke(null,args);
+            // Two simultaneous grid leases, one extra copy and a failed
+            // write must not clear each other's rows or the original map.
+            var third=get.Invoke(null,args);
+            using(var stream=new MemoryStream())
+            {
+                stream.Dispose();
+                try { emit.Invoke(third,new object[]{stream});throw new Exception("Unwritable grid destination accepted"); }
+                catch(TargetInvocationException ex)
+                {
+                    if(!(ex.InnerException is ArgumentException) && !(ex.InnerException is ObjectDisposedException))
+                        throw;
+                }
+            }
+            if(pass==2 || pass==3)
+            {
+                emit.Invoke(get.Invoke(null,args),nullSink);
+                long n=allocated==null?0:allocated();
+                object sample=get.Invoke(null,args);
+                total+=allocated==null?0:allocated()-n;
+                emit.Invoke(sample,nullSink);
+            }
+            Array.Clear(input,0,count);
+            foreach(object body in new object[]{second,first})
+            {
+                using(var stream=new MemoryStream())
+                {
+                    emit.Invoke(body,new object[]{stream});
+                    if(System.Text.Encoding.UTF8.GetString(stream.ToArray())!=(body==first?expected:secondExpected))
+                        throw new Exception("Terrain changed at "+pass);
+                }
+                try {emit.Invoke(body,nullSink);throw new Exception("Second terrain write");}
+                catch(TargetInvocationException ex) {if(!(ex.InnerException is InvalidOperationException))throw;}
+                writers++;
+            }
+        }
+        if(total>8192)throw new Exception("Repeated terrain copies allocated "+total);
+        Console.WriteLine("PASS {0} detached terrain tables with overlapping writes, null and oversized rows, 7 failures. Two warm captures allocated {1} B",writers,total);
+    }
+
 
     static void CheckGrids(Assembly mod)
     {
@@ -415,6 +559,112 @@ public static class WriterChecks
         }
         Console.WriteLine("PASS 3354 civic rows, independent languages and settings, species records, books, diplomacy, zones, arsenal and history");
     }
+
+    static string DumpNotes<T>(CustomDataContainer<T> map)
+    {
+        if(map==null)return "-";
+        var f=map.GetType().GetField("dict",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic);
+        return JsonConvert.SerializeObject(f.GetValue(map));
+    }
+
+    static string NotesKey(ActorData a)
+    {
+        return DumpNotes(a.custom_data_int)+"\n"+DumpNotes(a.custom_data_long)+"\n"+
+            DumpNotes(a.custom_data_float)+"\n"+DumpNotes(a.custom_data_string)+"\n"+DumpNotes(a.custom_data_bool);
+    }
+
+    static void CheckColumns(Assembly mod)
+    {
+        var type=mod.GetType("CK3TabletopMod.ResidentSection",true).GetNestedType("ActorPage",BindingFlags.NonPublic);
+        if(type==null)throw new Exception("Could not load type ActorPage in ResidentSection");
+        var scratchType=mod.GetType("CK3TabletopMod.ResidentWorld+Notes+Scratch",true);
+        var scratch=Activator.CreateInstance(scratchType,true);
+        const BindingFlags instance=BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public;
+        var store=type.GetMethod("Store",instance);
+        var fill=type.GetMethod("Fill",instance);
+        var clear=type.GetMethod("Clear",BindingFlags.Static|BindingFlags.NonPublic);
+        var pages=new object[17];
+        int count=pages.Length*128-43,fast=0,handled=0;
+        var live=new ActorData[count];
+        var expected=new string[count];
+        var frozen=new ActorData[count];
+        for(int i=0;i<count;i++)
+        {
+            var a=live[i]=new ActorData{ id=99+i,name="人"+i,asset_id="unit",saved_traits=new List<string>{"old"},
+                saved_items=new List<long>{1,i},custom_data_flags=new HashSet<string>{"flag"+i},
+                past_names=new List<NameEntry>{new NameEntry("前"+i,false,40,2.5)} };
+            if(i%5!=0)a.custom_data_int=new CustomDataContainer<int>();
+            if(i%11>2)a.custom_data_float=new CustomDataContainer<float>();
+            if(i%6!=0)a.custom_data_long=new CustomDataContainer<long>();
+            if(i%3!=0)a.custom_data_string=new CustomDataContainer<string>();
+            if(i%7!=0)a.custom_data_bool=new CustomDataContainer<bool>();
+            int n=i%37;
+            for(int j=0;j<n;j++)
+            {
+                string k="村\"\\\t"+(n-j);
+                if(a.custom_data_int!=null)a.custom_data_int[k]=i-j;
+                if(a.custom_data_float!=null)a.custom_data_float[k]=i*3.1415927f-j;
+                if(a.custom_data_long!=null)a.custom_data_long[k]=long.MaxValue-j;
+                if(a.custom_data_string!=null)a.custom_data_string[k]=j%7==0 ? null : "原籍·张\n"+i;
+                if(a.custom_data_bool!=null)a.custom_data_bool[k]=(j&1)==0;
+            }
+            if(n>10 && a.custom_data_int!=null)
+            {
+                a.custom_data_int.Remove("村\"\\\t7");
+                if(n>20)a.custom_data_int["old"]=-500;
+            }
+            if(i%127==1)
+            {
+                if(a.custom_data_string==null)a.custom_data_string=new CustomDataContainer<string>();
+                for(int j=0;j<90;j++)a.custom_data_string["big"+j]="old";
+            }
+            expected[i]=NotesKey(a);
+        }
+        System.Threading.Tasks.Parallel.For(0,pages.Length,delegate(int page){
+            var part=pages[page]=Activator.CreateInstance(type,true);
+            for(int j=0;j<128;j++)
+            {
+                int i=128*page+j;
+                if(i<count && i%31!=0)
+                    frozen[i]=(ActorData)store.Invoke(part,new object[]{j,live[i]});
+            }
+        });
+        for(int i=0;i<count;i++)
+        {
+            if(i%31==0)continue;
+            var a=live[i];var b=frozen[i];
+            if(b==null || a==b)throw new Exception("Column missing row");
+            if(a.custom_data_int!=null)a.custom_data_int["new"]=777;
+            if(a.custom_data_bool!=null)a.custom_data_bool["changed"]=true;
+            if(a.custom_data_float!=null)a.custom_data_float["live"]=2;
+            if(a.custom_data_string!=null)a.custom_data_string["changed"]="changed";
+            if(a.custom_data_long!=null)a.custom_data_long["changed"]=42L;
+            a.name="";a.saved_traits.Clear();a.saved_items.Clear();a.custom_data_flags.Clear();a.past_names.Clear();
+            if(b.name!="人"+i || b.saved_traits.Count!=1 || b.saved_items[1]!=i || b.custom_data_flags.Count!=1 ||
+               b.past_names.Count!=1)throw new Exception("Mutable actor columns");
+            handled++;
+        }
+        // Noncontiguous normal fallbacks use the original serializer, never
+        // the preceding row's values. Fill twice in opposite orders.
+        for(int pass=0;pass<2;pass++)
+        for(int j=0;j<count;j++)
+        {
+            int i=pass==0 ? j : count-1-j;
+            var b=frozen[i]??live[i];
+            bool bound=(bool)fill.Invoke(pages[i/128],new object[]{i%128,b,scratch});
+            if(i%31==0 && bound)throw new Exception("Follower slot overwritten");
+            if(NotesKey(b)!=expected[i])throw new Exception("Custom table order or value "+i);
+            if(!bound)continue;
+            fast++;
+            clear.Invoke(null,new object[]{b});
+            if(NotesKey(b)!="-\n-\n-\n-\n-")throw new Exception("Retained temporary actor dictionaries");
+        }
+        var bad=new ActorData {custom_data_flags=new HashSet<string>(StringComparer.OrdinalIgnoreCase)};
+        if(store.Invoke(Activator.CreateInstance(type,true),new object[]{0,bad})!=null)throw new Exception("Custom comparer");
+        if(fast<handled*17/10)throw new Exception("Missed normal rows");
+        Console.WriteLine("PASS {0} detached actors, {1} ordered custom column restores, sparse owner slots, oversized rows and dictionary holes",handled,fast);
+    }
+
 
     static void CheckActorPages(Assembly mod)
     {

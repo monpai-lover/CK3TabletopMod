@@ -45,6 +45,7 @@ namespace CK3TabletopMod
     public struct ArmyOrderState
     {
         public long ArmyId;
+        internal long KingdomId, HomeCityId, TargetKingdomId;
         public int TargetX;
         public int TargetY;
         public long TargetCityId;
@@ -1335,12 +1336,57 @@ namespace CK3TabletopMod
         public static bool IsPlayerArmy(Army a)
         {
             Kingdom pk = GetPlayerKingdom();
-            return pk != null && a != null && a.isAlive() && a.getKingdom() == pk;
+            if (pk == null || a?.data == null || !a.isAlive() || a.getKingdom() != pk) return false;
+            City city = a.getCity();
+            return city?.data != null && city.isAlive() && city.kingdom == pk && city.army == a;
         }
 
         public static bool TryGetArmyOrder(long armyId, out ArmyOrderState order)
         {
-            return ArmyOrders.TryGetValue(armyId, out order);
+            return ArmyOrders.TryGetValue(armyId, out order) &&
+                   OrderCurrent(World.world?.armies?.get(armyId), order, out _);
+        }
+
+        private static bool OwnsOrder(Army army, ArmyOrderState order)
+        {
+            return IsPlayerArmy(army) && army.id == order.ArmyId &&
+                   army.getCity().id == order.HomeCityId && army.getKingdom().id == order.KingdomId;
+        }
+
+        private static bool OrderCurrent(Army army, ArmyOrderState order, out WorldTile tile)
+        {
+            tile = null;
+            if (!OwnsOrder(army, order) || army.units == null || army.units.Count == 0) return false;
+            tile = World.world.GetTile(order.TargetX, order.TargetY);
+            if (tile?.zone == null) return false;
+            City target = tile.zone.city;
+            if (order.TargetCityId > 0)
+                return target?.data != null && target.isAlive() && target.id == order.TargetCityId &&
+                       target.kingdom?.data != null && target.kingdom.id == order.TargetKingdomId &&
+                       target.kingdom.isEnemy(army.getKingdom());
+
+            Actor cap = army.getCaptain();
+            return CK3BattleTactics.Alive(cap) && cap.army == army && cap.city == army.getCity() &&
+                   cap.ai?.task?.id == CK3BattleTactics.RallyWait && !cap.has_attack_target &&
+                   cap.attackedBy == null && (cap.tile_target == tile || cap.current_tile == tile) &&
+                   CK3BattleTactics.Ground(tile, tile) &&
+                   (target?.kingdom == null || !target.kingdom.isEnemy(army.getKingdom()));
+        }
+
+        // Capital centres often contain a building. Pick nearby open ground
+        // for the mass-rally action only, never redirect a player's map click.
+        private static WorldTile CapitalRallyTile(City capital, WorldTile center)
+        {
+            for (int radius = 0; radius <= 4; radius++)
+            for (int x = -radius; x <= radius; x++)
+            for (int y = -radius; y <= radius; y++)
+            {
+                if (Math.Abs(x) != radius && Math.Abs(y) != radius) continue;
+                WorldTile tile = World.world.GetTile(center.x + x, center.y + y);
+                if (tile?.zone?.city == capital && CK3BattleTactics.Ground(tile, center) &&
+                    !tile.isTargeted() && !tile.hasUnits()) return tile;
+            }
+            return null;
         }
 
         public static int RallyAllArmies()
@@ -1351,6 +1397,7 @@ namespace CK3TabletopMod
             if (rallyTile == null) return 0;
 
             int rallied = 0;
+            bool standing = false;
             long firstArmyId = -1;
             List<City> cities = k.cities;
             if (cities != null)
@@ -1373,17 +1420,22 @@ namespace CK3TabletopMod
                             }
                         }
                     }
-                    if (a != null && a.isAlive() && a.units != null && a.units.Count > 0)
+                    // A newly assigned captain can precede the manager's
+                    // roster refresh. Never raise a second levy in that gap.
+                    if (a?.data != null && a.isAlive() &&
+                        (a.units?.Count > 0 || CK3BattleTactics.Alive(a.getCaptain())))
                     {
+                        standing = true;
+                        WorldTile post = CapitalRallyTile(k.capital, rallyTile);
+                        if (post == null || !IssueMarchOrder(a.id, post, silent: true)) continue;
                         if (firstArmyId < 0) firstArmyId = a.id;
-                        IssueMarchOrder(a.id, rallyTile, silent: true);
                         rallied++;
                     }
                 }
             }
 
             // If no standing armies exist yet (e.g. Year 1 bookmark start), raise a starter Royal Levy at the capital immediately!
-            if (rallied == 0 && k.capital != null && !k.capital.isRekt())
+            if (!standing && k.capital != null && !k.capital.isRekt())
             {
                 Actor ruler = GetPlayerRuler();
                 Army levy = EnsureCityArmy(k.capital, ruler, rallyTile);
@@ -1414,35 +1466,50 @@ namespace CK3TabletopMod
             if (firstArmyId > 0) _selectedArmyId = firstArmyId;
             if (rallied > 0)
             {
-                ShowToast(CK3InstitutionSystem.L("已集结 " + rallied + " 支王师！右键任意陆地或敌城即可指挥行军攻城！",
-                    "Rallied " + rallied + " royal armies! Right-click any land or enemy city to march!"));
+                ShowToast(CK3InstitutionSystem.L("已集结 " + rallied + " 支王师！右键空地或敌城下达命令。",
+                    "Rallied " + rallied + " royal armies! Right-click open ground or an enemy city."));
             }
             else
             {
-                ShowToast(CK3InstitutionSystem.L("尚无可集结军团，可先点击「招募禁卫」！",
-                    "No armies ready — click 'Muster Guards' first!"));
+                ShowToast(standing
+                    ? CK3InstitutionSystem.L("军团繁忙或首都附近无可用集结地。", "Armies busy or no open rally point near the capital.")
+                    : CK3InstitutionSystem.L("尚无可集结军团，可先点击「招募禁卫」！", "No armies ready — click 'Muster Guards' first!"));
             }
             return rallied;
         }
 
+        private const string SiegeTask = "warrior_army_leader_move_to_attack_target";
+
         public static bool IssueMarchOrder(long armyId, WorldTile targetTile, bool silent = false)
         {
-            if (targetTile == null || World.world == null || World.world.armies == null) return false;
+            if (!CK3BattleTactics.OrdersEnabled || targetTile?.zone == null || World.world.armies == null) return false;
             Army army = World.world.armies.get(armyId);
-            if (!IsPlayerArmy(army)) return false;
-
+            if (!IsPlayerArmy(army) || army.units == null || army.units.Count == 0) return false;
             City city = army.getCity();
-            if (city == null || city.isRekt()) return false;
+            Actor cap = army.getCaptain();
+            if (!CK3BattleTactics.ReadyToMarch(cap) || cap.army != army ||
+                cap.city != city || cap.kingdom != city.kingdom) return false;
 
-            Kingdom pk = GetPlayerKingdom();
-            City enemyCity = (targetTile.zone != null && targetTile.zone.city != null &&
-                              targetTile.zone.city.kingdom != null && targetTile.zone.city.kingdom.isEnemy(pk))
-                ? targetTile.zone.city
-                : null;
+            City enemyCity = targetTile.zone.city;
+            if (enemyCity != null && (enemyCity.data == null || !enemyCity.isAlive() || enemyCity.kingdom?.data == null)) return false;
+            if (enemyCity != null && !enemyCity.kingdom.isEnemy(city.kingdom)) enemyCity = null;
+            if (enemyCity == null)
+            {
+                if (!CK3BattleTactics.Rally(army, targetTile, out _)) return false;
+            }
+            else
+            {
+                if (targetTile.zone.centerTile == null ||
+                    AssetManager.tasks_actor == null || !AssetManager.tasks_actor.has(SiegeTask)) return false;
+                CK3BattleTactics.ReleaseRanks(army, false);
+            }
 
             ArmyOrderState ord = new ArmyOrderState
             {
                 ArmyId = armyId,
+                KingdomId = city.kingdom.id,
+                HomeCityId = city.id,
+                TargetKingdomId = enemyCity?.kingdom.id ?? -1,
                 TargetX = targetTile.x,
                 TargetY = targetTile.y,
                 TargetCityId = enemyCity != null ? enemyCity.id : -1,
@@ -1450,22 +1517,11 @@ namespace CK3TabletopMod
             };
             ArmyOrders[armyId] = ord;
 
-            // Immediately push into native WorldBox City order + Captain task for zero-latency march!
             city.target_attack_zone = targetTile.zone;
             city.target_attack_city = enemyCity;
-
-            Actor cap = army.getCaptain();
-            if (cap == null && army.units != null && army.units.Count > 0)
-            {
-                cap = army.units[0];
-                if (cap != null && cap.isAlive()) army.setCaptain(cap, false);
-            }
-            if (cap != null && cap.isAlive())
-            {
-                cap.cancelAllBeh();
-                cap.goTo(targetTile);
-                cap.setTask("warrior_army_leader_move_to_attack_target", true, false, true);
-            }
+            // The native siege task checks the zone and chooses its own
+            // approach. Cleaning the task after goTo would erase the route.
+            if (enemyCity != null) cap.setTask(SiegeTask, true, false, true);
 
             if (!silent)
             {
@@ -1479,88 +1535,64 @@ namespace CK3TabletopMod
 
         public static void CancelArmyOrder(long armyId)
         {
-            ArmyOrders.Remove(armyId);
-            if (World.world != null && World.world.armies != null)
+            // The map arrow is removed on captain arrival. A later cancel
+            // can still dismiss this player's remaining rally task.
+            if(!ArmyOrders.ContainsKey(armyId) && CK3BattleTactics.Active.TryGetValue(armyId,out var d) &&
+                d.Rally!=null && IsPlayerArmy(d.Army) && d.Army.id==armyId &&
+                World.world?.armies?.get(armyId)==d.Army && d.Captain?.data!=null &&
+                d.Valid(d.Army,d.Army.getCaptain(),d.Army.getKingdom()) && d.RallyCity==d.Army.getCity().id)
             {
-                Army a = World.world.armies.get(armyId);
-                if (a != null && a.getCity() != null)
-                {
-                    a.getCity().target_attack_zone = null;
-                    a.getCity().target_attack_city = null;
-                }
+                CK3BattleTactics.ReleaseRanks(d.Army,true);
+                return;
             }
+            FinishArmyOrder(armyId, true);
         }
 
-        /// <summary>Called from CK3LordArmyPatches (Harmony Prefix on CityBehCheckAttackZone.execute).</summary>
+        private static void FinishArmyOrder(long armyId, bool halt)
+        {
+            if (!ArmyOrders.TryGetValue(armyId, out var order)) return;
+            ArmyOrders.Remove(armyId);
+            Army army = World.world?.armies?.get(armyId);
+            if (!OwnsOrder(army, order)) return;
+            City city = army.getCity();
+            if (halt && order.TargetCityId < 0 && army.units != null)
+                CK3BattleTactics.ReleaseRanks(army, true);
+            var tile = World.world.GetTile(order.TargetX, order.TargetY);
+            if (tile?.zone == null || city.target_attack_zone != tile.zone ||
+                (city.target_attack_city?.id ?? -1) != order.TargetCityId) return;
+            Actor cap = army.getCaptain();
+            if (order.TargetCityId > 0 && cap?.ai?.task?.id == SiegeTask &&
+                cap.army == army && cap.city == city && CK3BattleTactics.ReadyToMarch(cap))
+                CK3BattleTactics.StopPost(cap);
+            city.target_attack_zone = null;
+            city.target_attack_city = null;
+        }
+
+        /// <summary>Called from CK3LordArmyPatches before CityBehCheckAttackZone.execute.</summary>
         public static bool TryMaintainManualOrder(City pCity)
         {
-            if (pCity == null || !pCity.hasArmy()) return false;
-            Army army = pCity.army;
-            if (army == null || !army.isAlive()) return false;
-
-            ArmyOrderState ord;
-            if (!ArmyOrders.TryGetValue(army.id, out ord)) return false;
-
-            WorldTile tile = World.world.GetTile(ord.TargetX, ord.TargetY);
-            if (tile == null || tile.zone == null)
-            {
-                ArmyOrders.Remove(army.id);
-                return false;
-            }
-
+            Army army = pCity?.army;
+            if (army?.data == null || !ArmyOrders.TryGetValue(army.id, out var order) ||
+                army.getCity() != pCity || !OrderCurrent(army, order, out var tile)) return false;
             pCity.target_attack_zone = tile.zone;
-            City enemyCity = (tile.zone.city != null && tile.zone.city.kingdom != null && tile.zone.city.kingdom.isEnemy(pCity.kingdom))
-                ? tile.zone.city
-                : null;
-            pCity.target_attack_city = enemyCity;
+            pCity.target_attack_city = order.TargetCityId > 0 ? tile.zone.city : null;
             return true;
         }
 
         private static void UpdateActiveArmyOrders(Kingdom pk)
         {
-            if (ArmyOrders.Count == 0 || World.world == null || World.world.armies == null) return;
+            if (ArmyOrders.Count == 0 || World.world?.armies == null) return;
             StaleOrderScratch.Clear();
-
-            foreach (KeyValuePair<long, ArmyOrderState> kv in ArmyOrders)
+            foreach (var kv in ArmyOrders)
             {
-                Army a = World.world.armies.get(kv.Key);
-                if (a == null || !a.isAlive() || a.getKingdom() != pk || a.units == null || a.units.Count == 0)
-                {
+                Army army = World.world.armies.get(kv.Key);
+                if (kv.Value.KingdomId != pk.id || !OrderCurrent(army, kv.Value, out var tile) ||
+                    kv.Value.TargetCityId < 0 && army.getCaptain().current_tile == tile)
                     StaleOrderScratch.Add(kv.Key);
-                    continue;
-                }
-
-                WorldTile targetTile = World.world.GetTile(kv.Value.TargetX, kv.Value.TargetY);
-                if (targetTile == null)
-                {
-                    StaleOrderScratch.Add(kv.Key);
-                    continue;
-                }
-
-                bool isEnemySiege = targetTile.zone != null && targetTile.zone.city != null &&
-                                    targetTile.zone.city.kingdom != null && targetTile.zone.city.kingdom.isEnemy(pk);
-
-                Actor cap = a.getCaptain();
-                if (cap != null && cap.isAlive())
-                {
-                    float dx = cap.current_position.x - kv.Value.TargetX;
-                    float dy = cap.current_position.y - kv.Value.TargetY;
-                    if (!isEnemySiege && (dx * dx + dy * dy) <= 36.0f)
-                    {
-                        StaleOrderScratch.Add(kv.Key);
-                        if (a.getCity() != null)
-                        {
-                            a.getCity().target_attack_zone = null;
-                            a.getCity().target_attack_city = null;
-                        }
-                    }
-                }
             }
-
+            // Reaching the goal ends the marching order, not the arrival wait.
             for (int i = 0; i < StaleOrderScratch.Count; i++)
-            {
-                ArmyOrders.Remove(StaleOrderScratch[i]);
-            }
+                FinishArmyOrder(StaleOrderScratch[i], false);
         }
 
         // =====================================================================

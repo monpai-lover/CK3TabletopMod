@@ -17,7 +17,7 @@ namespace CK3TabletopMod
         internal static bool Ready { get { return setup && ResidentWorld.Enabled &&
             !Config.worldLoading && !CK3NativeEngine.IsActive; } }
 
-        static bool Local(Type type,string name)
+        internal static bool Local(Type type,string name)
         {
             bool seen=false;
             foreach(var m in AccessTools.GetDeclaredMethods(type))
@@ -67,6 +67,7 @@ namespace CK3TabletopMod
                 Local(typeof(CityResources),nameof(CityResources.foodSorter));
             ResidentActorStats.Begin();
             Cursors=PlainCursors();
+            ResidentUnitLoop.Setup();
             setup=Local(typeof(Kingdom),"getCities") && Local(typeof(ActorEquipment),"GetEnumerator") &&
                 Local(typeof(WarManager),"hasWars") && Local(typeof(WarManager),"getWars") &&
                 Local(typeof(CoreSystemManager<War,WarData>),"GetEnumerator") &&

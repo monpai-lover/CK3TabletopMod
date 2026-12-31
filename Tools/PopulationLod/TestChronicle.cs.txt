@@ -1,0 +1,71 @@
+using System;
+using System.Globalization;
+using System.Text;
+using CK3TabletopMod;
+public static class ChronicleTests
+{
+    static string Esc(string s)
+    {
+        return (s??"").Replace("|"," ").Replace("\n"," ").Replace("\r"," ").Trim();
+    }
+    static string San(string s)
+    {
+        return (s??"").Replace("#"," ").Replace(";"," ").Replace("|"," ").Trim();
+    }
+    static int checks;
+    static void Same(string a,string b)
+    {
+        if(!string.Equals(a,b,StringComparison.Ordinal))throw new Exception("Chronicle row "+checks+" differs");
+        checks++;
+    }
+    public static string Check()
+    {
+        var original=CultureInfo.CurrentCulture;
+        try
+        {
+            var unusual=(CultureInfo)CultureInfo.InvariantCulture.Clone();
+            unusual.NumberFormat.NegativeSign="~~";
+            var rng=new Random(48255);
+            string[] names={null,"", " \n|", "|\u0085孙豫\r\n \u2028", "\t# \r\nhi; ©🦊|\u00a0", "\ud800z\udc00", "x\u0000y", "\u3000凌风\u3000", "；\n|\r#; \n"};
+            foreach(var culture in new[]{CultureInfo.InvariantCulture,unusual})
+            {
+                CultureInfo.CurrentCulture=culture;
+                using(var c=new ResidentChronicle())
+                {
+                    var old=new StringBuilder();
+                    foreach(long value in new[]{0L,-1,1,int.MinValue,int.MaxValue,long.MinValue,long.MaxValue})
+                    {
+                        c.Append(value).Append('|');
+                        old.Append(value).Append('|');
+                    }
+                    Same(c.ToString(),old.ToString());
+                    for(int j=0;j<4096;j++)
+                    {
+                        string name=names[j%names.Length];
+                        int v=rng.Next()-1000000000;
+                        var data=new byte[j%131];
+                        rng.NextBytes(data);
+                        c.Append("M|").Append(j).Append('|').Append(v).Append('|').House(name)
+                         .Append(';').Replay(name).Append('|').Bytes(data).Append('\n');
+                        old.Append("M|").Append(j).Append('|').Append(v).Append('|').Append(Esc(name))
+                           .Append(';').Append(San(name)).Append('|').Append(Convert.ToBase64String(data)).Append('\n');
+                        if(j<50 || (j&511)==511)Same(c.ToString(),old.ToString());
+                    }
+                    using(var nested=new ResidentChronicle())
+                        Same(nested.Append("abc").House("| name|s ").ToString(),"abcname s");
+                    Same(c.ToString(),old.ToString());
+                }
+            }
+            CultureInfo.CurrentCulture=CultureInfo.InvariantCulture;
+            var many=new string("𐐀"[0],1);
+            var big=new string('繁',800000);
+            using(var c=new ResidentChronicle())Same(c.House(big).Append(many).ToString(),big+many);
+            var bytes=new byte[770003];rng.NextBytes(bytes);
+            using(var c=new ResidentChronicle())Same(c.Bytes(bytes).ToString(),Convert.ToBase64String(bytes));
+            for(int i=0;i<64;i++)
+                using(var c=new ResidentChronicle())Same(c.Append(i).ToString(),i.ToString());
+            return "PASS "+checks+" chronicle checks, dynasty and replay text, culture, reentry, overflow";
+        }
+        finally{CultureInfo.CurrentCulture=original;}
+    }
+}

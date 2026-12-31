@@ -4,8 +4,53 @@ namespace CK3TabletopMod
 {
     public static class HistoryTests
     {
+        static void MustReject(Action op)
+        {
+            try { op(); }
+            catch(InvalidOperationException){return;}
+            throw new Exception("Invalid archive change accepted");
+        }
+
+        static void Queued()
+        {
+            var owner=new object();
+            var live=new Dictionary<string,string>{{"ck3_lives_2","1"},{"ck3_lives_2_0","old"},
+                {"other","雪\n\t\""} , {"Other",null}};
+            var pending=new ResidentHistoryStrings.Pending();
+            if(pending.Begin(owner,new Dictionary<string,string>(StringComparer.InvariantCultureIgnoreCase)) ||
+                pending.Begin(null,live) || pending.Begin(owner,null) || !pending.Begin(owner,live) ||
+                pending.Begin(owner,live))throw new Exception("Invalid ownership or comparer");
+            byte[] first={1,0,254,255};
+            MustReject(()=>pending.Put("bad",new object()));
+            pending.Put("ck3_lives_2_0",first);
+            pending.Put("ck3_lives_2_1",new byte[]{3,4});
+            pending.Put("ck3_lives_2","2");
+            pending.Put("ck3_events_2_0","retry");
+            if(!pending.Changed || live["ck3_lives_2"]!="1" || live.Count!=4)throw new Exception("Live mutation");
+            MustReject(pending.Verify);
+            MustReject(()=>pending.Merge(new object(),live));
+            MustReject(()=>pending.Merge(owner,new Dictionary<string,string>(live)));
+            var frozen=pending.Merge(owner,live);
+            pending.Verify();
+            MustReject(()=>pending.Merge(owner,live));
+            MustReject(()=>pending.Put("ck3_lives_2","3"));
+            MustReject(()=>new ResidentHistoryStrings.Pending().Put("x","foo"));
+            if(live.Count!=4 || live["ck3_lives_2_0"]!="old" || !ReferenceEquals(first,frozen["ck3_lives_2_0"]))
+                throw new Exception("Replaced shared values");
+            live.Clear();
+            if(frozen.Count!=6 || (string)frozen["other"]!="雪\n\t\"" || frozen["Other"]!=null ||
+                (string)frozen["ck3_lives_2"]!="2" || (string)frozen["ck3_events_2_0"]!="retry" ||
+                ((byte[])frozen["ck3_lives_2_1"])[1]!=4)throw new Exception("Incomplete table");
+            var empty=new ResidentHistoryStrings.Pending();
+            empty.Verify();
+            if(!empty.Begin(owner,new Dictionary<string,string>(StringComparer.Ordinal)) || empty.Changed)
+                throw new Exception("Clean history");
+            empty.Verify();
+        }
+
         public static string Check()
         {
+            Queued();
             var live=new Dictionary<string,string>(StringComparer.Ordinal);
             if(ResidentHistoryStrings.Capture(null)!=null || ResidentHistoryStrings.Capture(live)!=null)
                 throw new Exception("Missing ordinary writer");

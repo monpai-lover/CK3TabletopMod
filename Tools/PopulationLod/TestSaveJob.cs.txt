@@ -21,6 +21,92 @@ public static class SaveJobTests
             File.WriteAllText(PathOf(job,file),"test");
     }
 
+    static void ReusableWriter(string folder)
+    {
+        string path=Path.Combine(folder,"126");
+        int owner=Thread.CurrentThread.ManagedThreadId;
+        var idle=new ResidentSaveJob.Writer();
+        Thread disk=null;
+        try
+        {
+            using(var gate=new ManualResetEvent(false))
+            {
+                var first=new ResidentSaveJob(path);
+                var other=new ResidentSaveJob(Path.Combine(folder,"127"));
+                Extras(first);
+                Extras(other);
+                try
+                {
+                    first.Start(s=>{
+                        disk=Thread.CurrentThread;
+                        if(!gate.WaitOne(5000))throw new TimeoutException();
+                        s.WriteByte(131);
+                    },null,null,null,idle);
+                    bool rejected=false;
+                    try{other.Start(s=>s.WriteByte(182),null,null,null,idle);}
+                    catch(InvalidOperationException){rejected=true;}
+                    Must(rejected && !first.Finish(false),"overlap or partial writer");
+                    other.Abandon();
+                    Must(!Directory.Exists(other.Stage),"rejected job not abandoned");
+                    rejected=false;
+                    try{first.Start(s=>s.WriteByte(182));}
+                    catch(InvalidOperationException){rejected=true;}
+                    Must(rejected,"double submission");
+                }
+                finally{gate.Set();}
+                Must(first.Finish(true) && first.Error==null && first.Finish(false),"first shared write");
+                Must(File.ReadAllBytes(Path.Combine(path,"map.wbax"))[0]==131,"first contents");
+                Must(disk!=null && disk.IsAlive && disk.ManagedThreadId!=owner && idle.Idle,"not dormant");
+                foreach(string name in new[]{"map.wbax","map.meta","map_stats.s3db","preview.png","preview_small.png"})
+                    File.Delete(Path.Combine(path,name));
+                Directory.Delete(path);
+            }
+            for(int i=0;i<32;i++)
+            {
+                int index=i;
+                var next=new ResidentSaveJob(path,(i&1)==1);
+                next.WaitForStage();
+                Extras(next);
+                Thread seen=null;
+                next.Start(s=>{
+                    seen=Thread.CurrentThread;
+                    if(index%5==4)throw new IOException("writer retry");
+                    s.WriteByte((byte)index);
+                },null,null,null,idle);
+                if(!next.Finish(false))Must(next.Finish(true),"shared writer wait");
+                Must(idle.Idle && seen==disk && seen.IsAlive && !Directory.Exists(next.Stage),"retained job or new writer");
+                if(index%5==4)
+                {
+                    Must(next.Error is IOException && !Directory.Exists(path),"fault isolation");
+                    continue;
+                }
+                Must(next.Error==null && File.ReadAllBytes(Path.Combine(path,"map.wbax"))[0]==index,"wrong shared data");
+                foreach(string name in new[]{"map.wbax","map.meta","map_stats.s3db","preview.png","preview_small.png"})
+                    File.Delete(Path.Combine(path,name));
+                Directory.Delete(path);
+            }
+            var final=new ResidentSaveJob(path);
+            Extras(final);
+            final.Start(s=>s.WriteByte(39),null,null,null,idle);
+            idle.Dispose();
+            Must(!disk.IsAlive && final.Finish(true) && final.Error==null,"shutdown lost write");
+            Must(File.ReadAllBytes(Path.Combine(path,"map.wbax"))[0]==39,"last contents");
+            foreach(string name in new[]{"map.wbax","map.meta","map_stats.s3db","preview.png","preview_small.png"})
+                File.Delete(Path.Combine(path,name));
+            Directory.Delete(path);
+            bool closed=false;
+            var late=new ResidentSaveJob(path);
+            try{late.Start(s=>s.WriteByte(1),null,null,null,idle);}
+            catch(ObjectDisposedException){closed=true;}
+            finally{late.Abandon();}
+            Must(closed && !Directory.Exists(late.Stage),"retired instance reused");
+        }
+        finally{ idle.Dispose(); }
+        Console.WriteLine("PASS 34 consecutive writer jobs on one background thread including faults, overlapping requests, active shutdown and rejection");
+    }
+
+
+
     public static string Check()
     {
         int owner=Thread.CurrentThread.ManagedThreadId, other=owner;
@@ -28,7 +114,23 @@ public static class SaveJobTests
         string folder=Path.Combine(root,"autosaves");
         string first=Path.Combine(folder,"101"), second=Path.Combine(folder,"102");
         Directory.CreateDirectory(folder);
+        ReusableWriter(folder);
         string raw=Path.Combine(first,"map.wbax");
+        for(int i=0;i<48;i++)
+        {
+            var temp=new ResidentSaveJob(second,true);
+            if((i&1)==0)
+            {
+                temp.WaitForStage();
+                temp.WaitForStage();
+                Must(Directory.Exists(temp.Stage) && !Directory.Exists(second),"premature publication");
+                File.WriteAllText(PathOf(temp,"map.meta"),"unpublished");
+            }
+            temp.Abandon();
+            temp.Abandon();
+            Must(!Directory.Exists(temp.Stage) && !Directory.Exists(second),"abandoned creation leaked");
+        }
+        Must(Directory.GetDirectories(root).Length==1,"temporary folders survived");
         using (var gate=new ManualResetEvent(false))
         {
             // Build previews on the same owned job. Nothing can be
@@ -55,7 +157,8 @@ public static class SaveJobTests
             Must(File.ReadAllBytes(raw)[0]==37,"bad map");
             Must(j.Finish(false) && j.Error==null,"repeated poll");
         }
-        var detached=new ResidentSaveJob(second);
+        var detached=new ResidentSaveJob(second,true);
+        detached.WaitForStage();
         Extras(detached);
         File.Delete(PathOf(detached,"map.meta"));
         const string expected="{\"seed\":\"单人·城镇🌲\",\"population\":1200000}";
@@ -138,9 +241,12 @@ public static class SaveJobTests
         bool rejected=false;
         try { new ResidentSaveJob(first); } catch(IOException) { rejected=true; }
         Must(rejected && File.ReadAllBytes(raw)[0]==37,"existing target");
+        rejected=false;
+        try { new ResidentSaveJob(first,true); } catch(IOException) { rejected=true; }
+        Must(rejected && File.ReadAllBytes(raw)[0]==37,"existing target, asynchronous stage");
         foreach (string name in new[]{"map.wbax","map.meta","preview.png","preview_small.png","map_stats.s3db"})
             File.Delete(Path.Combine(first,name));
         Directory.Delete(first); Directory.Delete(folder); Directory.Delete(root);
-        return "PASS detached UTF8 metadata, collisions, delayed publication, join, failure, zero bytes, two-phase preview, missing preview, failed PNG, missing or failed statistics, collision, abort and previous save";
+        return "PASS detached UTF8 metadata, collisions, delayed publication, join, failure, zero bytes, two-phase preview, missing preview, failed PNG, missing or failed statistics, collision, abort and previous save, 48 asynchronous directory checks";
     }
 }

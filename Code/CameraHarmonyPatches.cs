@@ -685,6 +685,10 @@ namespace CK3TabletopMod
                 {
                     QuantumSpriteAsset asset = assets[i];
                     if (asset == null || asset.group_system == null) continue;
+                    // The native batched unit and weapon paths use their own
+                    // position arrays. GroupSpriteObject._last_pos_v3 remains
+                    // at the pool sentinel, even when the soldier has moved.
+                    if (asset.id=="draw_units" || asset.id=="unit_items") continue;
                     int activeCount = asset.group_system.count_active_debug;
                     if (activeCount <= 0) continue;
 
@@ -1091,8 +1095,17 @@ namespace CK3TabletopMod
         // 20. Phase 7.5 (#69): Suppress Vanilla 8x8 Blocky Cursor/Selected Zone Sprites
         //     When CK3 3D Terrain or Full Paper Map owns the ground plane, curved GPU _HighlightTex
         //     renders the exact smooth organic hover/selection glow (saves hundreds of p_mapZone objects/frame!).
-        //     Preserves drawWhisperOfWar & drawCapturingZones gameplay indicators untouched.
+        //     Whisper of War, relations and ordinary border selection keep their own rules.
         // =====================================================================
+        // The group still runs prepare/update, so the stock pool retires its
+        // own previous sprites. Do not alter capture ticks, the nameplate or
+        // any other quantum-sprite asset when replacing this one draw call.
+        [HarmonyPatch(typeof(QuantumSpriteLibrary), "drawCapturingZones")]
+        public static class Patch_QSL_DrawCapturingZones
+        {
+            public static bool Prefix() { return !CK3Warfare3DRenderer.OwnsCaptureZones; }
+        }
+
         [HarmonyPatch(typeof(QuantumSpriteLibrary), nameof(QuantumSpriteLibrary.drawCursorZones))]
         public static class Patch_QSL_DrawCursorZones
         {
@@ -1135,7 +1148,9 @@ namespace CK3TabletopMod
                     hideLandUnits = camCtrl != null && camCtrl.IsPerspectiveActive && !camCtrl.IsYieldingToExternalCamera && paperLerp < 0.86f;
                 }
 
-                if (!hideShips && !hideLandUnits) return;
+                var surface=CK3Terrain3DRenderer.FastElevationActive && TabletopConfig.Enabled &&
+                    !PaperMapRenderer.ShouldHide2DEntitiesForPaperMap ? CK3Terrain3DRenderer.SpriteSurface : null;
+                if (!hideShips && !hideLandUnits && surface==null) return;
 
                 int count = __instance.visible_units.count;
                 Actor[] arr = __instance.visible_units.array;
@@ -1161,6 +1176,31 @@ namespace CK3TabletopMod
                         rd.has_normal_render[i] = false;
                         rd.shadows[i] = false;
                         rd.has_item[i] = false;
+                    }
+                    else if (surface!=null && rd.has_normal_render[i])
+                    {
+                        // Work on render data only, after native parallel
+                        // precomputation. Terrain height does not change
+                        // targeting, collision, hit tests or world positions.
+                        var body=rd.positions[i];
+                        float scale=Mathf.Clamp(Mathf.Abs(rd.scales[i].y)*10f,.8f,2.4f);
+                        float w=.66f*scale;
+                        float up=surface.Top(body.x-w,body.y-.15f*scale,body.x+w,body.y+1.28f*scale);
+                        float factor=CK3Terrain3DRenderer.FastHeightMul;
+                        float z=TabletopStageManager.MapPlaneZ-.14f-up*factor;
+                        if (rd.has_item[i])
+                        {
+                            var hand=rd.item_pos[i];
+                            float lift=surface.Top(hand.x-w,hand.y-w,hand.x+w,hand.y+1.03f*scale);
+                            z=Mathf.Min(z,TabletopStageManager.MapPlaneZ-.14f-lift*factor);
+                            hand.z=Mathf.Min(z,body.z)-.012f;
+                            rd.item_pos[i]=hand;
+                        }
+                        if(z<body.z)
+                        {
+                            body.z=z;
+                            rd.positions[i]=body;
+                        }
                     }
                 }
             }

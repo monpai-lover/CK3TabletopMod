@@ -2775,7 +2775,7 @@ namespace CK3TabletopMod
             Actor sample=null,adversary=null,neutralGuard=null,neutralAttacker=null;
             int flanks=0,players=0,replanned=0,alerts=0;
             var placement=new Dictionary<Army,HashSet<WorldTile>>();
-            int distinct=0;
+            int distinct=0,returnedToNative=0;
             var player=AccessTools.Field(typeof(CK3LordPlaySystem),"_playerActorId");
             var columns=(System.Collections.IDictionary)AccessTools.Field(typeof(ResidentMuster),"columns").GetValue(null);
             var held=ResidentMuster.Holds;
@@ -2803,6 +2803,7 @@ namespace CK3TabletopMod
                 var id=a.id;
                 var hp=a.getHealth();
                 var pos=a.current_tile;
+                bool stillAssigned=false;
                 try
                 {
                     // Test the same captain/region as the native follow task.
@@ -2842,6 +2843,15 @@ namespace CK3TabletopMod
                                 placement.Add(army,seats=new HashSet<WorldTile>());
                             Verify(seats.Add(chosen),"Two soldiers in one army received the same rank");
                             distinct++;
+                            stillAssigned=true;
+                        }
+                        else
+                        {
+                            // A new leader can be on the opposite side of a
+                            // blocked destination. The native assignment is
+                            // correct if no new rank is usable. Check it too.
+                            Verify(ResidentMuster.Destination(a)==tile,"Unstable native fallback");
+                            returnedToNative++;
                         }
                     }
                     finally { lead.SetValue(cached,chief); }
@@ -2886,7 +2896,9 @@ namespace CK3TabletopMod
                     a.city.target_attack_zone=order;
                     a.beh_tile_target=prior;
                 }
-                if(sample!=null)continue;
+                // A wound can prove immediate wake-up only if a
+                // distant rank remains assigned AFTER the leader change.
+                if(sample!=null || !stillAssigned)continue;
                 foreach(var opponent in w.units.dict.Values)
                 {
                     if(opponent==null || opponent==a || opponent.isRekt() || !opponent.isAlive() ||
@@ -2906,9 +2918,10 @@ namespace CK3TabletopMod
             // Apply an actual hit from another kingdom and report its status.
             if(sample==null){sample=neutralGuard;adversary=neutralAttacker;}
             Debug.Log("[CK3-bench] sentry guards="+guards+" offscreen="+nearby+" idle="+waiting+
-                " assignments="+assigned+" distinct="+distinct+" groups="+placement.Count+
+                " assignments="+assigned+" distinct="+distinct+" fallback="+returnedToNative+" groups="+placement.Count+
                 " hostile="+targets+" flanks="+flanks+" observedHolds="+held+
                 " playerWake="+players+" leaderRefresh="+replanned+" peerAlarm="+alerts);
+            Verify(assigned==distinct+returnedToNative,"Unaccounted leader refresh");
             Verify(players==assigned*2 && replanned==assigned && alerts==flanks && flanks>0 && distinct>0,
                 "Incomplete player, captain or same-frame aggression wake");
             Verify(TestGuard.StandbyId>0 && held>0 && assigned>0 && sample!=null,"No active isolated platoon");

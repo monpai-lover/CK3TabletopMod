@@ -91,8 +91,22 @@ namespace CK3TabletopMod
         private readonly Vector4[] _uploadC = new Vector4[MaxBatchSize];
         private readonly float[] _uploadG = new float[MaxBatchSize];
         private MaterialPropertyBlock _mpb;
-        private int _lastSiegeSig;
-        private float _siegeSigTimer;
+        internal readonly CK3OccupationFront Front = new CK3OccupationFront();
+
+        internal static bool OwnsCaptureZones
+        {
+            get
+            {
+                var view=TabletopCameraController.Instance;
+                var paper=PaperMapRenderer.Instance;
+                return Instance!=null && Instance.isActiveAndEnabled && Instance.Front.Available &&
+                    TabletopConfig.Enabled && TabletopConfig.EnableCK3Warfare3D && !CK3NativeEngine.IsActive &&
+                    !Config.worldLoading && !SmoothLoader.isLoading() && World.world!=null &&
+                    World.world.camera!=null && view!=null && view.IsPerspectiveActive &&
+                    !view.IsYieldingToExternalCamera && paper!=null && paper.SmoothElevBytes!=null &&
+                    paper.TexWidth==MapBox.width && paper.TexHeight==MapBox.height;
+            }
+        }
 
         public readonly List<VisibleArmyMarker> VisibleArmies = new List<VisibleArmyMarker>(64);
         private readonly List<Vector2> _battlePointsScratch = new List<Vector2>(32);
@@ -106,11 +120,9 @@ namespace CK3TabletopMod
         private Material _ringMat;
         private Material _smokeMat;
         private Material _crowMat;
-        private Material _occMat;
         private Material _compassMat;
         private Material _monsterMat;
         private Texture2D _fallbackRingTex;
-        private Texture2D _fallbackOccTex;
         private Texture2D _fallbackSmokeTex;
         private bool _materialsBuilt;
 
@@ -148,6 +160,12 @@ namespace CK3TabletopMod
                 _batchG[i] = new List<float>(32);
             }
             BuildQuadMesh();
+            Front.Initialize();
+        }
+
+        private void OnDisable()
+        {
+            Front.Clear();
         }
 
         private void OnDestroy()
@@ -165,11 +183,10 @@ namespace CK3TabletopMod
             DestroyMat(ref _ringMat);
             DestroyMat(ref _smokeMat);
             DestroyMat(ref _crowMat);
-            DestroyMat(ref _occMat);
+            Front.Clear(true);
             DestroyMat(ref _compassMat);
             DestroyMat(ref _monsterMat);
             DestroyTex(ref _fallbackRingTex);
-            DestroyTex(ref _fallbackOccTex);
             DestroyTex(ref _fallbackSmokeTex);
             if (Instance == this) Instance = null;
         }
@@ -178,6 +195,7 @@ namespace CK3TabletopMod
         {
             VisibleArmies.Clear();
             _oceanDecorSpots.Clear();
+            Front.Clear();
             _decorTerrainVersion = -1;
             _decorMapW = 0;
             _decorMapH = 0;
@@ -221,6 +239,7 @@ namespace CK3TabletopMod
         private void LateUpdate()
         {
             VisibleArmies.Clear();
+            if (!OwnsCaptureZones) Front.Clear();
             _lastRenderedArmyCount = 0;
             _lastRenderedSiegeCount = 0;
             _lastActiveBattleCount = 0;
@@ -272,7 +291,7 @@ namespace CK3TabletopMod
             // 2. 3D Army Banners + March Arrows + Clickable Marker Collection
             CollectAndQueueArmies(cam, t3d, minX, maxX, minY, maxY, time);
 
-            // 3. 8 3D Siege Engines + Sieged City 45° Occupation Stripes + Battle Smoke & Crows
+            // 3. Siege engines, occupation fronts and battle effects.
             CollectAndQueueSiegesAndBattles(cam, t3d, minX, maxX, minY, maxY, time);
 
             // 4. Flush all GPU-instanced warfare batches
@@ -338,6 +357,11 @@ namespace CK3TabletopMod
                 {
                     float gz = t3d != null ? t3d.SampleEntityZ(p2.x, p2.y) : TabletopStageManager.MapPlaneZ;
                     Vector3 worldPos = new Vector3(p2.x, p2.y, gz);
+                    // Tighten the selected banner only while the army is
+                    // forming up in close view. Its pole stays at the same
+                    // displayed foot as the captain on a steep hillside.
+                    float detail = isSelected && CK3LordPlayUI.Instance != null
+                        ? CK3LordPlayUI.Instance.RallyDetail(cam, a, rep, ref worldPos) : 0f;
                     Color kc = k?.getColor()?.getColorMain() ?? Color.white;
                     bool isEnemy = playerK != null && k != null && playerK.isEnemy(k);
                     VisibleArmies.Add(new VisibleArmyMarker
@@ -365,10 +389,10 @@ namespace CK3TabletopMod
                     if (_protos[bp].Valid)
                     {
                         float pulse = isSelected ? (1.25f + Mathf.Sin(time * 4.5f) * 0.08f) : 1.0f;
-                        float bannerScale = 1.65f * scaleMul * pulse;
+                        float bannerScale = 1.65f * scaleMul * pulse * (1f - .54f * detail);
                         float yaw = Mathf.Sin(time * 1.4f + (a.id & 63L)) * 6.0f;
                         Matrix4x4 m = Matrix4x4.TRS(
-                            new Vector3(p2.x, p2.y, gz + 0.05f),
+                            worldPos + new Vector3(0f, 0f, 0.05f),
                             UprightBaseRot * Quaternion.Euler(0.0f, yaw, 0.0f),
                             new Vector3(bannerScale, bannerScale, bannerScale));
                         Color col = isSelected ? Color.Lerp(kc, new Color(1.0f, 0.88f, 0.35f, 1.0f), 0.42f) : Color.Lerp(kc, Color.white, 0.15f);
@@ -381,9 +405,30 @@ namespace CK3TabletopMod
                     // Glowing golden ground ring under selected army
                     if (isSelected && _ringMat != null && _quadMesh != null)
                     {
-                        float rSize = 4.6f + Mathf.Sin(time * 4.0f) * 0.35f;
+                        float rSize = (4.6f + Mathf.Sin(time * 4.0f) * 0.35f) * (1f - .62f * detail);
+                        var halo = worldPos + new Vector3(0f, 0f, -0.14f);
+                        if (detail > 0f && CK3Terrain3DRenderer.FastElevationActive &&
+                            CK3Terrain3DRenderer.SpriteSurface != null)
+                        {
+                            // A flat quad at the old tile height can disappear
+                            // inside the uphill half of the selection ring.
+                            float r = rSize * .5f;
+                            float h = CK3Terrain3DRenderer.SpriteSurface.Top(
+                                p2.x - r, p2.y - r, p2.x + r, p2.y + r);
+                            float limit = TabletopStageManager.MapPlaneZ - .14f -
+                                h * CK3Terrain3DRenderer.FastHeightMul;
+                            if (halo.z > limit)
+                            {
+                                // Slide towards the camera along the viewing
+                                // ray to keep the projected centre at his feet.
+                                Vector3 ray = cam.orthographic ? cam.transform.forward :
+                                    (halo - cam.transform.position).normalized;
+                                if (ray.z > .12f)
+                                    halo += ray * ((limit - halo.z) * detail / ray.z);
+                            }
+                        }
                         Matrix4x4 rm = Matrix4x4.TRS(
-                            new Vector3(p2.x, p2.y, gz - 0.14f),
+                            halo,
                             Quaternion.identity,
                             new Vector3(rSize, rSize, 1.0f));
                         _mpb.Clear();
@@ -436,7 +481,8 @@ namespace CK3TabletopMod
         {
             _battlePointsScratch.Clear();
 
-            // 1. Sieged Cities -> 3D Siege Engines + 45° Diagonal Occupation Hatching
+            // The terrain and paper share one dynamic front, under the names.
+            Front.Begin(OwnsCaptureZones,t3d);
             if (World.world.cities != null && World.world.cities.list != null)
             {
                 List<City> cities = World.world.cities.list;
@@ -445,9 +491,9 @@ namespace CK3TabletopMod
                 for (int i = 0; i < cities.Count; i++)
                 {
                     City c = cities[i];
-                    if (c == null || c.isRekt()) continue;
-                    bool underSiege = c.isGettingCaptured() || c.last_visual_capture_ticks > 0;
-                    if (!underSiege) continue;
+                    if (CK3MapReplaySystem.IsReplaying || !CK3OccupationFront.Inspect(c,out var claim)) continue;
+                    Front.Draw(cam,t3d,c,claim,minX,maxX,minY,maxY);
+                    if (claim.Phase==OccupationPhase.Held) continue;
 
                     Vector2 cc = c.city_center;
                     if (cc.x < minX - 16f || cc.x > maxX + 16f || cc.y < minY - 16f || cc.y > maxY + 16f) continue;
@@ -455,8 +501,8 @@ namespace CK3TabletopMod
                     _battlePointsScratch.Add(cc);
 
                     // Pick attacker culture for East vs West 3D siege engines
-                    Kingdom attacker = VisibleRealm(c.being_captured_by);
-                    var palette = attacker?.getColor();
+                    Kingdom attacker = claim.To;
+                    var palette = CK3OccupationFront.Heraldry(attacker);
                     int arch = CK3InstitutionSystem.GetKingdomArchStyle(attacker);
                     bool east = arch == CK3InstitutionSystem.ArchEastAsia ||
                                 arch == CK3InstitutionSystem.ArchJapanese ||
@@ -486,52 +532,9 @@ namespace CK3TabletopMod
                         _batchG[sp].Add(0.0f);
                         _lastRenderedSiegeCount++;
                     }
-
-                    // Refined CK3 Siege Progress Ring (replaces duplicate chunky 8x8 square quad stripes!
-                    // Curved 45-degree diagonal hatching is now rendered cleanly by the map shader under map labels.)
-                    if (_ringMat != null && _quadMesh != null)
-                    {
-                        float prog = Mathf.Clamp01(c.getCaptureTicks() / 100.0f);
-                        float pulse = 0.52f + 0.18f * Mathf.Sin(time * 4.0f);
-                        Color ringCol = palette != null
-                            ? Color.Lerp(palette.getColorMain(), new Color(1.0f, 0.36f, 0.18f, 1.0f), 0.45f)
-                            : new Color(0.95f, 0.30f, 0.18f, 1.0f);
-                        ringCol.a = Mathf.Clamp01(pulse * (0.65f + 0.35f * prog));
-
-                        float rSize = Mathf.Lerp(5.8f, 3.6f, prog) * Mathf.Max(0.85f, scaleMul * 0.9f);
-                        float ringZ = t3d != null ? t3d.SampleEntityZ(cc.x, cc.y) : TabletopStageManager.MapPlaneZ;
-                        Matrix4x4 rm = Matrix4x4.TRS(new Vector3(cc.x, cc.y, ringZ + 0.08f), Quaternion.identity, new Vector3(rSize, rSize, 1.0f));
-                        _mpb.Clear();
-                        _mpb.SetColor(PropColor, ringCol);
-                        Graphics.DrawMesh(_quadMesh, rm, _ringMat, TabletopStageManager.TabletopLayer, cam, 0, _mpb, false, false);
-                    }
                 }
             }
-
-            // Sync shader-driven 45° red-gold occupation stripes (_HighlightTex.b) whenever siege set changes
-            _siegeSigTimer += Time.unscaledDeltaTime;
-            if (_siegeSigTimer >= 0.35f)
-            {
-                _siegeSigTimer = 0.0f;
-                int sig = _lastRenderedSiegeCount * 397;
-                if (World.world.cities != null && World.world.cities.list != null)
-                {
-                    List<City> cl = World.world.cities.list;
-                    for (int i = 0; i < cl.Count; i++)
-                    {
-                        City c = cl[i];
-                        if (c != null && !c.isRekt() && (c.isGettingCaptured() || c.last_visual_capture_ticks > 0))
-                        {
-                            sig = (sig * 31) ^ (int)c.id;
-                        }
-                    }
-                }
-                if (sig != _lastSiegeSig)
-                {
-                    _lastSiegeSig = sig;
-                    if (PaperMapRenderer.Instance != null) PaperMapRenderer.Instance.UpdateHighlightTexture();
-                }
-            }
+            Front.End();
 
             // 2. Active Field Battles (BattleKeeperManager.get())
             HashSet<BattleContainer> battles = BattleKeeperManager.get();
@@ -874,10 +877,6 @@ namespace CK3TabletopMod
             _fallbackRingTex = BuildRingTexture(64);
             _ringMat = CreateOverlayMat(spriteShader, _fallbackRingTex, 3040);
 
-            _fallbackOccTex = BuildDiagonalStripeTexture(32);
-            Texture2D occTex = TabletopAssets.Texture("CK3Tex_OccupationPattern") ?? _fallbackOccTex;
-            _occMat = CreateOverlayMat(spriteShader, occTex, 3025);
-
             _fallbackSmokeTex = BuildSoftSmokeTexture(64);
             Texture2D smokeTex = TabletopAssets.Texture("CK3Tex_BattleSmoke") ?? _fallbackSmokeTex;
             _smokeMat = CreateOverlayMat(spriteShader, smokeTex, 3045);
@@ -915,23 +914,6 @@ namespace CK3TabletopMod
                     float ring = Mathf.Clamp01(1.0f - Mathf.Abs(r - 0.80f) / 0.14f);
                     float glow = Mathf.Clamp01(1.0f - Mathf.Abs(r - 0.80f) / 0.28f) * 0.35f;
                     t.SetPixel(x, y, new Color(1f, 1f, 1f, Mathf.Clamp01(ring + glow)));
-                }
-            }
-            t.Apply();
-            return t;
-        }
-
-        private static Texture2D BuildDiagonalStripeTexture(int size)
-        {
-            Texture2D t = new Texture2D(size, size, TextureFormat.RGBA32, false);
-            t.wrapMode = TextureWrapMode.Repeat;
-            for (int y = 0; y < size; y++)
-            {
-                for (int x = 0; x < size; x++)
-                {
-                    int band = (x + y) & 15;
-                    float a = band < 5 ? 0.82f : 0.0f;
-                    t.SetPixel(x, y, new Color(1f, 1f, 1f, a));
                 }
             }
             t.Apply();

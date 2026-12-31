@@ -1,0 +1,38 @@
+using System;
+namespace CK3TabletopMod
+{
+    public static class CheckSlices
+    {
+        public static string Check()
+        {
+            int batches=0;
+            long covered=0;
+            int[] limits={int.MinValue,-1,0,1,23,24,25,47,48,49,64,96,127,128,129,191,192,193,
+                223,224,225,239,240,241,255,256,257,383,384,385,511,512,513,767,768,769,
+                4095,4096,4097,8191,8192,8193,65537,1000000};
+            foreach(int n in limits)
+            {
+                if(ResidentRenderSlices.Width(n,false)!=256)throw new Exception("Foreign mod must retain the stock loop");
+                int width=ResidentRenderSlices.Width(n,true);
+                int expected=n<128 || n>8192 ? 256 : n<240 ? 24 : 48;
+                if(width!=expected)throw new Exception("Unexpected native renderer split at "+n);
+            }
+            for(int n=0;n<=16385;n++)
+            {
+                int width=ResidentRenderSlices.Width(n,true);
+                int count=(int)Math.Ceiling((float)n/width);
+                int touched=0;
+                for(int i=0;i<count;i++)
+                {
+                    int begin=i*width,end=Math.Min(begin+width,n);
+                    if(touched!=begin || begin>=end || end>n)throw new Exception("Range at "+n);
+                    touched=end;
+                    batches++;
+                }
+                if(touched!=n)throw new Exception("Last rendered actor at "+n);
+                covered+=touched;
+            }
+            return "PASS "+covered+" native actor draws, "+batches+" ordered ranges, every tail and stock fallbacks";
+        }
+    }
+}

@@ -40,7 +40,8 @@ namespace CK3TabletopMod
 
         internal static void Clear()
         {
-            FinishSnapshot(true);
+            try { FinishSnapshot(true); }
+            finally { ReleaseWriter(); }
             readyVitals=null;
             RegisterBook.ConfigureReserve(0);
             Enabled = false;

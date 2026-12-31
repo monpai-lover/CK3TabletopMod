@@ -63,6 +63,15 @@ namespace CK3TabletopMod
         // Phase 6/7: Pre-baked O(1) height lookup array + static fast mirrors for 10,000+ actors/frame hot path (0 method calls!)
         public static bool FastElevationActive;
         public static float[] FastUnitLandUp;
+        internal static ResidentSurfaceDepth SpriteSurface { get; private set; }
+        readonly ResidentSurfaceDepth spriteDepth=new ResidentSurfaceDepth();
+        System.Func<float,float,float> vertexHeight;
+
+        float ReadVertex(float x,float y)
+        {
+            var paper=PaperMapRenderer.Instance;
+            return paper!=null ? UnitLift(paper.SampleSmoothHeight01(x,y)) : 0;
+        }
         public static int FastLutW;
         public static int FastLutH;
         public static float FastHeightMul;
@@ -234,6 +243,13 @@ namespace CK3TabletopMod
             _bakedLutSeaLevel = _seaLevel;
             _bakedLutPower = _landHeightPower;
 
+            SpriteSurface=null;
+            if (_builtSegX>0 && _builtSegY>0 && w==MapBox.width && h==MapBox.height && w>1 && h>1)
+            {
+                if(vertexHeight==null)vertexHeight=ReadVertex;
+                spriteDepth.Reset(w,h,_builtSegX,_builtSegY,vertexHeight);
+                SpriteSurface=spriteDepth;
+            }
             FastUnitLandUp = _unitLandUp;
             FastLutW = _lutWidth;
             FastLutH = _lutHeight;
@@ -248,15 +264,18 @@ namespace CK3TabletopMod
             float flatFactor = 1.0f - _currentFlatMapLerp;
             if (flatFactor <= 0.001f) return TabletopStageManager.MapPlaneZ;
 
-            if (normalizedHeight01 <= _seaLevel)
-            {
-                return TabletopStageManager.MapPlaneZ;
-            }
+            return TabletopStageManager.MapPlaneZ - UnitLift(normalizedHeight01) *
+                TabletopConfig.Terrain3DElevationScale * flatFactor;
+        }
 
-            float elevScale = BaseMaxElevationUnits * TabletopConfig.Terrain3DElevationScale;
-            float landNorm = Mathf.Clamp01((normalizedHeight01 - _seaLevel) / Mathf.Max(0.001f, 1.0f - _seaLevel));
-            float shaped = Mathf.Pow(landNorm, _landHeightPower);
-            return TabletopStageManager.MapPlaneZ - shaped * elevScale * flatFactor;
+        // Local occupation surfaces follow the exact mesh and height curve.
+        internal int GridColumns { get { return _builtSegX; } }
+        internal int GridRows { get { return _builtSegY; } }
+        internal float UnitLift(float normalizedHeight01)
+        {
+            if (normalizedHeight01<=_seaLevel) return 0;
+            float landNorm=Mathf.Clamp01((normalizedHeight01-_seaLevel)/Mathf.Max(.001f,1f-_seaLevel));
+            return Mathf.Pow(landNorm,_landHeightPower)*BaseMaxElevationUnits;
         }
 
         /// <summary>
@@ -619,6 +638,7 @@ namespace CK3TabletopMod
 
             _terrainMesh = BuildGridWithSkirtMesh(targetX, targetY, SkirtDropZ);
             _terrainFilter.sharedMesh = _terrainMesh;
+            _bakedLutTerrainVersion=-1;
             _builtSegX = targetX;
             _builtSegY = targetY;
         }
@@ -957,6 +977,8 @@ namespace CK3TabletopMod
 
         private void DestroyResources()
         {
+            if (SpriteSurface==spriteDepth) SpriteSurface=null;
+            _bakedLutTerrainVersion=-1;
             if (_terrainMesh != null) { Destroy(_terrainMesh); _terrainMesh = null; }
             _builtSegX = 0;
             _builtSegY = 0;

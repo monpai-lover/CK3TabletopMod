@@ -50,6 +50,8 @@ namespace BlastTests
             for(int i=0;i<origin.Length;i++)origin[i]=new Identity
             {Subspecies=i+1,Religion=i%3-1,Language=i%2,Culture=i%5};
             var since=default(BlastLosses);
+            string[] names=new string[12];
+            for(int i=0;i<names.Length;i++)names[i]="origin"+i;
             int[] dead=new int[12];
             for(int step=0;step<24000;step++)
             {
@@ -59,8 +61,34 @@ namespace BlastTests
                 for(int j=0;j<n;j++)
                 {
                     if(rng.Next(17)==0)since.Flush();
+                    int city=town==t?6:7;
+                    bool same=end<expected.Count && expected[expected.Count-1].home==town &&
+                        expected[expected.Count-1].who==origin[k];
+                    if(since.SamePlace(town,origin[k],city)!=same ||
+                        since.SamePlace(town,origin[k],city+1))throw new Exception("Stale place before archive");
+                    if(same)
+                    {
+                        if(since.Place.CityName!=(town==t?"town":"village") ||
+                            since.Place.FaithName!=names[k%3] || since.Place.CultureName!=names[k%5] ||
+                            since.Place.Ethnicity!=names[k] || since.Place.Nation!="realm" ||
+                            since.Place.Banner!="flag")throw new Exception("Wrong labels");
+                        town.Realm=42;
+                        if(since.SamePlace(town,origin[k],city))throw new Exception("Stale nationality");
+                        town.Realm=41;
+                    }
+                    since.Place.Ready=false;
+                    if(since.SamePlace(town,origin[k],city))throw new Exception("Unpublished place");
+                    since.Place.City=city;
+                    since.Place.Realm=town.Realm;
+                    since.Place.CityName=town==t?"town":"village";
+                    since.Place.FaithName=names[k%3];
+                    since.Place.CultureName=names[k%5];
+                    since.Place.Ethnicity=names[k];
+                    since.Place.Nation="realm";since.Place.Banner="flag";
+                    since.Place.Ready=true;
                     expected.Add((town,origin[k]));
                     since.Include(town,origin[k]);
+                    if(!since.SamePlace(town,origin[k],city))throw new Exception("Place not reusable");
                     dead[k]++;
                 }
                 if(step%17==0)
@@ -88,7 +116,7 @@ namespace BlastTests
                     throw new Exception("Group count changed "+i);
             }
             if(writes>=end)throw new Exception("Counters still rewritten per loss: "+writes+" updates for "+end);
-            Console.WriteLine("PASS {0} explosion victims, exact affiliations and ordering, {1} counter updates",end,writes);
+            Console.WriteLine("PASS {0} explosion victims, exact affiliations, archive boundaries and ordering, {1} counter updates",end,writes);
         }
     }
     public static class Checks { public static void Check(){ResidentWorld.Exercise();} }

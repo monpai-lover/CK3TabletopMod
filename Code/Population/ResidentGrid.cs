@@ -282,8 +282,15 @@ namespace CK3TabletopMod
                     if (!b.isUsable()) continue;
                     var chunk = b.chunk;
                     if (!chunk.buildings_dirty) continue;
-                    if (b.isCiv() && b.asset.docks && b.component_docks.hasOceanTiles())
-                        b.component_docks.tiles_ocean[0].region.island.addDock(b);
+                    if (b.isCiv() && b.asset.docks)
+                    {
+                        // A dry dock can enter its removal animation inside
+                        // hasOceanTiles, even while its state is still Normal.
+                        var dock = b.component_docks;
+                        bool wet = dock.hasOceanTiles();
+                        if (!b.isUsable()) continue;
+                        if (wet) dock.tiles_ocean[0].region.island.addDock(b);
+                    }
                     chunk.objects.addBuilding(b);
                 }
                 output.Clear();

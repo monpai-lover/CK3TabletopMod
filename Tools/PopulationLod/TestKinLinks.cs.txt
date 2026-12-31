@@ -71,7 +71,44 @@ namespace CK3TabletopMod
                 Require(actual.Count==pair.Value.Count&&mixed.HasChildren(pair.Key),"mixed");
                 for(int i=0;i<actual.Count;i++)Require(actual[i]==pair.Value[i],"mixed order");
             }
-            if(bytes>9600000)throw new Exception("Three children per parent allocated "+bytes+" bytes");
+            // Cover zero, inline, page and exceptional IDs on both sides
+            // of every small-family boundary. No new alias on duplicate links.
+            for(int n=0;n<=27;n++)
+            {
+                var parents=new[]{0L,(long)int.MaxValue+6320,long.MaxValue-2};
+                var family=new KinLinks();
+                var want=new List<long>();
+                for(int i=0;i<32;i++)
+                {
+                    long child=i==n?long.MaxValue:i==29?int.MaxValue:i==30?int.MaxValue-1:i+1;
+                    foreach(long key in parents)
+                    {
+                        family.Link(child,key,key);
+                        family.Link(child,key,-1);
+                    }
+                    want.Add(child);
+                    foreach(long key in parents)
+                    {
+                        var actual=family.Children(key);
+                        Require(family.HasChildren(key) && actual.Count==want.Count,"promotion");
+                        for(int j=0;j<want.Count;j++)Require(actual[j]==want[j],"promotion order");
+                    }
+                }
+            }
+            var packed=new KinLinks();
+            for(int id=0;id<131072;id++)
+            {
+                int n=id%24+1;
+                for(int j=n-1;j>=0;j--)packed.Link(200000L+id*24+j,id,id);
+            }
+            for(int id=131071;id>=0;id--)
+            {
+                int n=id%24+1;
+                var a=packed.Children(id);
+                Require(a.Count==n && packed.HasChildren(id),"page");
+                for(int j=0;j<n;j++)Require(a[j]==200000L+id*24+n-1-j,"cell");
+            }
+            if(bytes>2400000)throw new Exception("Three children per parent allocated "+bytes+" bytes");
             Console.WriteLine("PASS reverse links, 65536 parents, 98304 children, 2054 siblings, "+bytes+" bytes");
         }
     }

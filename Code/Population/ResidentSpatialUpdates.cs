@@ -448,6 +448,14 @@ namespace CK3TabletopMod
             }
         }
 
+        // Keep the index coherent while a populated register is handed
+        // back to the engine. Never queue a chunk during a world reset.
+        static bool TrackingBuildings
+        {
+            get { return (ResidentWorld.Enabled || ResidentWorld.Registered != 0) &&
+                !Config.worldLoading && !CK3NativeEngine.IsActive; }
+        }
+
         // Some vegetation (including harvested mushrooms) starts a removal
         // animation without changing BuildingState. isUsable() changes at
         // that point, before the eventual removal and its dirty notification.
@@ -456,7 +464,7 @@ namespace CK3TabletopMod
         {
             static void Postfix(Building __instance, BuildingAnimationState pState)
             {
-                if (pState == BuildingAnimationState.OnRemove && Active && __instance.current_tile != null)
+                if (pState == BuildingAnimationState.OnRemove && TrackingBuildings && __instance.current_tile != null)
                     World.world.sim_object_zones.setBuildingsDirty(__instance.chunk);
             }
         }
@@ -468,6 +476,37 @@ namespace CK3TabletopMod
             {
                 if (!Active) return true;
                 return !ResidentGrid.CommitBuildings(__instance);
+            }
+
+            // Native fallback, including worlds with parallel jobs disabled.
+            // The exit check may have started demolition. Its dirty flag is
+            // consumed at the end of this very pass, so check before insertion.
+            static void AddUsable(ChunkObjectContainer index, Building building)
+            {
+                if (building.asset.docks && TrackingBuildings && !building.isUsable()) return;
+                index.addBuilding(building);
+            }
+
+            static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+            {
+                var list = new List<CodeInstruction>(instructions);
+                var usable = AccessTools.DeclaredMethod(typeof(Building), nameof(Building.isUsable));
+                var water = AccessTools.DeclaredMethod(typeof(Docks), nameof(Docks.hasOceanTiles));
+                var insert = AccessTools.DeclaredMethod(typeof(ChunkObjectContainer),
+                    nameof(ChunkObjectContainer.addBuilding), new[] { typeof(Building) });
+                if (usable == null || water == null || insert == null) return list;
+                int check = -1, exits = -1, add = -1;
+                for (int i = 0; i < list.Count; ++i)
+                {
+                    var op = list[i];
+                    if (op.Calls(usable)) { if (check >= 0) return list; check = i; }
+                    if (op.Calls(water)) { if (exits >= 0) return list; exits = i; }
+                    if (op.Calls(insert)) { if (add >= 0) return list; add = i; }
+                }
+                if (check < 0 || exits <= check || add <= exits) return list;
+                list[add].opcode = System.Reflection.Emit.OpCodes.Call;
+                list[add].operand = AccessTools.DeclaredMethod(typeof(SpatialIndex), nameof(AddUsable));
+                return list;
             }
         }
     }

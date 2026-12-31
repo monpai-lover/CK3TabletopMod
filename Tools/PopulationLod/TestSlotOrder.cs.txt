@@ -1,0 +1,98 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using CK3TabletopMod;
+public static class SlotOrderChecks
+{
+    sealed class Mark { internal int Pos; }
+    public static string Check()
+    {
+        var random=new Random(570271);
+        var source=new HashSet<Mark>();
+        var buffer=new List<Mark>();
+        var real=new List<Mark>();
+        var holes=new Stack<int>();
+        var versionField=typeof(List<Mark>).GetField("_version",BindingFlags.NonPublic|BindingFlags.Instance);
+        if(versionField==null)throw new Exception("no list stamp");
+        int revision=int.MaxValue-11;
+        var index=new ResidentSlotList<Mark>((h,p)=>h.Contains(p)?p.Pos:-1,h=>revision,
+            l=>(int)versionField.GetValue(l),s=>real.Count);
+        void Add(bool signal=true)
+        {
+            int where=holes.Count==0?real.Count:holes.Pop();
+            var token=new Mark{Pos=where};
+            if(where==real.Count)real.Add(token);else real[where]=token;
+            source.Add(token);
+            revision=unchecked(revision+1);
+            if(signal)index.Added(source,token);
+        }
+        Mark Drop(bool signal=true)
+        {
+            int p;
+            do p=random.Next(real.Count);while(real[p]==null);
+            var token=real[p];
+            if(signal)index.Removing(source,token);
+            real[p]=null;
+            holes.Push(p);
+            source.Remove(token);
+            revision=unchecked(revision+1);
+            return token;
+        }
+        void Remember()
+        {
+            buffer.Clear();
+            foreach(var m in real)if(m!=null)buffer.Add(m);
+            if(!index.Remember(buffer,source))throw new Exception("initial order");
+        }
+        void Verify()
+        {
+            if(buffer.Count!=source.Count)throw new Exception("count");
+            int p=0;
+            foreach(var m in real)if(m!=null && !ReferenceEquals(m,buffer[p++]))throw new Exception("slot order");
+        }
+        for(int i=0;i<3072;i++)Add();
+        Remember();
+        int direct=0,refused=0;
+        for(int test=0;test<5200;test++)
+        {
+            int kind=test%37;
+            if(kind==0 || source.Count<2000) {for(int i=0;i<13;i++)Add();}
+            if(kind==1) {Drop(false);Add(false);}
+            else if(kind==2) {Drop();buffer.Reverse();}
+            else if(kind==3) {Add();revision=unchecked(revision+1);}
+            else if(kind==4) {var p=Drop();index.Removing(source,p);}
+            else if(kind==5) {for(int i=0;i<160;i++)Drop();}
+            else if(kind==6) {Drop();index.Added(new HashSet<Mark>(),buffer[0]);}
+            else if(kind==7) {Drop();index.Clear();}
+            else
+            {
+                int count=random.Next(1,12);
+                for(int j=0;j<count;j++) {
+                    if(random.Next(2)==0 && source.Count>1400)Drop();
+                    else Add();
+                }
+            }
+            bool expected=kind<1 || kind>7;
+            var before=expected?null:buffer.ToArray();
+            if(index.TryApply(buffer,source)!=expected)throw new Exception("unexpected fallback "+test);
+            if(expected)direct++;
+            else
+            {
+                if(before.Length!=buffer.Count)throw new Exception("partial list");
+                for(int i=0;i<before.Length;i++)if(before[i]!=buffer[i])throw new Exception("partial edit");
+                refused++;
+                Remember();
+            }
+            Verify();
+        }
+        buffer.Reverse();
+        if(index.Remember(buffer,source))throw new Exception("accepted unsorted list");
+        Remember();
+        Drop();
+        if(index.TryApply(new List<Mark>(buffer),source))throw new Exception("foreign list");
+        Remember();
+        Add();
+        if(index.TryApply(buffer,new HashSet<Mark>(source)))throw new Exception("foreign set");
+        return "PASS "+direct+" ordered status and equipment batches, "+refused+" complete fallbacks";
+    }
+}

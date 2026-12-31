@@ -1,14 +1,59 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection.Emit;
 
 namespace CK3TabletopMod
 {
     // Each tile owns a private list. Retain the allocated backing buffers
-    // of vacated tiles by swapping two empty lists, after the parallel clear
+    // of vacated tiles by swapping empty buffers after the parallel clear
     // and before the game's first addition. Never move a unit, share a list,
     // change the native pool count or change the order of addUnit callbacks.
     internal sealed class ResidentTileLists
     {
+        // Run once before the first placement. On supported runtimes the
+        // same private List stays attached to each tile for its lifetime.
+        // Touch only the two empty lists, never an occupied buffer or its
+        // version. Do not use reflection or allocate per transfer.
+        static readonly Action<List<Actor>,List<Actor>> transfer = BindTransfer();
+
+        static Action<List<Actor>,List<Actor>> BindTransfer()
+        {
+            try
+            {
+                var type=typeof(List<Actor>);
+                var field=type.GetField("_items",System.Reflection.BindingFlags.NonPublic |
+                    System.Reflection.BindingFlags.Instance);
+                if(field==null || field.FieldType!=typeof(Actor[]) || field.IsInitOnly)return null;
+                var body=new DynamicMethod("TransferEmptyActorBuffers",
+                    typeof(void),new[]{type,type},typeof(ResidentTileLists).Module,true);
+                var il=body.GetILGenerator();
+                // Keep both references on the managed evaluation stack. No
+                // calls, allocations or external code between the two stores.
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldarg_1);
+                il.Emit(OpCodes.Ldfld,field);
+                il.Emit(OpCodes.Ldarg_1);
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldfld,field);
+                il.Emit(OpCodes.Stfld,field);
+                il.Emit(OpCodes.Stfld,field);
+                il.Emit(OpCodes.Ret);
+                var move=(Action<List<Actor>,List<Actor>>)body.CreateDelegate(typeof(Action<List<Actor>,List<Actor>>));
+                var a=new List<Actor>(5);
+                var b=new List<Actor>();
+                var check=field.GetValue(a);
+                move(a,b);
+                if(a.Count!=0 || b.Count!=0 || a.Capacity!=0 || b.Capacity!=5 ||
+                    !ReferenceEquals(check,field.GetValue(b)))return null;
+                return move;
+            }
+            catch (NotSupportedException) { return null; }
+            catch (MemberAccessException) { return null; }
+            catch (ArgumentException) { return null; }
+            catch (InvalidProgramException) { return null; }
+            catch (System.Security.SecurityException) { return null; }
+        }
+
         WorldTile[] empty = Array.Empty<WorldTile>();
         int left, used;
         List<WorldTile> next;
@@ -51,14 +96,19 @@ namespace CK3TabletopMod
         {
             if (used==0) return;
             var target=tile._units;
-            if (target==null || target.Capacity!=0) return;
+            if (target==null || target.Capacity!=0 || target.Count!=0) return;
             while (left>0)
             {
                 var donor=empty[--left];
                 var available=donor._units;
                 if (available==null || available.Count!=0 || available.Capacity==0) continue;
-                donor._units=target;
-                tile._units=available;
+                if (transfer!=null) transfer(available,target);
+                else
+                {
+                    // Other runtimes retain the original whole-list handoff.
+                    donor._units=target;
+                    tile._units=available;
+                }
                 Exchanges++;
                 break;
             }

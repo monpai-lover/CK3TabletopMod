@@ -7,6 +7,13 @@ namespace CK3TabletopMod
     internal static class KinNames
     {
         internal const long Founder=-1,House=-2,FirstRecorded=-3,Legacy=-4;
+
+        internal static string ResolveSpouseName(long previousId, string previousName, long id, string known)
+        {
+            if (!string.IsNullOrEmpty(known)) return known;
+            return id == previousId ? previousName ?? string.Empty : string.Empty;
+        }
+
         // CK3 tree labels use the attested house for both sexes. Never
         // split a personal name, translate a nickname or infer a parent's shi.
         internal static string TreeName(string saved,bool custom,string given,string xing,string shi)

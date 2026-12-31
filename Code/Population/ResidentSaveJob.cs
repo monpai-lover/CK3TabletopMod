@@ -13,12 +13,104 @@ namespace CK3TabletopMod
         readonly string destination;
         internal readonly string Stage;
         Thread thread;
+        Writer shared;
+        // A writer can serve consecutive snapshots of the same world. Keep
+        // only the thread between saves. No queue or world data while idle.
+        internal sealed class Writer : IDisposable
+        {
+            readonly object gate=new object();
+            readonly Thread worker;
+            bool stop,claimed;
+            Action active;
+
+            internal Writer()
+            {
+                worker=new Thread(Loop) { IsBackground=true, Name="CK3 resident autosave" };
+                worker.Start();
+            }
+
+            internal bool Idle { get { lock(gate)return active==null && !claimed && !stop; } }
+
+            internal void Start(Action work)
+            {
+                if(work==null)throw new ArgumentNullException(nameof(work));
+                lock(gate)
+                {
+                    if(stop)throw new ObjectDisposedException(nameof(Writer));
+                    if(claimed)throw new InvalidOperationException("Previous snapshot still owned");
+                    claimed=true;
+                    active=work;
+                    Monitor.PulseAll(gate);
+                }
+            }
+
+            // Never retain a completed closure in a stack frame that waits.
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+            void Invoke() { active(); }
+
+            void Loop()
+            {
+                for(;;)
+                {
+                    lock(gate)
+                    {
+                        while(active==null && !stop)Monitor.Wait(gate);
+                        if(active==null)return;
+                    }
+                    try { Invoke(); }
+                    finally
+                    {
+                        lock(gate)
+                        {
+                            active=null;
+                            Monitor.PulseAll(gate);
+                        }
+                    }
+                }
+            }
+
+            internal bool Finish(bool wait)
+            {
+                lock(gate)
+                {
+                    if(!claimed)throw new InvalidOperationException("Snapshot not started");
+                    while(active!=null)
+                    {
+                        if(!wait)return false;
+                        Monitor.Wait(gate);
+                    }
+                    claimed=false;
+                    return true;
+                }
+            }
+
+            public void Dispose()
+            {
+                if(Thread.CurrentThread==worker)throw new InvalidOperationException("Cannot join the current writer");
+                lock(gate)
+                {
+                    stop=true;
+                    Monitor.PulseAll(gate);
+                }
+                worker.Join();
+            }
+        }
+
+
         bool finished;
         Exception failure;
         internal Exception Error { get; private set; }
         internal bool Prune { get; set; }
 
-        internal ResidentSaveJob(string folder)
+        Thread preparing;
+        Exception preparationError;
+
+        internal ResidentSaveJob(string folder) : this(folder,false) { }
+
+        // A scheduled save can create its private directory in parallel
+        // with the read of the native map. No world object or serializer
+        // is accessed from the directory thread.
+        internal ResidentSaveJob(string folder,bool overlap)
         {
             destination = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar,Path.AltDirectorySeparatorChar);
             var parent = Directory.GetParent(destination);
@@ -26,7 +118,34 @@ namespace CK3TabletopMod
                 Directory.Exists(destination) || File.Exists(destination))
                 throw new IOException("Autosave destination is unavailable");
             Stage = Path.Combine(parent.Parent.FullName,".ck3-writing-"+Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(Stage);
+            if(!overlap)
+            {
+                Directory.CreateDirectory(Stage);
+                return;
+            }
+            var helper=new Thread(CreateStage) { IsBackground=true, Name="CK3 autosave directory" };
+            helper.Start();
+            preparing=helper;
+        }
+
+        void CreateStage()
+        {
+            try { Directory.CreateDirectory(Stage); }
+            catch(Exception e) { preparationError=e; }
+        }
+
+        void JoinPreparation()
+        {
+            if(preparing==null)return;
+            preparing.Join();
+            preparing=null;
+        }
+
+        internal void WaitForStage()
+        {
+            JoinPreparation();
+            if(preparationError!=null)
+                throw new IOException("Unable to prepare autosave directory",preparationError);
         }
 
         internal bool Prepared(bool includePreviews = true, bool metadataPending = false)
@@ -56,10 +175,11 @@ namespace CK3TabletopMod
         }
 
         internal void Start(Action<Stream> encode, Action<string> writePreviews = null,
-            Action finishStatistics = null, string metadata = null)
+            Action finishStatistics = null, string metadata = null, Writer writer = null)
         {
-            if (thread != null || finished || encode == null) throw new InvalidOperationException();
-            var background = new Thread(() =>
+            if (thread != null || shared != null || finished || encode == null) throw new InvalidOperationException();
+            WaitForStage();
+            Action run = () =>
             {
                 try
                 {
@@ -82,7 +202,14 @@ namespace CK3TabletopMod
                     }
                 }
                 catch (Exception e) { failure = e; }
-            }) { IsBackground = true, Name = "CK3 resident autosave" };
+            };
+            if(writer!=null)
+            {
+                writer.Start(run);
+                shared=writer;
+                return;
+            }
+            var background = new Thread(()=>run()) { IsBackground = true, Name = "CK3 resident autosave" };
             background.Start();
             thread = background;
         }
@@ -92,8 +219,16 @@ namespace CK3TabletopMod
         internal bool Finish(bool wait)
         {
             if (finished) return true;
-            if (thread == null) throw new InvalidOperationException();
-            if (!thread.Join(wait ? Timeout.Infinite : 0)) return false;
+            if(shared!=null)
+            {
+                if(!shared.Finish(wait))return false;
+                shared=null;
+            }
+            else
+            {
+                if(thread==null)throw new InvalidOperationException();
+                if(!thread.Join(wait ? Timeout.Infinite : 0))return false;
+            }
             thread = null;
             finished = true;
             try
@@ -110,9 +245,10 @@ namespace CK3TabletopMod
         internal void Abandon()
         {
             if (finished) return;
-            if (thread != null) throw new InvalidOperationException("Cannot abandon a running snapshot");
+            if (thread != null || shared != null) throw new InvalidOperationException("Cannot abandon a running snapshot");
+            JoinPreparation();
             finished = true;
-            Clean();
+            if(preparationError==null)Clean();
         }
 
         void Clean()

@@ -15,8 +15,21 @@ if (!$ModDll) { $ModDll=Join-Path $root 'bin\Release\net48\CK3TabletopMod.dll' }
 function Test-ResidentCode([string]$Part,[string]$File,[string]$Imports,[string]$Class) {
     $code=$Imports+[Environment]::NewLine+(Get-Content -LiteralPath "$PSScriptRoot\Test$Part.cs.txt" -Raw)
     $code+=[Environment]::NewLine+((Get-Content -LiteralPath "$root\Code\Population\$File.cs" -Raw) -replace '(?m)^using [^;\r\n]+;\r?$','')
+    if ($Part -eq 'Chronicle') {
+        $code+=[Environment]::NewLine+(Get-Content -LiteralPath "$root\Code\Population\ResidentDigits.cs" -Raw)
+        $code=$code.Replace('CK3TabletopMod','ChronicleChecks')
+    }
     if ($Part -eq 'Blast') {
         $code=$code.Replace('namespace CK3TabletopMod','namespace BlastTests')
+    }
+    if ($Part -eq 'SpriteBands') {
+        $code=$code.Replace('namespace CK3TabletopMod','namespace SpriteBandTests')
+    }
+    if ($Part -eq 'Trails') {
+        $code=$code.Replace('namespace CK3TabletopMod','namespace TrailChecks')
+    }
+    if ($Part -eq 'Acres') {
+        $code=$code.Replace('namespace CK3TabletopMod','namespace AcreChecks')
     }
     if ($Part -eq 'Ray') {
         $code=$code.Replace('namespace CK3TabletopMod','namespace RayChecks')
@@ -79,6 +92,9 @@ function Test-ResidentCode([string]$Part,[string]$File,[string]$Imports,[string]
     if ($Part -eq 'Lineage') {
         $code=$code.Replace('namespace CK3TabletopMod','namespace LineageTests')
     }
+    if ($Part -in 'KinArchive','KinLinks') {
+        $code+=[Environment]::NewLine+((Get-Content -LiteralPath "$root\Code\CK3KinIndex.cs" -Raw) -replace '(?m)^using [^;\r\n]+;\r?$','')
+    }
     if ($Part -eq 'KinArchive') {
         $code=$code.Replace('namespace CK3TabletopMod','namespace ArchiveTests')
     }
@@ -91,6 +107,9 @@ function Test-ResidentCode([string]$Part,[string]$File,[string]$Imports,[string]
     }
     if ($Part -eq 'Council') {
         $code=$code.Replace('namespace CK3TabletopMod','namespace CouncilTests')
+    }
+    if ($Part -eq 'BattleRanks') {
+        $code=$code.Replace('namespace CK3TabletopMod','namespace CK3BattleTests')
     }
     if ($Part -eq 'Muster') {
         $code=$code.Replace('namespace CK3TabletopMod','namespace MusterTest')
@@ -130,6 +149,7 @@ function Test-ResidentCode([string]$Part,[string]$File,[string]$Imports,[string]
         $code=$code.Replace('namespace CK3TabletopMod','namespace CK3Counts')
     }
     if ($Part -eq 'Siege') {
+        $code+=[Environment]::NewLine+((Get-Content -LiteralPath "$root\Code\Population\ResidentOccupationInk.cs" -Raw) -replace '(?m)^using [^;\r\n]+;\r?$','')
         $code=$code.Replace('namespace CK3TabletopMod','namespace SiegeTest')
     }
     if ($Part -eq 'Meta') {
@@ -169,6 +189,9 @@ try {
     Test-ResidentCode Viewport ResidentViewport '' CK3ViewTests.VisibleTest
     Test-ResidentCode Blast ResidentBlastLosses '' BlastTests.Checks
     Test-ResidentCode Ray ResidentRay '' RayChecks.RayTests
+    Test-ResidentCode SpriteBands ResidentSpriteBands '' SpriteBandTests.CheckBands
+    Test-ResidentCode Trails ResidentTrails '' TrailChecks.TrailsTest
+    Test-ResidentCode Acres ResidentAcres '' AcreChecks.VerifyFields
     Test-ResidentCode Vocabulary ResidentVocabulary '' VocabularyChecks.VocabularyTests
     Test-ResidentCode Cover ResidentShelterTable '' ShelterTests.CoverTests
     $matchesFound=@(Get-ChildItem -File "$root\Code\Population\*.cs" |Select-String -Pattern '\[HarmonyPatch\(typeof\(City\),\s*"sortZonesByDistanceToCenter"\)\]')
@@ -181,6 +204,7 @@ try {
     Test-ResidentCode WarmTables ResidentWarmTables '' WarmTableTests
     Test-ResidentCode SaveJob ResidentSaveJob '' SaveJobTests
     Test-ResidentCode Digits ResidentDigits '' NumberTests
+    Test-ResidentCode Chronicle ResidentChronicle '' ChronicleTests
     Test-ResidentCode StatRows ResidentStatRows '' StatTests.VerifyRows
     Test-ResidentCode TileLists ResidentTileLists '' ListSwapTests.TileChecks
     Test-ResidentCode Housing ResidentHousing '' HousingTests.Checks
@@ -203,6 +227,8 @@ try {
     Test-ResidentCode Headroom ResidentHeadroom '' HeadroomChecks
     Test-ResidentCode Workers ResidentWorkers 'using System.Runtime.ExceptionServices;' StreetWorkerTests
     Test-ResidentCode ReaderLife ResidentReaderLife '' ReaderLifeTests
+    Test-ResidentCode PixelBuffer ResidentPixelBuffer '' PreviewBufferTest
+    Test-ResidentCode Depth ResidentSurfaceDepth 'using System.Runtime.CompilerServices;' DepthTest
     Test-ResidentCode ClosedNodes ResidentClosedNodes '' StepTest.CleanSteps
     Test-ResidentCode Slots ResidentBuildingSlots '' BuildingSequenceTests.VerifySlots
     Test-ResidentCode Tenants ResidentTenants '' TenantChecks.CheckTenants
@@ -236,11 +262,14 @@ try {
     Test-ResidentCode Materials ResidentMaterials '' MaterialsTests.Tests
     Test-ResidentCode Council ResidentCouncil '' CouncilTests.Tests
     Test-ResidentCode Muster ResidentFormation '' MusterTest.Tests
+    Test-ResidentCode BattleRanks BattleRanks '' CK3BattleTests.FormationTests
     Test-ResidentCode Candidates ResidentCandidates '' CandidateCheck.Verify
+    Test-ResidentCode RenderSlices ResidentRenderSlices '' CK3TabletopMod.CheckSlices
     Test-ResidentCode Nearby ResidentNearby '' LocalSiteTests.LocalTests
     Test-ResidentCode Post ResidentPost '' PostTests.CheckPost
     Test-ResidentCode Decision ResidentDecisionBuffers '' DecisionRangeTests
     Test-ResidentCode Removals ResidentRemovals 'using System.Reflection;' OrderedRemovalChecks
+    Test-ResidentCode SlotOrder ResidentSlotList '' SlotOrderChecks
     Test-ResidentCode Buffers ResidentBuffers '' BufferTests.CheckBuffers
     Test-ResidentCode Meta ResidentMetaLists '' CK3MetaChecks.MetaCheck
     Test-ResidentCode Claims ResidentClaims '' ClaimTests.CheckClaims

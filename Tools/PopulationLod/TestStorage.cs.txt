@@ -787,6 +787,71 @@ public static class StorageTests
         Console.WriteLine("PASS 120000 metabolic checks, compact="+fast+", events="+slow);
     }
 
+    static void CheckPageRanges()
+    {
+        int size=ResidentWorld.RegisterBook.Size;
+        // Compare against the same rows, page map and direct-write masks
+        // without a snapshot reader. The common case needs no per-page object.
+        const int n=4096;
+        var book=new ResidentWorld.RegisterBook();
+        var start=GC.GetAllocatedBytesForCurrentThread();
+        var baseline=new ResidentWorld.Compact[n][];
+        for(int i=0;i<n;i++)baseline[i]=new ResidentWorld.Compact[size];
+        var plain=new uint[n];
+        var mark=GC.GetAllocatedBytesForCurrentThread();
+        book.Reserve(n*size);
+        long extra=(GC.GetAllocatedBytesForCurrentThread()-mark)-(mark-start);
+        GC.KeepAlive(plain);
+        GC.KeepAlive(baseline);
+        // Random ranges can overlap across the 32nd page. A reader may
+        // close in any order, and the live register may shrink or grow.
+        const int slots=1027;
+        var random=new Random(1847);
+        ResidentWorld.RegisterBook.ConfigureReserve(113);
+        var source=new long[slots];
+        for(int i=0;i<slots;i++)book.Set(i*size,new ResidentWorld.Compact {Id=source[i]=i+4001});
+        var readers=new ResidentWorld.ReadLease[7];
+        var pages=new ResidentWorld.Compact[readers.Length][][];
+        var ids=new long[readers.Length][];
+        for(int step=0;step<4000;step++)
+        {
+            int k=random.Next(readers.Length);
+            if(readers[k]!=null)
+            {
+                for(int j=0;j<ids[k].Length;j++)
+                    if(pages[k][j][0].Id!=ids[k][j])throw new Exception("Overlapping snapshot modified");
+                readers[k].Close();
+            }
+            int first=random.Next(slots), length=Math.Min(slots-first,1+random.Next(263));
+            if(step%9==0){first=0;length=slots;}
+            var saved=ids[k]=new long[length];
+            Array.Copy(source,first,saved,0,length);
+            readers[k]=new ResidentWorld.ReadLease();
+            pages[k]=book.Share(readers[k],length*size-random.Next(size),first*size);
+            if(pages[k].Length!=length)throw new Exception("Trailing partial page");
+            for(int j=0;j<12;j++)
+            {
+                int at=random.Next(slots);
+                book.Touch(at*size).Id=source[at]=step*100+j;
+            }
+            if(step%11==0) ResidentWorld.RegisterBook.Reclaim();
+            if(step%113==0)
+            {
+                // Drop tail pages, refill them and leave the old views open.
+                for(int j=slots-1;j>=slots-9;j--)book.RemoveLast(j*size);
+                book.Reserve(slots*size);
+                for(int j=slots-9;j<slots;j++)book.Set(j*size,new ResidentWorld.Compact {Id=source[j]=400000+step*10+j});
+            }
+        }
+        foreach(var lease in readers)lease?.Close();
+        for(int i=0;i<slots;i++)if(book.Read(i*size).Id!=source[i])throw new Exception("Live value overwritten");
+        book.Reset();
+        if(book.OpenPages!=0)throw new Exception("Lease book retained after reset");
+        ResidentWorld.RegisterBook.ConfigureReserve(0);
+        if(extra>n*2)throw new Exception("Reader bookkeeping bytes "+extra+" for "+n+" pages");
+        Console.WriteLine("PASS 4,000 overlapping snapshots, partial ranges, page reuse, metadata "+extra+" B for "+n+" pages");
+    }
+
     static void CheckBusyReaders()
     {
         int size=ResidentWorld.RegisterBook.Size;
@@ -1160,6 +1225,45 @@ public static class StorageTests
         Console.WriteLine("PASS exact family sharing, zero bytes for 16384 captures, distinct gear, all six fields and reset");
     }
 
+    static void CheckRoutineMeal()
+    {
+        var town=new ResidentWorld.Town();
+        var person=Add(town,NewCitizen(120005));
+        var g=town.Origins[person.Packed.Group.Slot];
+        g.Epoch=ResidentWorld.simulationEpoch;
+        g.Species=new Subspecies{needs_food=true};
+        g.Capacity=90;
+        g.Metabolism=5;
+        g.HungryAt=30f;
+        g.Damage=6;
+        g.Adult=18f;
+        int total=0;
+        for(int level=0;level<=90;level++)
+        for(int bits=0;bits<256;bits++)
+        for(int mode=0;mode<6;mode++)
+        {
+            var b=person.Body;
+            b.Nutrition=level;
+            b.Health=6;
+            b.Meals=4;
+            b.FastFlags=(byte)bits;
+            b.BirthMonth=ResidentWorld.settlementMonth-240;b.ExtraYears=0;
+            b.StockCount=1;
+            g.Capacity=mode==3 ? 0 : 90;
+            g.Species.needs_food=mode!=4;
+            bool annual=mode==1,meal=mode!=2;
+            bool eats=meal && mode!=3 && mode!=4;
+            bool eventDue=(bits&4)!=0 || (annual && (bits&8)!=0 &&
+                (bits>>5)==(b.Through/12&7)) || (eats && (level<=35 || (bits&1)!=0));
+            bool ok=ResidentWorld.TryQuiet(town,ref b,meal,annual,mode!=5);
+            if(ok==eventDue || b.Health!=6 || b.StockCount!=1 || b.Meals!=4 ||
+                b.FastFlags!=(byte)bits || b.Nutrition!=(ok && eats ? level-5 : level))
+                throw new Exception("Routine meal changed an event at "+level+"/"+bits+"/"+mode);
+            total++;
+        }
+        Console.WriteLine("PASS "+total+" adult, child, annual, stock and hunger boundaries");
+    }
+
     public static string Check()
     {
         CheckFamilySharing();
@@ -1169,7 +1273,9 @@ public static class StorageTests
         CheckReclaimedPages();
         CheckFinishedReaders();
         CheckBusyReaders();
+        CheckPageRanges();
         CheckMetabolism();
+        CheckRoutineMeal();
         CheckMealLookup();
         CheckPackedMeals();
         CheckNameRanges();

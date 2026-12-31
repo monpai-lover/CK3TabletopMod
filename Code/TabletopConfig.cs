@@ -81,6 +81,8 @@ namespace CK3TabletopMod
         public bool EnableCK3Ships = true;
 
         // Tier 4 & 5: Plan D 3D Warfare, Plan F Paper Map Decor, Hide 2D Units & Native CK3 Map Art Style
+        public bool BattleTactics = true;
+        public bool BattlePennants = true;
         public bool EnableCK3Warfare3D = true;
         public bool EnablePaperMapDecor = true;
         public bool HideVanillaUnitsInCK3Mode = false;
@@ -369,6 +371,28 @@ namespace CK3TabletopMod
                 if (Mathf.Approximately(_current.Building3DScale, clamped)) return;
                 _current.Building3DScale = clamped;
                 SaveAndNotify(props3DChanged: true);
+            }
+        }
+
+        public static bool BattleTactics
+        {
+            get { return _current.BattleTactics; }
+            set
+            {
+                if (_current.BattleTactics == value) return;
+                _current.BattleTactics = value;
+                SaveAndNotify();
+            }
+        }
+
+        public static bool BattlePennants
+        {
+            get { return _current.BattlePennants; }
+            set
+            {
+                if (_current.BattlePennants == value) return;
+                _current.BattlePennants = value;
+                SaveAndNotify();
             }
         }
 

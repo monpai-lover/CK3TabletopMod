@@ -71,7 +71,7 @@ namespace CK3TabletopMod
         const string NextId="ck3_next_person";
         static KinArchive past=new KinArchive();
         static KinSpellings spellings=new KinSpellings();
-        static KinCountries countries=new KinCountries();
+        static KinCountries countries=new KinCountries(past);
         static LifeJournal journal=new LifeJournal();
         static KinLinks children=new KinLinks();
         static MapStats owner;
@@ -100,7 +100,7 @@ namespace CK3TabletopMod
         {
             past=new KinArchive();
             spellings=new KinSpellings();
-            countries=new KinCountries();
+            countries=new KinCountries(past);
             banners.Clear();
             missingBanners.Clear();
             journal=new LifeJournal();
@@ -159,6 +159,16 @@ namespace CK3TabletopMod
             if(owner.custom_data==null)owner.custom_data=new SaveCustomData();
             void Store(string key,string value){owner.custom_data.set(key,value);}
             Store(NextId,owner.id_unit.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            var pending=ResidentPreview.ClaimHistory(owner);
+            if(pending!=null)
+            {
+                Action<string,object> put=pending.Put;
+                past.Snapshot(put);
+                spellings.Snapshot(put);
+                countries.Snapshot(put);
+                journal.Snapshot(put);
+                return;
+            }
             past.Save(Store);
             spellings.Save(Store);
             countries.Save(Store);
@@ -254,7 +264,7 @@ namespace CK3TabletopMod
                 Math.Max(1,Date.getYear(born)-Math.Max(0,aged));
         }
 
-        internal static KinNote From(in ResidentWorld.Compact d,long town,bool loss)
+        static KinNote IdentityOf(in ResidentWorld.Compact d,bool loss)
         {
             var relatives=d.Kin;
             var before=CK3DynastySystem.GetMemberRecord(d.Id);
@@ -271,8 +281,53 @@ namespace CK3TabletopMod
                 Year=BirthYear(d.Id,d.Born,d.Years),Sex=(int)d.Sex,Role=roles,Face=d.Head,Skin=d.Skin,Shade=d.Shade,
                 Occupation=1+(int)UnitProfession.Unit,HouseName=House(clan,family),Asset=d.Group.Asset
             };
+            return p;
+        }
+
+        internal static KinNote From(in ResidentWorld.Compact d,long town,bool loss)
+        {
+            var p=IdentityOf(in d,loss);
             Place(ref p,town,d.Group.Culture,d.Group.Religion);
             return p;
+        }
+
+        // The roster has already validated this row. City capture is
+        // authoritative even when a native record still has the old realm.
+        internal static void RememberPacked(in ResidentWorld.Compact row,long city,long realm,
+            AttackType cause,bool reuse,ref ResidentWorld.LossPlace place)
+        {
+            var p=IdentityOf(in row,true);
+            var group=row.Group;
+            p.RealmId=realm;
+            if(reuse)
+            {
+                p.Town=city;p.Faith=group.Religion;p.Culture=group.Culture;
+                p.CityName=place.CityName;p.FaithName=place.FaithName;
+                p.CultureName=place.CultureName;p.Ethnicity=place.Ethnicity;
+            }
+            else
+            {
+                Place(ref p,city,group.Culture,group.Religion);
+                place.City=city;place.Realm=realm;
+                place.CityName=p.CityName;place.FaithName=p.FaithName;
+                place.CultureName=p.CultureName;place.Ethnicity=p.Ethnicity;
+            }
+            var notes=row.Extras;
+            var spelling=notes==null?default:ReadSpelling(p.Id,null,notes);
+            place.Ready=false;
+            if(!PublishLoss(ref p,cause))return;
+            if(p.RealmId>0)
+            {
+                if(!reuse)
+                {
+                    var country=World.world.kingdoms?.get(p.RealmId);
+                    place.Nation=country?.name;
+                    place.Banner=Banner(p.RealmId,country);
+                }
+                countries.Note(p.Id,p.RealmId,place.Nation,false,0,place.Banner);
+            }
+            place.Ready=true;
+            NotifyLoss(in p,in spelling);
         }
 
         internal static KinNote From(ActorData d,Actor actor)
@@ -360,9 +415,20 @@ namespace CK3TabletopMod
 
         internal static void Remember(in KinNote note,AttackType cause,in KinSpelling spelling)
         {
-            EnsureArchive();
-            if(owner==null)return;
             var record=note;
+            if(!PublishLoss(ref record,cause))return;
+            if(record.RealmId>0)
+            {
+                var realm=World.world.kingdoms?.get(record.RealmId);
+                countries.Note(record.Id,record.RealmId,realm?.name,false,0,Banner(record.RealmId,realm));
+            }
+            NotifyLoss(in record,in spelling);
+        }
+
+        static bool PublishLoss(ref KinNote record,AttackType cause)
+        {
+            EnsureArchive();
+            if(owner==null)return false;
             record.End=Math.Max(1,Date.getCurrentYear());
             record.Cause=1+(int)cause;
             if(pendingJobs.TryGetValue(record.Id,out var job))
@@ -370,12 +436,11 @@ namespace CK3TabletopMod
                 pendingJobs.Remove(record.Id);
                 if(record.Job==null)record.Job=job;
             }
-            if(!past.Add(in record))return;
-            if(record.RealmId>0)
-            {
-                var realm=World.world.kingdoms?.get(record.RealmId);
-                countries.Note(record.Id,record.RealmId,realm?.name,false,0,Banner(record.RealmId,realm));
-            }
+            return past.Add(in record);
+        }
+
+        static void NotifyLoss(in KinNote record,in KinSpelling spelling)
+        {
             if(spelling.Given!=null && spelling.Id==record.Id)spellings.Add(in spelling);
             Link(record.Id,record.A,record.B);
             if(record.Mate>=0 && record.Mate!=record.Id && !past.Contains(record.Mate))
@@ -737,6 +802,18 @@ namespace CK3TabletopMod
         [HarmonyPatch(typeof(MapMetaData),nameof(MapMetaData.toJson))]
         internal static class SlimPreview
         {
+            // Restrict extra filtering to the one metadata object staged
+            // for an automatic snapshot. Nested saves, exports, slot edits
+            // and calls to native replacement writers keep existing behavior.
+            [ThreadStatic] static MapMetaData staged;
+            internal static string SerializeSnapshot(MapMetaData data)
+            {
+                var prior=staged;
+                staged=data;
+                try { return data.toJson(); }
+                finally { staged=prior; }
+            }
+
             static readonly System.Reflection.MethodInfo Clone=AccessTools.Method(typeof(object),"MemberwiseClone");
             struct Original
             {
@@ -749,14 +826,15 @@ namespace CK3TabletopMod
                 var stats=__instance.mapStats;
                 var data=stats?.custom_data;
                 var strings=data?.custom_data_string?.dict;
-                if(Clone==null || strings==null || !strings.ContainsKey("ck3_lives_2") &&
+                bool snapshot=ReferenceEquals(staged,__instance);
+                if(Clone==null || strings==null || (!snapshot && !strings.ContainsKey("ck3_lives_2") &&
                     !strings.ContainsKey("ck3_events_2") && !strings.ContainsKey("ck3_pedigree_1") &&
-                    !strings.ContainsKey("ck3_countries_1") && !strings.ContainsKey("ck3_spelling_1"))return;
+                    !strings.ContainsKey("ck3_countries_1") && !strings.ContainsKey("ck3_spelling_1")))return;
                 var preview=(MapStats)Clone.Invoke(stats,null);
                 var copy=(SaveCustomData)Clone.Invoke(data,null);
                 var small=new CustomDataContainer<string>();
                 __state=new Original{Stats=stats,Strings=small};
-                foreach(var pair in strings)if(!LifePreview.IsPage(pair.Key))small[pair.Key]=pair.Value;
+                LifePreview.Copy(strings,small.dict,snapshot);
                 copy.custom_data_string=small;
                 preview.custom_data=copy;
                 __instance.mapStats=preview;

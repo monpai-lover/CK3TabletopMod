@@ -1,0 +1,107 @@
+using System;
+using System.Collections.Generic;
+
+namespace CK3TabletopMod
+{
+    enum BuildingType { Building_Tree, Building_Wheat, Building_Fruits, Building_Plant, Plain }
+    class Asset { internal BuildingType building_type; internal string id; }
+    class Building
+    {
+        internal Asset asset;
+        internal bool chopped,alive;
+        internal int state;
+        internal bool isAlive()=>alive;
+        internal bool isRuin()=>state==1;
+        internal bool isRemoved()=>state==2;
+    }
+    class TileZone { internal readonly List<Building> buildings_render_list=new List<Building>(); }
+    static class ResidentDispatch
+    {
+        internal static bool available=true,reverse=true;
+        internal static bool RunBlocks(int n,Action<int> work,Action owner)
+        {
+            if(!available)return false;
+            if(owner!=null)owner();
+            if(reverse)for(int i=n-1;i>=0;--i)work(i);
+            else System.Threading.Tasks.Parallel.For(0,n,work);
+            return true;
+        }
+    }
+    public static class CheckBands
+    {
+        static bool Kept(Building b,bool trees,bool grass,bool bush)
+        {
+            if(b==null)return false;
+            if(b.asset==null)return true;
+            switch(b.asset.building_type)
+            {
+                case BuildingType.Building_Tree:return b.chopped || !trees;
+                case BuildingType.Building_Wheat:return !grass || !b.alive || b.state!=0;
+                case BuildingType.Building_Fruits:return !bush || !b.alive || b.state!=0;
+                case BuildingType.Building_Plant:
+                    string id=b.asset.id;
+                    return !bush || !b.alive || b.state!=0 || string.IsNullOrEmpty(id) ||
+                        id=="crystal_plant" || id=="candy_plant" || id.StartsWith("mushroom",StringComparison.Ordinal);
+                default:return true;
+            }
+        }
+
+        public static string Check()
+        {
+            var zones=new List<TileZone>();
+            var rng=new Random(128396);
+            var bands=new ResidentSpriteBands();
+            var ids=new[]{null,"","wheat","crystal_plant","volcano","candy_plant","mushroom_x","mushroom","tree"};
+            long visited=0,kept=0;
+            for(int i=0;i<777;i++)
+            {
+                var z=new TileZone();
+                for(int j=rng.Next(34);j>0;j--)
+                    z.buildings_render_list.Add(rng.Next(35)==0?null:new Building{alive=rng.Next(8)>0,
+                        state=rng.Next(6)%3,chopped=rng.Next(5)==0,asset=rng.Next(24)==0?null:new Asset{
+                            id=ids[rng.Next(ids.Length)],building_type=(BuildingType)rng.Next(5)}});
+                zones.Add(z);
+            }
+            for(int t=0;t<120;t++)
+            {
+                bool trees=(t&1)!=0,grass=(t&2)!=0,bush=(t&4)!=0;
+                ResidentDispatch.reverse=t<100;
+                if(!bands.TryRead(zones,trees,grass,bush))throw new Exception("Missed band");
+                int hit=0;
+                for(int m=0;m<bands.Parts;m++)
+                {
+                    int n=0;
+                    for(int i=m*ResidentSpriteBands.Span;i<Math.Min(zones.Count,(m+1)*ResidentSpriteBands.Span);i++)
+                    {
+                        var a=zones[i].buildings_render_list;
+                        for(int j=0;j<a.Count;j++)
+                        {
+                            visited++;
+                            if(!Kept(a[j],trees,grass,bush))continue;
+                            if(n>=bands.Count(m) || !object.ReferenceEquals(a[j],bands.Get(zones,m,n)))throw new Exception("Zone order");
+                            n++; kept++;
+                        }
+                    }
+                    if(n!=bands.Count(m))throw new Exception("Spurious candidate");
+                    hit+=n;
+                }
+                if(hit==0)throw new Exception("No sprites");
+                zones.Reverse();
+                zones[t].buildings_render_list.Reverse();
+            }
+            ResidentDispatch.reverse=true;
+            ResidentDispatch.available=false;
+            if(bands.TryRead(zones,true,true,true))throw new Exception("Dispatch fallback");
+            ResidentDispatch.available=true;
+            var tmp=zones[0].buildings_render_list;
+            for(int i=0;i<4097;i++)tmp.Add(new Building());
+            if(bands.TryRead(zones,true,true,true))throw new Exception("Overflow");
+            tmp.Clear();
+            if(!bands.TryRead(zones,true,true,true))throw new Exception("Reuse");
+            long start=GC.GetAllocatedBytesForCurrentThread();
+            for(int j=0;j<32;j++)if(!bands.TryRead(zones,true,true,true))throw new Exception("Lost workspace");
+            if(GC.GetAllocatedBytesForCurrentThread()!=start)throw new Exception("Per-frame allocation");
+            return "PASS "+visited+" visible building inputs, "+kept+" exact candidates, mixed states, overflow, 0 bytes";
+        }
+    }
+}

@@ -8,6 +8,81 @@ namespace ArchiveTests
     public static class VerifyArchive
     {
         static void Check(bool ok,string what){if(!ok)throw new Exception(what);}
+        static Dictionary<string,string> Materialize(Dictionary<string,object> packet)
+        {
+            var result=new Dictionary<string,string>(StringComparer.Ordinal);
+            foreach(var pair in packet)
+                result.Add(pair.Key,pair.Value is byte[] bytes?Convert.ToBase64String(bytes):(string)pair.Value);
+            return result;
+        }
+        static void CheckSnapshot()
+        {
+            var house=new KinArchive();
+            var manual=new Dictionary<string,string>(StringComparer.Ordinal);
+            var packets=new List<Dictionary<string,object>>();
+            var expected=new List<int>();
+            var actor=new KinNote{Year=9,Clan=5,Asset="human",HouseName="何氏",A=-1,B=-1};
+            for(int i=0;i<2857;i++)
+            {
+                actor.Id=10001+i;
+                actor.Name=(i==1001?new string('岳',25000):"")+i.ToString(CultureInfo.InvariantCulture)+"方枝";
+                actor.A=i>1?actor.Id-2:-1;
+                Check(house.Add(in actor),"Snapshot append");
+                if(i==122 || i==263 || i==2687)house.Save((k,v)=>manual[k]=v);
+                if(i%59==0 || i==122 || i==127 || i==128 || i==263 || i==2691 || i==2856)
+                {
+                    var packet=new Dictionary<string,object>(StringComparer.Ordinal);
+                    foreach(var pair in manual)packet.Add(pair.Key,pair.Value);
+                    house.Snapshot((k,v)=>packet[k]=v);
+                    packets.Add(packet);
+                    expected.Add(i+1);
+                    // A lost or failed save must not consume the next snapshot.
+                    var abandoned=new Dictionary<string,object>();
+                    house.Snapshot((k,v)=>abandoned[k]=v);
+                    abandoned.Clear();
+                    Check(house.TryGet(actor.Id,out var last) && last.Name==actor.Name &&
+                        last.HouseName==actor.HouseName,"Reading while sealed batches wait");
+                }
+            }
+            int drafts=0;
+            for(int i=0;i<packets.Count;i++)
+            {
+                var packet=packets[i];
+                foreach(var p in packet)if(p.Value is byte[])drafts++;
+                var values=Materialize(packet);
+                var reread=new KinArchive();
+                reread.Load(k=>values.TryGetValue(k,out var x)?x:null,null);
+                int n=expected[i];
+                Check(reread.Count==n && reread.Damaged==0,"Stale detached row count "+i);
+                for(int j=0;j<n;j++)
+                {
+                    Check(reread.TryGet(10001+j,out var row) && house.TryGet(10001+j,out var old) &&
+                        row.Name==old.Name && row.A==old.A && row.HouseName==old.HouseName &&
+                        row.Asset==old.Asset,"Old snapshot changed after live inserts "+i+"/"+j);
+                }
+                Check(!reread.Contains(10001+n),"Snapshot included a late actor");
+                if(i==packets.Count-1)
+                {
+                    house.Save((k,v)=>manual[k]=v);
+                    Check(values.Count==manual.Count,"Manual save count");
+                    foreach(var pair in manual)Check(values[pair.Key]==pair.Value,"Changed disk representation "+pair.Key);
+                }
+            }
+            Check(drafts>100,"Every staged page was converted to a string");
+            house.Snapshot((k,v)=>{throw new Exception("Clean book emitted another delta");});
+            var tail=new KinNote{Id=999990,Name="末页",End=77};
+            Check(house.Add(in tail),"Manual then automatic");
+            bool rejected=false;
+            try{house.Snapshot((k,v)=>{throw new IOException();});}
+            catch(IOException){rejected=true;}
+            Check(rejected,"failed save fixture");
+            house.Save((k,v)=>manual[k]=v);
+            var final=new KinArchive();
+            final.Load(k=>manual.TryGetValue(k,out var x)?x:null,null);
+            Check(final.Damaged==0 && final.Count==2858 && final.TryGet(tail.Id,out var lastRow) && lastRow.End==77,
+                "Failed export consumed new fields");
+            Console.WriteLine("PASS "+packets.Count+" archive snapshots, delayed, repeated, aborted and manual saves");
+        }
         static void CheckBlocks()
         {
             var index=new KinIndex();
@@ -46,10 +121,259 @@ namespace ArchiveTests
                 Check(index.Get(head+key)==key+1,"Revisited dense block");
             Check(index.Get(-1)==0 && index.Get(512)==0 && index.Get(heads[1]-1)==0 &&
                 index.Get(long.MaxValue-512)==0,"Crossed ID boundary");
+            // Append many bands with a different first id and insertion
+            // order in each. No stale rank, bit or value may reappear.
+            long start=GC.GetAllocatedBytesForCurrentThread();
+            var book=new KinIndex();
+            for(int j=0;j<256;j++)
+            {
+                int root=j*512;
+                for(int pass=0;pass<512;pass++)
+                {
+                    int at=root+((pass*107+j*29)&511);
+                    Check(book.Get(at)==0,"Unfilled key still present");
+                    book.Put(at,(at&1)==0?int.MinValue+at:at);
+                }
+            }
+            long bytes=GC.GetAllocatedBytesForCurrentThread()-start;
+            for(int i=131071;i>=0;i--)Check(book.Get(i)==((i&1)==0?int.MinValue+i:i),"Revisited entry");
+            Check(bytes<700000,"131072 dense index entries allocated "+bytes);
+            Console.WriteLine("PASS 131072 compact transitions, "+bytes+" allocated bytes");
         }
+        static void CheckFoldIsolation()
+        {
+            // A reused encoder must match a fresh one even after its 16 bit
+            // page stamp wraps. The intervening pages do not visit this key.
+            var fold=new KinFold();
+            var first=new byte[192];
+            for(int i=0;i<first.Length;i++)first[i]=(i>0 && i<126)?(byte)9:(byte)(i+1);
+            var other=new byte[first.Length];
+            for(int i=0;i<other.Length;i++)other[i]=204;
+            string expected=new KinFold().Pack(first,first.Length);
+            Check(fold.Pack(first,first.Length)==expected,"First page encoding changed");
+            string middle=new KinFold().Pack(other,other.Length);
+            for(int i=1;i<65535;i++)
+                Check(fold.Pack(other,other.Length)==middle,"Page used an earlier dictionary");
+            Check(fold.Pack(first,first.Length)==expected,"Fold table not reset on rollover");
+            // Exercise overlapping runs, unrelated literal spans and both
+            // raw fallbacks with bytes beyond the logical length.
+            var page=new byte[65538];
+            var random=new Random(1297);
+            foreach(int n in new int[]{65535,192,193,191,65536,32765,198,65534})
+            {
+                random.NextBytes(page);
+                page[0]=9;
+                for(int i=n/3;i<n-3;i++)page[i]=page[i%11];
+                string value=fold.Pack(page,n);
+                Check(value==new KinFold().Pack(page,n),"Cross-page match in literal or short tail");
+                var raw=KinFold.Restore(value);
+                Check(raw.Length==n,"Truncated page at raw boundary");
+                for(int i=0;i<n;i++)if(page[i]!=raw[i])throw new Exception("Fold tail mismatch "+i);
+            }
+        }
+        static void CheckBulkDecode()
+        {
+            var fold=new KinFold();
+            byte[] scratch=null;
+            var pages=new List<string>();
+            byte[] prior=null;
+            for(int i=0;i<320;i++)
+            {
+                int size=i==0?65535:512+(i*119)%65022;
+                var data=new byte[size];
+                for(int j=0;j<size;j++)data[j]=(byte)(1+((j+i)%19));
+                string value=fold.Pack(data,size);
+                pages.Add(value);
+                var unpacked=KinFold.LoadPage(value,ref scratch,out int used);
+                Check(used==size && unpacked.Length>=used && ReferenceEquals(unpacked,scratch),"Page size");
+                if(prior!=null)Check(ReferenceEquals(prior,unpacked),"Repeated expansion allocation");
+                for(int j=0;j<size;j++)Check(unpacked[j]==data[j],"Reused page contents");
+                prior=unpacked;
+            }
+            var raw=new byte[149];raw[0]=1;
+            var decoded=KinFold.LoadPage(fold.Pack(raw,raw.Length),ref scratch,out var len);
+            Check(decoded.Length==len && len==149 && decoded[0]==1 && ReferenceEquals(prior,scratch),"Raw page polluted scratch");
+            byte[] bad=Convert.FromBase64String(pages[4]);bad[bad.Length-1]^=1;
+            bool error=false;
+            try{KinFold.LoadPage(Convert.ToBase64String(bad),ref scratch,out _);}catch(InvalidDataException){error=true;}
+            Check(error && KinFold.Restore(pages[2]).Length==750,"Scratch bypassed checksum or fixed length");
+        }
+        static void CheckPageOffsets()
+        {
+            // Keep rows above 64 KiB recoverable without changing the format.
+            var names=new Dictionary<string,string>();
+            var source=new KinArchive();
+            for(int i=0;i<420;i++)
+            {
+                var name=i<128 ? "普通"+i : new string('贾',i<256?550:1800)+i;
+                Check(source.Add(new KinNote{Id=i,Name=name,End=77,Year=1,A=i-1}),"Page insert");
+                Check(source.TryGet(i,out var here) && here.Name==name && here.Id==i,"Tail offset truncation");
+            }
+            source.Save((k,v)=>names[k]=v);
+            var book=new KinArchive();
+            book.Load(k=>names.TryGetValue(k,out var v)?v:null,null);
+            Check(book.Damaged==0 && book.Count==420,"Wide pages");
+            for(int i=419;i>=0;i--)
+            {
+                Check(source.TryGet(i,out var before) && book.TryGet(i,out var after) &&
+                      after.A==i-1 && before.Name==after.Name && after.End==77,"Restored offset");
+            }
+            var flags=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance;
+            var pages=(System.Collections.IList)typeof(LifePages<KinNote>).GetField("pages",flags).GetValue(book);
+            var slots=pages[0].GetType().GetField("At",flags);
+            Check(slots!=null && slots.GetValue(pages[0]) is ushort[],"Compact page offsets missing");
+        }
+        static void CheckAlignedCountries()
+        {
+            // Country histories may have extra emigrations and missing or
+            // unknown death-time flags. Compare every field and predecessor
+            // against the independent ID index, including after reloading.
+            var lives=new KinArchive();
+            var direct=new KinCountries();
+            var compact=new KinCountries(lives);
+            var regular=new Dictionary<string,string>();
+            var indexed=new Dictionary<string,string>();
+            void Note(long id,long realm,bool former)
+            {
+                string banner=realm%3==0?null:"banner"+(realm%5);
+                direct.Note(id,realm,"国"+realm,former,24,banner);
+                compact.Note(id,realm,"国"+realm,former,24,banner);
+            }
+            void Same(KinCountry a,KinCountry b)
+            {
+                Check(a.Id==b.Id && a.Former==b.Former && a.Realm==b.Realm &&
+                      a.Name==b.Name && a.Year==b.Year && a.Banner==b.Banner,"Misaligned country");
+            }
+            void Compare(long id)
+            {
+                Same(direct.Get(id),compact.Get(id));
+                using(var a=direct.Departures(id).GetEnumerator())
+                using(var b=compact.Departures(id).GetEnumerator())
+                {
+                    while(a.MoveNext())
+                    {
+                        Check(b.MoveNext(),"Lost departure");
+                        Same(a.Current,b.Current);
+                    }
+                    Check(!b.MoveNext(),"Extra departure");
+                }
+            }
+            long Person(int i){return i%3==0?long.MaxValue-i:i*99991L;}
+            void RoundTrip()
+            {
+                lives.Save((k,v)=>regular[k]=indexed[k]=v);
+                direct.Save((k,v)=>regular[k]=v);
+                compact.Save((k,v)=>indexed[k]=v);
+                Check(regular.Count==indexed.Count,"Extra country page");
+                foreach(var item in regular)Check(indexed[item.Key]==item.Value,"Country format changed");
+                string Read(string k){return indexed.TryGetValue(k,out var v)?v:null;}
+                lives=new KinArchive();
+                lives.Load(Read,null);
+                direct=new KinCountries();
+                direct.Load(k=>regular.TryGetValue(k,out var v)?v:null);
+                compact=new KinCountries(lives);
+                compact.Load(Read);
+                Check(compact.Damaged==0 && lives.Damaged==0,"Country or life restore");
+            }
+            Note(7,40,false);
+            for(int i=0;i<4107;i++)
+            {
+                long id=Person(i);
+                if(i%113==0){Note(id,2,true);Note(id,3,true);}
+                Check(lives.Add(new KinNote{Id=id,Name="人"+i,Year=1,End=68}),"Missing life");
+                if(i%101!=0)Note(id,i%31+1,false);
+                if(i%227==0)Note(id,73,false);
+                if(i%389==0)Note(id,74,true);
+                if(i==379 || i==2100)RoundTrip();
+            }
+            Check(compact.SharedRows>3700,"No reuse on ordered death records "+compact.SharedRows);
+            for(int i=4107;i<5217;i++)Check(lives.Add(new KinNote{Id=Person(i),Year=3,End=80}),"Mixed input");
+            for(int i=5216;i>=4107;i--)Note(Person(i),20,false);
+            for(int i=0;i<5400;i++)Compare(Person(i));
+            Compare(7);
+            RoundTrip();
+            for(int i=0;i<5400;i++)Compare(Person(i));
+            // A broken death page must not shift countries onto other people.
+            indexed["ck3_lives_2_4"]="broken";
+            string ReadDamaged(string k){return indexed.TryGetValue(k,out var v)?v:null;}
+            lives=new KinArchive();
+            lives.Load(ReadDamaged,null);
+            compact=new KinCountries(lives);
+            compact.Load(ReadDamaged);
+            Check(lives.Damaged==1 && compact.Damaged==0,"Independent damaged page");
+            for(int i=0;i<5400;i++)Compare(Person(i));
+        }
+        static void FieldEquivalence()
+        {
+            var original=new KinBytes();
+            var cached=new KinBytes();
+            string banner=new string('F',960);
+            var pool=new[]{null,"","蒲率","黔中","a","同名","另一个名字","a 🐟",banner,new string('F',960),new string('城',36000)};
+            var rng=new Random(623029);
+            for(int page=0;page<64;page++)
+            {
+                original.Begin(0x324e494b);
+                cached.Begin(0x324e494b);
+                for(int row=0;row<128;row++)
+                {
+                    original.Number(row);
+                    cached.Number(row);
+                    for(int col=0;col<7;col++)
+                    {
+                        string v=row==0||row==127?banner:row==36 && col==4?pool[10]:pool[rng.Next(10)];
+                        if(row%13==7){original.Word(v,false);cached.Word(v,false);}
+                        else {original.Word(v);cached.Field(col,v);}
+                    }
+                    Check(original.At==cached.At,"Address differs");
+                }
+                Check(original.Finish(128)==cached.Finish(128),"Page bytes differ");
+            }
+        }
+
+        static void LiteralBytes()
+        {
+            var plain=new UTF8Encoding(false,false);
+            var expected=new List<byte>();
+            void Code(long value)
+            {
+                ulong code=unchecked((ulong)((value<<1)^(value>>63)));
+                while(code>127){expected.Add((byte)(code|128));code>>=7;}
+                expected.Add((byte)code);
+            }
+            var rng=new Random(239);
+            var b=new KinBytes();
+            b.Begin(0x324e494b);
+            long[] limits={long.MinValue,long.MaxValue,int.MaxValue,int.MinValue,-65,-64,-1,0,1,62,63,64,127,128};
+            string pool="王山Ab\0\ud800\udfff\udc00\ud801\ufeff\u07ff\u0800\u007f\u0080";
+            for(int i=0;i<8192;i++)
+            {
+                long n=i%3==0?limits[i%limits.Length]:rng.Next(-8192,8192);
+                b.Number(n); Code(n);
+                int len=i%50;
+                char[] chars=new char[len+4];
+                for(int j=0;j<chars.Length;j++)chars[j]=pool[rng.Next(pool.Length)];
+                string text=new string(chars,2,len);
+                if((i&2)==0)b.Word(text,false);
+                else b.Word(chars,2,len);
+                byte[] raw=plain.GetBytes(text);
+                Code(raw.Length);expected.AddRange(raw);
+            }
+            Check(b.At==10+expected.Count,"Word length and integer boundaries");
+            for(int i=0;i<expected.Count;i++)Check(b.Bytes[10+i]==expected[i],"UTF8 and signed literal mismatch");
+            Check(typeof(KinBytes).GetMethod("LongNumber",System.Reflection.BindingFlags.Instance|
+                System.Reflection.BindingFlags.NonPublic)!=null,"Missing separate long integer path");
+        }
+
         public static string Check()
         {
+            LiteralBytes();
+            FieldEquivalence();
+            CheckSnapshot();
             CheckBlocks();
+            CheckFoldIsolation();
+            CheckBulkDecode();
+            CheckPageOffsets();
+            CheckAlignedCountries();
             var countries=new KinCountries();
             var realmPages=new Dictionary<string,string>();
             string CountryPage(string key){return realmPages.TryGetValue(key,out var text)?text:null;}
@@ -199,6 +523,36 @@ namespace ArchiveTests
                 "ck3_next_person","ck3_lives_2_preview","ck3_lives_2_","some other mod","ck3_events_20","ck3_events_2_8_9"};
             for(int k=0;k<keys.Length;k++)
                 Check(LifePreview.IsPage(keys[k])==(k<5),"Preview reserved key "+keys[k]);
+            // Snapshot previews are read twice by vanilla autosave rotation.
+            // Full world data and ordinary metadata edits must be unaffected.
+            var world=new Dictionary<string,string>();
+            string[] bulk={"ck3_dynasty_v1","ck3_replay_rle","ck3_dejure_titles","ck3_dejure_zones",
+                "ck3_chronicle_v2","ck3_wanguo_meta_v1"};
+            foreach(var key in bulk)
+            {
+                world[key]=key;
+                world[key+"_2"]="other";
+                world[key.ToUpperInvariant()]="OTHER";
+            }
+            world["ck3_next_person"]="1000004";
+            world["from_other_mod"]="xyz";
+            world["ck3_countries_1_1"]="a";
+            world["ck3_countries_1"]="1";
+            world["ck3_events_2_17"]="z";
+            var beforeCopy=new Dictionary<string,string>(world);
+            foreach(bool snapshot in new[]{false,true,false})
+            {
+                var menu=new Dictionary<string,string>();
+                LifePreview.Copy(world,menu,snapshot);
+                Check(menu.Count==(snapshot?14:20),"Menu field count "+snapshot);
+                foreach(var kv in beforeCopy)
+                {
+                    bool keep=!LifePreview.IsPage(kv.Key) && (!snapshot || Array.IndexOf(bulk,kv.Key)<0);
+                    Check(menu.ContainsKey(kv.Key)==keep && (!keep || menu[kv.Key]==kv.Value),"Menu key "+kv.Key);
+                    Check(world[kv.Key]==kv.Value && world.Count==beforeCopy.Count,"Full world modified "+kv.Key);
+                }
+            }
+            Console.WriteLine("PASS snapshot menu and 6 world-only keys, full data and user metadata intact");
             var empty=new KinArchive();
             empty.Load(k=>null,null);
             Check(empty.Count==0 && empty.Damaged==0,"Fresh map");
@@ -326,7 +680,7 @@ namespace ArchiveTests
                      ancestor.Culture<0 && ancestor.Household<0 && ancestor.Family==8,"V1 migration");
             }
             Check(!old.Add(new KinNote{Id=987}),"V1 ID reused");
-            return "PASS 786432 index checks, historic flags and colors, 257 country histories, 10,001 ancestors, two generations of formats, 4,500 indexed life events, spouses, unknowns, surnames, Unicode, partial saves and damage";
+            return "PASS 8192 UTF8 and signed boundaries, 57344 page fields, 786432 index checks, historic flags and colors, 257 country histories, 5217 aligned or disordered countries, 320 reused page buffers, 420 narrow and wide offsets, 10,001 ancestors, two generations of formats, 4,500 indexed life events, spouses, unknowns, surnames, Unicode, partial saves and damage";
         }
     }
 }

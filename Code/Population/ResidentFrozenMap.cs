@@ -130,7 +130,7 @@ namespace CK3TabletopMod
                 foreach (var method in HarmonyLib.Harmony.GetAllPatchedMethods())
                 {
                     var t=method.DeclaringType;
-                    if (t==typeof(ActorData) || t==typeof(ActorBag) ||
+                    if (t==typeof(ActorData) || t==typeof(ActorBag) || t==typeof(CustomDataContainerConverter) ||
                         t==typeof(CityData) || t==typeof(KingdomData) || t==typeof(ClanData) ||
                         t==typeof(ArmyData) || t==typeof(CultureData) || t==typeof(ReligionData) ||
                         t==typeof(DiplomacyRelationData) ||
@@ -194,6 +194,7 @@ namespace CK3TabletopMod
                 return group;
             }
 
+            internal ResidentHistoryStrings.Pending Pending;
             internal int HistoryRows { get; private set; }
             internal void Frame(SavedMap map)
             {
@@ -235,7 +236,7 @@ namespace CK3TabletopMod
                 var buildings = housesCopy ?? ResidentSection.Capture(houses);
                 var families = familyCopy ?? ResidentSection.Capture(lines);
                 var stats=map.mapStats;
-                var copy=ResidentSection.WithHistory(stats,out var history);
+                var copy=ResidentSection.WithHistory(stats,out var history,Pending);
                 HistorySlot slot=null;
                 try
                 {
@@ -353,6 +354,7 @@ namespace CK3TabletopMod
             readonly Batch[] batches;
             readonly ResidentIndex<Resident>.Presence partners;
             readonly object[] native;
+            ResidentSection.ActorPage[] pages;
             internal int Detached { get; private set; }
             internal int SplitActors { get; private set; }
             internal int SplitRows { get; private set; }
@@ -454,13 +456,16 @@ namespace CK3TabletopMod
                     bool split=frame.AllowActorRows && native.Length>=512;
                     if(split)
                     {
-                        int count=(native.Length+127)/128;
+                        const int width=ResidentSection.ActorPage.Size;
+                        int count=(native.Length+width-1)/width;
+                        pages=new ResidentSection.ActorPage[count];
                         group.Add(count,part=>
                         {
-                            int begin=part*128,end=Math.Min(begin+128,native.Length);
+                            var page=pages[part]=new ResidentSection.ActorPage();
+                            int begin=part*width,end=Math.Min(begin+width,native.Length);
                             for(int i=begin;i<end;i++)
-                                native[i]=ResidentSection.WorkerActor(list[i]);
-                        },_=>{});
+                                native[i]=page.Store(i-begin,list[i]);
+                        },ran=>{ if(!ran)pages=null; });
                     }
                     Action finishPeople=()=>
                     {
@@ -546,13 +551,13 @@ namespace CK3TabletopMod
                     bag = Compact.NewBag();
                     gear = new List<long>(16);
                     traits = new List<string>(16);
-                    if (list.WithNotes) notes = new Notes.Scratch();
+                    if (list.WithNotes || pages!=null) notes = new Notes.Scratch();
                     buffer = new ResidentJsonWriter.Buffer();
                 }
                 catch { Release(); throw; }
             }
 
-            internal static FrozenMap Capture(SavedMap map, AutoList list)
+            internal static FrozenMap Capture(SavedMap map, AutoList list,ResidentHistoryStrings.Pending history=null)
             {
                 if (list == null || map.actors_data != list || !list.Metadata || map.mapStats.population != list.Total)
                     throw new InvalidDataException("Incomplete population metadata");
@@ -560,6 +565,7 @@ namespace CK3TabletopMod
                 using (var text = new StreamWriter(stream,new UTF8Encoding(false,true),65536,true))
                 using (var writer = new FrameWriter(text,stream,list))
                 {
+                    writer.Pending=history;
                     return new FrozenMap(list,map,writer,stream);
                 }
             }
@@ -602,12 +608,20 @@ namespace CK3TabletopMod
                 using (var output = new StreamWriter(stream,new UTF8Encoding(false,true),65536,true))
                 {
                     var serializer=new JsonSerializer { DefaultValueHandling=DefaultValueHandling.IgnoreAndPopulate };
-                    foreach (var entry in native)
+                    for(int i=0;i<native.Length;i++)
                     {
                         if (emitted++>0) buffer.Write(',');
-                        WriteActor(serializer,entry);
+                        const int width=ResidentSection.ActorPage.Size;
+                        var entry=native[i];
+                        if(pages!=null && entry is ActorData data && pages[i/width].Fill(i%width,data,notes))
+                        {
+                            try { WriteActor(serializer,entry); }
+                            finally { ResidentSection.ActorPage.Clear(data); }
+                        }
+                        else WriteActor(serializer,entry);
                         FlushBlock(output);
                     }
+                    pages=null;
                     foreach (var snap in batches)
                     {
                         int cursor=0;

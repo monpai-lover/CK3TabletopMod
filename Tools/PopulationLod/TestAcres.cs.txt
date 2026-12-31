@@ -1,0 +1,77 @@
+using System;
+using System.Collections.Generic;
+
+namespace CK3TabletopMod
+{
+    public class WorldTile
+    {
+        public int x,y;
+        public bool field,wheat,fertile;
+    }
+
+    public class TileZone
+    {
+        public int x,y;
+        public WorldTile[] tiles;
+    }
+
+    public static class VerifyFields
+    {
+        static readonly Random rng=new Random(1938);
+        static readonly List<int> original=new List<int>(),pruned=new List<int>();
+        static void Record(WorldTile[] tiles,int i,int x,int y,List<int> output)
+        {
+            var tile=tiles[i];
+            int dx=x-tile.x,dy=y-tile.y;
+            if(dx*dx+dy*dy>81)return;
+            if(tile.fertile)output.Add(i*3);
+            if(!tile.field)return;
+            output.Add(i*3+1);
+            if(tile.wheat)output.Add(i*3+2);
+        }
+        static void Compare(TileZone zone,int dx,int dy)
+        {
+            original.Clear();
+            pruned.Clear();
+            int x=zone.x*8+dx, y=zone.y*8+dy;
+            var a=ResidentAcres.Near(zone,x,y);
+            var tiles=zone.tiles;
+            for(int i=0;i<tiles.Length;i++)Record(tiles,i,x,y,original);
+            for(int i=0;i<ResidentAcres.Length(tiles,a);i++)
+                Record(tiles,ResidentAcres.At(a,i),x,y,pruned);
+            if(original.Count!=pruned.Count)throw new Exception("missing fields");
+            for(int i=0;i<original.Count;i++)if(original[i]!=pruned[i])throw new Exception("field order");
+        }
+        public static string Check()
+        {
+            int skipped=0,checks=0;
+            for(int t=0;t<64;t++)
+            {
+                var z=new TileZone{x=rng.Next(200)+16,y=rng.Next(200)+16,tiles=new WorldTile[64]};
+                for(int i=0;i<64;i++)z.tiles[i]=new WorldTile{x=z.x*8+(i>>3),y=z.y*8+(i&7),
+                    fertile=rng.Next(3)>0,field=rng.Next(2)>0,wheat=rng.Next(2)>0};
+                for(int dx=-16;dx<=23;dx++)for(int dy=-16;dy<=23;dy++)
+                {
+                    Compare(z,dx,dy);
+                    var result=ResidentAcres.Near(z,z.x*8+dx,z.y*8+dy);
+                    skipped+=64-ResidentAcres.Length(z.tiles,result);
+                    checks++;
+                }
+                // Another mod reorders a zone between visits. The engine still
+                // uses the actual array order, including mixed fields and crops.
+                for(int pass=0;pass<12;pass++)
+                {
+                    int a=rng.Next(64),b=rng.Next(64);
+                    var swap=z.tiles[a];z.tiles[a]=z.tiles[b];z.tiles[b]=swap;
+                    z.tiles[a].field=!z.tiles[a].field;
+                    for(int i=0;i<32;i++){Compare(z,rng.Next(26)-9,rng.Next(26)-9);checks++;}
+                }
+                Array.Resize(ref z.tiles,43);
+                Compare(z,7,7);
+                if(ResidentAcres.Near(z,z.x*8+7,z.y*8+7)!=null)throw new Exception("short zone");
+            }
+            if(skipped<5000000)throw new Exception("unexpected farm range");
+            return "PASS "+checks+" ordered farm checks, "+skipped+" distance rejections before visiting live tiles";
+        }
+    }
+}

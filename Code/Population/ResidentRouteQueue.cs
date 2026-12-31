@@ -23,6 +23,7 @@ namespace CK3TabletopMod
             ResidentFrontier.Clear();
             ResidentEndpoints.Reset();
             ResidentStraightPaths.Reset();
+            ResidentJourney.Reset();
             active=false;
             plain=null;
             Searches=0;

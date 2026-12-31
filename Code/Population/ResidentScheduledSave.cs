@@ -11,6 +11,16 @@ namespace CK3TabletopMod
     {
         static ResidentSaveJob pendingSave;
         static FrozenMap pendingData;
+        static ResidentPreview pendingPreview;
+        static ResidentSaveJob.Writer saveWriter;
+
+        internal static void ReleaseWriter()
+        {
+            ResidentPreview.Buffers.Clear();
+            var old=saveWriter;
+            saveWriter=null;
+            old?.Dispose();
+        }
         internal static int WaitingForDisk { get { return pendingSave == null ? 0 : 1; } }
         [ThreadStatic] static bool timerScope;
         internal static int PreparedReaders { get { return ResidentDispatch.ReadyReaders; } }
@@ -48,6 +58,7 @@ namespace CK3TabletopMod
                     }
                     else if (ResidentDispatch.ReadyReaders>0 && !CanKeepReaders(ResidentDispatch.Sleeping))
                         ResidentDispatch.ReleaseReaders();
+                    if(saveWriter!=null && pendingSave==null && !ResidentDispatch.Sleeping)ReleaseWriter();
                 }
                 __state = timerScope;
                 timerScope = true;
@@ -130,7 +141,7 @@ namespace CK3TabletopMod
                 return null;
             }
             data.prepareForSave();
-            string result=data.toJson();
+            string result=CK3KinRegister.SlimPreview.SerializeSnapshot(data);
             if (string.IsNullOrEmpty(result)) throw new InvalidDataException("Invalid map metadata");
             return result;
         }
@@ -166,21 +177,27 @@ namespace CK3TabletopMod
             try
             {
                 if (!CanSnapshot(folder)) return false;
-                job = new ResidentSaveJob(folder);
-                string path = job.Stage+Path.DirectorySeparatorChar;
-                var map = ResidentPreview.CaptureMap(out var preview);
+                job = new ResidentSaveJob(folder, ResidentDispatch.ReadyReaders>=3);
+                var history=new ResidentHistoryStrings.Pending();
+                var map = ResidentPreview.CaptureMap(out var preview,history,!AutoSaveManager.lowMemory);
                 var list = map.actors_data as AutoList;
                 if (list == null) throw new InvalidDataException("Expected auto roster");
-                string meta=StageMetadata(SnapshotMetadata(map),path);
+                var metadata=SnapshotMetadata(map);
+                job.WaitForStage();
+                string path = job.Stage+Path.DirectorySeparatorChar;
+                string meta=StageMetadata(metadata,path);
                 stats = ResidentStatistics.Begin(path);
                 if (stats == null) SaveManager.saveStatsIn(path);
-                data = FrozenMap.Capture(map,list);
+                data = FrozenMap.Capture(map,list,history);
+                history.Verify();
                 stats?.WaitForCopy();
                 if ((stats == null || !stats.PrivateCopy) && !job.Prepared(false,meta!=null))
                     throw new IOException("Could not stage native statistics and metadata");
-                job.Start(data.Encode,preview.Write,stats==null ? null : new Action(stats.CompleteFile),meta);
+                var writer=CanKeepReaders(true) ? saveWriter??(saveWriter=new ResidentSaveJob.Writer()) : null;
+                job.Start(data.Encode,preview.Write,stats==null ? null : new Action(stats.CompleteFile),meta,writer);
                 pendingSave = job;
                 pendingData = data;
+                pendingPreview = writer!=null && preview.SharedTerrain ? preview : null;
                 return true;
             }
             catch (Exception e)
@@ -188,6 +205,7 @@ namespace CK3TabletopMod
                 stats?.Finish();
                 data?.Release();
                 job?.Abandon();
+                ReleaseWriter();
                 Debug.LogWarning("[CK3 LOD] Continuing with a synchronous autosave: "+e);
                 return false;
             }
@@ -204,6 +222,11 @@ namespace CK3TabletopMod
             var job = pendingSave;
             if (job == null || !job.Finish(wait)) return;
             pendingSave = null;
+            // Finish has joined the writer. Retain only the bounded, fully
+            // overwritten RGBA buffer, never a texture, callback or game object.
+            pendingPreview?.ReleasePixels(job.Error==null && !AutoSaveManager.lowMemory &&
+                saveWriter!=null && ResidentDispatch.Sleeping);
+            pendingPreview=null;
             // Also release if thumbnail generation failed before Encode.
             pendingData?.Release();
             pendingData = null;
@@ -211,6 +234,7 @@ namespace CK3TabletopMod
             if (job.Error != null)
             {
                 ResidentDispatch.ReleaseReaders();
+                ReleaseWriter();
                 Debug.LogError("[CK3 LOD] Background autosave failed: "+job.Error);
                 WorldTip.showNow("Error saving Map! Check console for errors",false,"top");
                 return;

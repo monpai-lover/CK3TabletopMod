@@ -43,7 +43,11 @@ namespace CK3TabletopMod
         static void StopSaving()
         {
             try { ResidentWorld.FinishSnapshot(true); }
-            finally { ResidentDispatch.ReleaseReaders(); }
+            finally
+            {
+                ResidentWorld.ReleaseWriter();
+                ResidentDispatch.ReleaseReaders();
+            }
         }
         void OnApplicationQuit() { StopSaving(); }
         void OnDisable()

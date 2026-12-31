@@ -932,146 +932,148 @@ namespace CK3TabletopMod
 
             try
             {
-                StringBuilder sb = new StringBuilder(8192);
-
-                // 1. Culture naming style backup
-                foreach (KeyValuePair<long, int> kv in CultureStyleCache)
+                using (var sb = new ResidentChronicle())
                 {
-                    sb.Append("CS|").Append(kv.Key).Append('|').Append(kv.Value).Append('\n');
-                }
-
-                // 2. Select up to MaxSavedHouses (priority: alive > royal > renown > older)
-                List<DynastyHouseRecord> sortedHouses = new List<DynastyHouseRecord>(HousesById.Values);
-                sortedHouses.Sort(CompareHousesForSave);
-                int houseCap = Math.Min(MaxSavedHouses, sortedHouses.Count);
-
-                for (int hi = 0; hi < houseCap; hi++)
-                {
-                    DynastyHouseRecord h = sortedHouses[hi];
-                    if (h == null || h.HouseId <= 0L) continue;
-
-                    sb.Append("H|").Append(h.HouseId)
-                      .Append('|').Append(Esc(h.Name))
-                      .Append('|').Append(Esc(h.Surname))
-                      .Append('|').Append(Esc(h.MottoZh))
-                      .Append('|').Append(h.NamingStyle)
-                      .Append('|').Append(h.CultureId)
-                      .Append('|').Append(Esc(h.CultureName))
-                      .Append('|').Append(Esc(h.ColorHex))
-                      .Append('|').Append(h.FoundedYear)
-                      .Append('|').Append(h.ExtinctYear)
-                      .Append('|').Append(h.IsAlive ? 1 : 0)
-                      .Append('|').Append(h.IsRoyal ? 1 : 0)
-                      .Append('|').Append(h.Renown)
-                      .Append('|').Append(h.FounderActorId)
-                      .Append('|').Append(Esc(h.FounderName))
-                      .Append('|').Append(h.HeadActorId)
-                      .Append('|').Append(h.AliveMemberCount)
-                      .Append('|').Append(h.TotalRecordedMembers)
-                      .Append('|').Append(h.CurrentRealmId)
-                      .Append('|').Append(Esc(h.CurrentRealmName))
-                      .Append('\n');
-
-                    // Members (capped at 48, prioritized: King > Founder > Head > Alive > Leader/Chief > Kills)
-                    if (h.Members != null && h.Members.Count > 0)
+                    // 1. Culture naming style backup
+                    foreach (KeyValuePair<long, int> kv in CultureStyleCache)
                     {
-                        List<DynastyMemberRecord> ms = new List<DynastyMemberRecord>(h.Members);
-                        if (ms.Count > MaxSavedMembersPerHouse)
+                        sb.Append("CS|").Append(kv.Key).Append('|').Append(kv.Value).Append('\n');
+                    }
+
+                    // 2. Select up to MaxSavedHouses (priority: alive > royal > renown > older)
+                    List<DynastyHouseRecord> sortedHouses = new List<DynastyHouseRecord>(HousesById.Values);
+                    sortedHouses.Sort(CompareHousesForSave);
+                    int houseCap = Math.Min(MaxSavedHouses, sortedHouses.Count);
+
+                    for (int hi = 0; hi < houseCap; hi++)
+                    {
+                        DynastyHouseRecord h = sortedHouses[hi];
+                        if (h == null || h.HouseId <= 0L) continue;
+
+                        sb.Append("H|").Append(h.HouseId)
+                          .Append('|').House(h.Name)
+                          .Append('|').House(h.Surname)
+                          .Append('|').House(h.MottoZh)
+                          .Append('|').Append(h.NamingStyle)
+                          .Append('|').Append(h.CultureId)
+                          .Append('|').House(h.CultureName)
+                          .Append('|').House(h.ColorHex)
+                          .Append('|').Append(h.FoundedYear)
+                          .Append('|').Append(h.ExtinctYear)
+                          .Append('|').Append(h.IsAlive ? 1 : 0)
+                          .Append('|').Append(h.IsRoyal ? 1 : 0)
+                          .Append('|').Append(h.Renown)
+                          .Append('|').Append(h.FounderActorId)
+                          .Append('|').House(h.FounderName)
+                          .Append('|').Append(h.HeadActorId)
+                          .Append('|').Append(h.AliveMemberCount)
+                          .Append('|').Append(h.TotalRecordedMembers)
+                          .Append('|').Append(h.CurrentRealmId)
+                          .Append('|').House(h.CurrentRealmName)
+                          .Append('\n');
+
+                        // Members (capped at 48, prioritized: King > Founder > Head > Alive > Leader/Chief > Kills)
+                        if (h.Members != null && h.Members.Count > 0)
                         {
-                            long headId = h.HeadActorId;
-                            ms.Sort(delegate (DynastyMemberRecord a, DynastyMemberRecord b)
+                            List<DynastyMemberRecord> ms = h.Members;
+                            if (ms.Count > MaxSavedMembersPerHouse)
                             {
-                                return MemberSavePriority(b, headId).CompareTo(MemberSavePriority(a, headId));
-                            });
+                                ms = new List<DynastyMemberRecord>(h.Members);
+                                long headId = h.HeadActorId;
+                                ms.Sort(delegate (DynastyMemberRecord a, DynastyMemberRecord b)
+                                {
+                                    return MemberSavePriority(b, headId).CompareTo(MemberSavePriority(a, headId));
+                                });
+                            }
+                            int mCap = Math.Min(MaxSavedMembersPerHouse, ms.Count);
+                            for (int mi = 0; mi < mCap; mi++)
+                            {
+                                DynastyMemberRecord m = ms[mi];
+                                if (m == null || m.ActorId <= 0L) continue;
+                                sb.Append("M|").Append(h.HouseId)
+                                  .Append('|').Append(m.ActorId)
+                                  .Append('|').House(m.Name)
+                                  .Append('|').Append(m.ParentActorId)
+                                  .Append('|').Append(m.Generation)
+                                  .Append('|').Append(m.IsFemale ? 1 : 0)
+                                  .Append('|').Append(m.IsDead ? 1 : 0)
+                                  .Append('|').Append(m.BirthYear)
+                                  .Append('|').Append(m.DeathYear)
+                                  .Append('|').Append(m.FinalAge)
+                                  .Append('|').House(m.DeathCauseZh)
+                                  .Append('|').Append(m.Kills)
+                                  .Append('|').Append(m.RoleFlags)
+                                  .Append('|').Append(m.RealmId)
+                                  .Append('|').House(m.RealmName)
+                                  .Append('|').Append(m.ReignFromYear)
+                                  .Append('|').Append(m.ReignToYear)
+                                  .Append('|').House(string.IsNullOrEmpty(m.AssetId) ? "human" : m.AssetId)
+                                  .Append('|').Append(m.HeadId)
+                                  .Append('|').Append(m.PhenotypeIdx)
+                                  .Append('|').Append(m.PhenotypeShade)
+                                  .Append('|').House(string.IsNullOrEmpty(m.ColorHex) ? "C8B080" : m.ColorHex)
+                                  .Append('|').Append(m.SpouseActorId)
+                                  .Append('|').House(m.SpouseName)
+                                  .Append('\n');
+                            }
                         }
-                        int mCap = Math.Min(MaxSavedMembersPerHouse, ms.Count);
-                        for (int mi = 0; mi < mCap; mi++)
+
+                        // Ruled realms (up to 16)
+                        if (h.RuledRealms != null && h.RuledRealms.Count > 0)
                         {
-                            DynastyMemberRecord m = ms[mi];
-                            if (m == null || m.ActorId <= 0L) continue;
-                            sb.Append("M|").Append(h.HouseId)
-                              .Append('|').Append(m.ActorId)
-                              .Append('|').Append(Esc(m.Name))
-                              .Append('|').Append(m.ParentActorId)
-                              .Append('|').Append(m.Generation)
-                              .Append('|').Append(m.IsFemale ? 1 : 0)
-                              .Append('|').Append(m.IsDead ? 1 : 0)
-                              .Append('|').Append(m.BirthYear)
-                              .Append('|').Append(m.DeathYear)
-                              .Append('|').Append(m.FinalAge)
-                              .Append('|').Append(Esc(m.DeathCauseZh))
-                              .Append('|').Append(m.Kills)
-                              .Append('|').Append(m.RoleFlags)
-                              .Append('|').Append(m.RealmId)
-                              .Append('|').Append(Esc(m.RealmName))
-                              .Append('|').Append(m.ReignFromYear)
-                              .Append('|').Append(m.ReignToYear)
-                              .Append('|').Append(Esc(string.IsNullOrEmpty(m.AssetId) ? "human" : m.AssetId))
-                              .Append('|').Append(m.HeadId)
-                              .Append('|').Append(m.PhenotypeIdx)
-                              .Append('|').Append(m.PhenotypeShade)
-                              .Append('|').Append(Esc(string.IsNullOrEmpty(m.ColorHex) ? "C8B080" : m.ColorHex))
-                              .Append('|').Append(m.SpouseActorId)
-                              .Append('|').Append(Esc(m.SpouseName))
-                              .Append('\n');
+                            int rStart = Math.Max(0, h.RuledRealms.Count - MaxSavedRealmsPerHouse);
+                            for (int ri = rStart; ri < h.RuledRealms.Count; ri++)
+                            {
+                                DynastyRealmTenure r = h.RuledRealms[ri];
+                                if (r == null) continue;
+                                sb.Append("R|").Append(h.HouseId)
+                                  .Append('|').Append(r.RealmId)
+                                  .Append('|').House(r.RealmName)
+                                  .Append('|').Append(r.FromYear)
+                                  .Append('|').Append(r.ToYear)
+                                  .Append('|').Append(r.MaxTier)
+                                  .Append('|').Append(r.PeakCities)
+                                  .Append('\n');
+                            }
+                        }
+
+                        // Marriages (up to 16 newest)
+                        if (h.Marriages != null && h.Marriages.Count > 0)
+                        {
+                            int wStart = Math.Max(0, h.Marriages.Count - MaxSavedMarriagesPerHouse);
+                            for (int wi = wStart; wi < h.Marriages.Count; wi++)
+                            {
+                                DynastyMarriageRecord w = h.Marriages[wi];
+                                if (w == null) continue;
+                                sb.Append("W|").Append(h.HouseId)
+                                  .Append('|').Append(w.Year)
+                                  .Append('|').Append(w.OtherHouseId)
+                                  .Append('|').House(w.OtherHouseName)
+                                  .Append('|').House(w.SummaryZh)
+                                  .Append('\n');
+                            }
+                        }
+
+                        // Events (up to 20 newest)
+                        if (h.Events != null && h.Events.Count > 0)
+                        {
+                            int eStart = Math.Max(0, h.Events.Count - MaxSavedEventsPerHouse);
+                            for (int ei = eStart; ei < h.Events.Count; ei++)
+                            {
+                                DynastyEventRecord ev = h.Events[ei];
+                                if (ev == null) continue;
+                                sb.Append("E|").Append(h.HouseId)
+                                  .Append('|').Append(ev.Year)
+                                  .Append('|').House(ev.Kind)
+                                  .Append('|').House(ev.SummaryZh)
+                                  .Append('|').Append(ev.RelatedRealmId)
+                                  .Append('\n');
+                            }
                         }
                     }
 
-                    // Ruled realms (up to 16)
-                    if (h.RuledRealms != null && h.RuledRealms.Count > 0)
-                    {
-                        int rStart = Math.Max(0, h.RuledRealms.Count - MaxSavedRealmsPerHouse);
-                        for (int ri = rStart; ri < h.RuledRealms.Count; ri++)
-                        {
-                            DynastyRealmTenure r = h.RuledRealms[ri];
-                            if (r == null) continue;
-                            sb.Append("R|").Append(h.HouseId)
-                              .Append('|').Append(r.RealmId)
-                              .Append('|').Append(Esc(r.RealmName))
-                              .Append('|').Append(r.FromYear)
-                              .Append('|').Append(r.ToYear)
-                              .Append('|').Append(r.MaxTier)
-                              .Append('|').Append(r.PeakCities)
-                              .Append('\n');
-                        }
-                    }
-
-                    // Marriages (up to 16 newest)
-                    if (h.Marriages != null && h.Marriages.Count > 0)
-                    {
-                        int wStart = Math.Max(0, h.Marriages.Count - MaxSavedMarriagesPerHouse);
-                        for (int wi = wStart; wi < h.Marriages.Count; wi++)
-                        {
-                            DynastyMarriageRecord w = h.Marriages[wi];
-                            if (w == null) continue;
-                            sb.Append("W|").Append(h.HouseId)
-                              .Append('|').Append(w.Year)
-                              .Append('|').Append(w.OtherHouseId)
-                              .Append('|').Append(Esc(w.OtherHouseName))
-                              .Append('|').Append(Esc(w.SummaryZh))
-                              .Append('\n');
-                        }
-                    }
-
-                    // Events (up to 20 newest)
-                    if (h.Events != null && h.Events.Count > 0)
-                    {
-                        int eStart = Math.Max(0, h.Events.Count - MaxSavedEventsPerHouse);
-                        for (int ei = eStart; ei < h.Events.Count; ei++)
-                        {
-                            DynastyEventRecord ev = h.Events[ei];
-                            if (ev == null) continue;
-                            sb.Append("E|").Append(h.HouseId)
-                              .Append('|').Append(ev.Year)
-                              .Append('|').Append(Esc(ev.Kind))
-                              .Append('|').Append(Esc(ev.SummaryZh))
-                              .Append('|').Append(ev.RelatedRealmId)
-                              .Append('\n');
-                        }
-                    }
+                    cd.set(KeyDynastyMapStats, sb.ToString());
                 }
-
-                cd.set(KeyDynastyMapStats, sb.ToString());
             }
             catch (Exception ex)
             {
@@ -2570,6 +2572,18 @@ namespace CK3TabletopMod
         [HarmonyPatch(typeof(ClanManager), "newClan", new Type[] { typeof(Actor), typeof(bool) })]
         public static class Patch_ClanManager_NewClan
         {
+            // Vanilla reserves an id and increments both clan counters before
+            // reading the founder's species, realm and tile. During handoff a
+            // leader can be visible one check before these links are bound.
+            // Leave the founder clanless so the normal leader check can retry.
+            public static bool Prefix(Actor pFounder)
+            {
+                if (!TabletopConfig.Enabled) return true;
+                return pFounder?.data != null && pFounder.asset != null &&
+                    pFounder.kingdom?.data != null && pFounder.subspecies?.data != null &&
+                    pFounder.current_tile != null;
+            }
+
             public static void Postfix(Actor pFounder, Clan __result)
             {
                 if (!TabletopConfig.Enabled || __result == null || pFounder == null || !pFounder.isSapient()) return;
@@ -3111,6 +3125,9 @@ namespace CK3TabletopMod
         {
             if (a == null || a.data == null) return null;
             long targetHouseId = house != null ? house.HouseId : ((a.hasClan() && a.clan != null) ? a.clan.id : -1L);
+            // A load-time record must not turn an empty saved name into
+            // a rolled one. Normal gameplay still names newly created nobles.
+            string label = Config.worldLoading || SmoothLoader.isLoading() ? a.data.name : a.getName();
             DynastyMemberRecord m;
             bool isNew = !MembersByActorId.TryGetValue(a.id, out m) || m == null;
             if (isNew)
@@ -3120,7 +3137,7 @@ namespace CK3TabletopMod
                 {
                     ActorId = a.id,
                     HouseId = targetHouseId,
-                    Name = a.getName() ?? string.Empty,
+                    Name = label ?? string.Empty,
                     ParentActorId = ResolveParentId(a, targetHouseId),
                     IsFemale = a.data.sex == ActorSex.Female,
                     IsDead = false,
@@ -3152,7 +3169,7 @@ namespace CK3TabletopMod
                 if (m.Generation <= 0) m.Generation = ComputeGeneration(m, house);
             }
 
-            m.Name = a.getName() ?? m.Name;
+            if (!string.IsNullOrEmpty(label)) m.Name = label;
             m.IsFemale = a.data.sex == ActorSex.Female;
             m.IsDead = !a.isAlive() || a.isRekt();
             m.FinalAge = Math.Max(m.FinalAge, a.getAge());
@@ -3354,24 +3371,16 @@ namespace CK3TabletopMod
                 spouse = TryFindLiveActor(a.data.lover);
             }
 
-            if (spouse != null && spouse.id != a.id)
-            {
-                m.SpouseActorId = spouse.id;
-                string sn = spouse.getName();
-                if (!string.IsNullOrEmpty(sn)) m.SpouseName = sn;
-            }
-            else if (a.data.lover > 0L && a.data.lover != a.id)
-            {
-                m.SpouseActorId = a.data.lover;
-                if (string.IsNullOrEmpty(m.SpouseName))
-                {
-                    DynastyMemberRecord sRec;
-                    if (MembersByActorId.TryGetValue(a.data.lover, out sRec) && sRec != null && !string.IsNullOrEmpty(sRec.Name))
-                    {
-                        m.SpouseName = sRec.Name;
-                    }
-                }
-            }
+            // Actor.getName can assign a new name while vanilla restores city
+            // leaders. Snapshotting a relation must never name the other person.
+            long id = spouse?.data != null ? spouse.id : a.data.lover;
+            if (id <= 0L || id == a.id) return;
+            string known = spouse?.data?.name;
+            if (string.IsNullOrEmpty(known) && MembersByActorId.TryGetValue(id, out var recorded))
+                known = recorded?.Name;
+            // Only keep a previous spelling when it belongs to this spouse.
+            m.SpouseName = KinNames.ResolveSpouseName(m.SpouseActorId, m.SpouseName, id, known);
+            m.SpouseActorId = id;
         }
 
         private static bool IsActorInHouse(long actorId, long houseId)
@@ -3867,12 +3876,6 @@ namespace CK3TabletopMod
                 v ^= v >> 33;
                 return v;
             }
-        }
-
-        private static string Esc(string s)
-        {
-            if (string.IsNullOrEmpty(s)) return string.Empty;
-            return s.Replace("|", " ").Replace("\n", " ").Replace("\r", " ").Trim();
         }
 
         private static string Unesc(string s)

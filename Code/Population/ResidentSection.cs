@@ -47,23 +47,51 @@ namespace CK3TabletopMod
 
         ResidentSection(int count, bool pooled) { entries = new object[count]; this.pooled = pooled; }
 
-        // Shallow copies are used only for the original serializer on the
-        // main thread. The background task gets a detached string table.
-        internal static MapStats WithHistory(MapStats source, out ResidentSection section)
+        static bool NativeHistory(MapStats source)
         {
-            section=null;
             var data=source?.custom_data;
             var container=data?.custom_data_string;
-            if(container==null || copy==null || source.GetType()!=typeof(MapStats) ||
-                data.GetType()!=typeof(SaveCustomData) || container.GetType()!=typeof(CustomDataContainer<string>) ||
-                container.dict?.GetType()!=typeof(Dictionary<string,string>) ||
-                !ResidentGrid.Unmodified(typeof(CustomDataContainerConverter),nameof(CustomDataContainerConverter.WriteJson)))
-                return null;
-            var rows=ResidentHistoryStrings.Capture(container.dict);
-            if(rows==null)return null;
+            return container!=null && copy!=null && source.GetType()==typeof(MapStats) &&
+                data.GetType()==typeof(SaveCustomData) && container.GetType()==typeof(CustomDataContainer<string>) &&
+                container.dict?.GetType()==typeof(Dictionary<string,string>) &&
+                ResidentGrid.Unmodified(typeof(CustomDataContainerConverter),nameof(CustomDataContainerConverter.WriteJson));
+        }
+
+        internal static bool CanQueue(MapStats source)
+        {
+            if(!NativeHistory(source))return false;
+            var method=typeof(BaseSystemData).GetMethod("set",new[]{typeof(string),typeof(string)});
+            return method!=null && (HarmonyLib.Harmony.GetPatchInfo(method)?.Owners.Count??0)==0 &&
+                ResidentGrid.Unmodified(typeof(CustomDataContainer<string>),"set_Item");
+        }
+
+        // Shallow copies are used only for the original serializer on the
+        // main thread. The writer gets a detached table with immutable values.
+        internal static MapStats WithHistory(MapStats source,out ResidentSection section,
+            ResidentHistoryStrings.Pending pending)
+        {
+            section=null;
+            if(!NativeHistory(source))return null;
+            var data=source.custom_data;
+            var live=data.custom_data_string.dict;
+            object rows;
+            int count;
+            if(pending!=null && pending.Changed)
+            {
+                var table=pending.Merge(source,live);
+                count=table.Count;
+                rows=table;
+            }
+            else
+            {
+                var table=ResidentHistoryStrings.Capture(live);
+                if(table==null)return null;
+                count=table.Count;
+                rows=table;
+            }
             var detached=(MapStats)copy(source);
             detached.custom_data=(SaveCustomData)copy(data);
-            section=new ResidentSection(1,false){history=true, Copied=rows.Count};
+            section=new ResidentSection(1,false){history=true,Copied=count};
             section.entries[0]=rows;
             return detached;
         }
@@ -167,18 +195,23 @@ namespace CK3TabletopMod
         // Read only plain DTOs whose collection operations use the runtime
         // default comparer. Custom code, constructors on the native pool and
         // serializer fallbacks must stay on the owner thread.
-        internal static ActorData WorkerActor(ActorData a)
+        static bool PlainActor(ActorData a)
         {
             if(!actorShape || a==null || a.GetType()!=typeof(ActorData) ||
                 !Known(a) || !Standard(a.inventory) ||
                 !Ordinary(a.custom_data_int) || !Ordinary(a.custom_data_long) ||
                 !Ordinary(a.custom_data_float) || !Ordinary(a.custom_data_bool) ||
-                !Ordinary(a.custom_data_string))return null;
+                !Ordinary(a.custom_data_string))return false;
             if(a.custom_data_flags!=null && a.custom_data_flags.Comparer!=EqualityComparer<string>.Default)
-                return null;
+                return false;
             var bag=a.inventory?.dict;
-            if(bag!=null && (!Standard(bag) || bag.Comparer!=EqualityComparer<string>.Default))return null;
-            return DetachedActor(a,false);
+            if(bag!=null && (!Standard(bag) || bag.Comparer!=EqualityComparer<string>.Default))return false;
+            return true;
+        }
+
+        internal static ActorData WorkerActor(ActorData a)
+        {
+            return PlainActor(a) ? DetachedActor(a,false) : null;
         }
 
         internal static ActorData ActorCopy(ActorData a)
@@ -186,7 +219,7 @@ namespace CK3TabletopMod
             return DetachedActor(a,false);
         }
 
-        static ActorData DetachedActor(ActorData a,bool live)
+        static ActorData DetachedActor(ActorData a,bool live,bool paged=false)
         {
             if(!actorShape || a==null || a.GetType()!=typeof(ActorData) ||
                 !Known(a) || !Standard(a.saved_items) || !Standard(a.saved_traits) ||
@@ -204,6 +237,11 @@ namespace CK3TabletopMod
                 data.custom_data_flags=null;
                 if(a.custom_data_flags!=null)
                     foreach(var flag in a.custom_data_flags) data.addFlag(flag);
+            }
+            else if(paged)
+            {
+                CopyNamesAndFlags(a,data);
+                ActorPage.Clear(data);
             }
             else CopyHistory(a,data);
             if(a.saved_items!=null) data.saved_items=new List<long>(a.saved_items);
@@ -281,11 +319,16 @@ namespace CK3TabletopMod
                 Standard(row.custom_data_string);
         }
 
-        static void CopyHistory(BaseSystemData row, BaseSystemData data)
+        static void CopyNamesAndFlags(BaseSystemData row, BaseSystemData data)
         {
             if (row.past_names!=null) data.past_names=new List<NameEntry>(row.past_names);
             if (row.custom_data_flags!=null)
                 data.custom_data_flags=new HashSet<string>(row.custom_data_flags,row.custom_data_flags.Comparer);
+        }
+
+        static void CopyHistory(BaseSystemData row, BaseSystemData data)
+        {
+            CopyNamesAndFlags(row,data);
             data.custom_data_int=Notes(row.custom_data_int);
             data.custom_data_long=Notes(row.custom_data_long);
             data.custom_data_float=Notes(row.custom_data_float);
@@ -375,6 +418,13 @@ namespace CK3TabletopMod
         internal static ResidentSection Grid(int[][] source)
         {
             if (source == null || source.Length < 32) return null;
+            var page=ResidentTerrain.Copy(source);
+            if(page!=null)
+            {
+                var compact=new ResidentSection(1,false){grid=true};
+                compact.entries[0]=page;
+                return compact;
+            }
             var result = new ResidentSection(source.Length,false) { grid=true };
             for (int i=0; i<source.Length; i++)
                 if (source[i] != null)
@@ -569,13 +619,44 @@ namespace CK3TabletopMod
             if (rows == null) throw new InvalidOperationException("Section already encoded");
             if(history)
             {
-                // Same dictionary type, order and default quoting as the
+                // Same field order and default quoting as the
                 // original CustomDataContainerConverter. No live serializer.
                 using(var writer=new StreamWriter(destination,new UTF8Encoding(false,true),32768,true))
                 using(var json=new JsonTextWriter(writer))
                 {
-                    var codec=new JsonSerializer { DefaultValueHandling=DefaultValueHandling.IgnoreAndPopulate };
-                    codec.Serialize(json,rows[0],typeof(Dictionary<string,string>));
+                    if(rows[0] is Dictionary<string,object> table)
+                    {
+                        // Only byte[] is raw. Standard Base64 contains no JSON
+                        // escapes. Full input chunks end on a three-byte boundary,
+                        // leaving padding only in the last piece of each page.
+                        const int chunk=3072;
+                        char[] scratch=null;
+                        json.WriteStartObject();
+                        foreach(var pair in table)
+                        {
+                            json.WritePropertyName(pair.Key);
+                            if(pair.Value is byte[] block)
+                            {
+                                if(scratch==null)scratch=new char[chunk/3*4];
+                                // Let JSON.NET handle the object state and delimiter.
+                                json.WriteRawValue("");
+                                writer.Write('"');
+                                for(int i=0;i<block.Length;i+=chunk)
+                                {
+                                    int n=Convert.ToBase64CharArray(block,i,Math.Min(chunk,block.Length-i),scratch,0);
+                                    writer.Write(scratch,0,n);
+                                }
+                                writer.Write('"');
+                            }
+                            else json.WriteValue((string)pair.Value);
+                        }
+                        json.WriteEndObject();
+                    }
+                    else
+                    {
+                        var codec=new JsonSerializer { DefaultValueHandling=DefaultValueHandling.IgnoreAndPopulate };
+                        codec.Serialize(json,rows[0],typeof(Dictionary<string,string>));
+                    }
                 }
                 return;
             }
@@ -583,6 +664,11 @@ namespace CK3TabletopMod
             // traversal and a boxed number for every terrain run.
             if(grid)
             {
+                if(rows.Length==1 && rows[0] is ResidentTerrain page)
+                {
+                    page.Write(destination);
+                    return;
+                }
                 using(var writer=new StreamWriter(destination,new UTF8Encoding(false,true),32768,true))
                 using(var json=new JsonTextWriter(writer))
                 {

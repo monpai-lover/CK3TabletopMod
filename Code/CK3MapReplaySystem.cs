@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Text;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -209,24 +208,26 @@ namespace CK3TabletopMod
                 return;
             }
 
-            StringBuilder sb = new StringBuilder(2048);
-            sb.Append(_zw).Append(',').Append(_zh).Append('#');
-            AppendPalette(sb, PolPalette);
-            sb.Append('#');
-            AppendPalette(sb, CultPalette);
-            sb.Append('#');
-
-            for (int i = 0; i < Frames.Count; i++)
+            using (var sb = new ResidentChronicle())
             {
-                ReplayFrame f = Frames[i];
-                if (f == null || f.PoliticalRle == null || f.CultureRle == null) continue;
-                if (i > 0) sb.Append(';');
-                sb.Append(f.Year).Append('|')
-                  .Append(San(f.Headline)).Append('|')
-                  .Append(Convert.ToBase64String(f.PoliticalRle)).Append('|')
-                  .Append(Convert.ToBase64String(f.CultureRle));
+                sb.Append(_zw).Append(',').Append(_zh).Append('#');
+                AppendPalette(sb, PolPalette);
+                sb.Append('#');
+                AppendPalette(sb, CultPalette);
+                sb.Append('#');
+
+                for (int i = 0; i < Frames.Count; i++)
+                {
+                    ReplayFrame f = Frames[i];
+                    if (f == null || f.PoliticalRle == null || f.CultureRle == null) continue;
+                    if (i > 0) sb.Append(';');
+                    sb.Append(f.Year).Append('|')
+                      .Replay(f.Headline).Append('|')
+                      .Bytes(f.PoliticalRle).Append('|')
+                      .Bytes(f.CultureRle);
+                }
+                World.world.map_stats.custom_data.set(KeyReplayRle, sb.ToString());
             }
-            World.world.map_stats.custom_data.set(KeyReplayRle, sb.ToString());
         }
 
         /// <summary>Captures a single lightweight RLE frame of current Political &amp; Culture zone maps.</summary>
@@ -634,14 +635,14 @@ namespace CK3TabletopMod
             }
         }
 
-        private static void AppendPalette(StringBuilder sb, List<ReplayPaletteEntry> pal)
+        private static void AppendPalette(ResidentChronicle sb, List<ReplayPaletteEntry> pal)
         {
             for (int i = 1; i < pal.Count; i++)
             {
                 ReplayPaletteEntry e = pal[i];
                 if (i > 1) sb.Append(';');
                 string hex = ColorUtility.ToHtmlStringRGB(e.Color);
-                sb.Append(e.OrigId).Append('|').Append(San(e.Name)).Append('|').Append(hex);
+                sb.Append(e.OrigId).Append('|').Replay(e.Name).Append('|').Append(hex);
             }
         }
 
@@ -664,11 +665,6 @@ namespace CK3TabletopMod
             }
         }
 
-        private static string San(string s)
-        {
-            if (string.IsNullOrEmpty(s)) return string.Empty;
-            return s.Replace("#", " ").Replace(";", " ").Replace("|", " ").Trim();
-        }
     }
 
     /// <summary>

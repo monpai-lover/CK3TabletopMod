@@ -267,7 +267,7 @@ namespace CK3TabletopMod
             {
                 if(pActor?.army==null)return;
                 var task=pActor.ai?.task?.id;
-                if(task==Follow)pActor.beh_tile_target=Destination(pActor);
+                if(task==Follow)pActor.beh_tile_target=CK3BattleTactics.March(pActor,Destination(pActor));
                 else if(task==Walk)pActor.beh_tile_target=Guard(pActor);
             }
         }

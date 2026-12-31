@@ -5,11 +5,27 @@ namespace CK3TabletopMod
         // Limit combining to consecutive plain deaths with identical origins
         // within one tile hit. A detailed death or a callback first observes
         // all earlier changes. There is nothing pending when the hit returns.
+        internal struct LossPlace
+        {
+            internal bool Ready;
+            internal long City,Realm;
+            internal string CityName,FaithName,CultureName,Ethnicity,Nation,Banner;
+        }
+
         internal struct BlastLosses
         {
             Town town;
             Identity origin;
             int count;
+            internal LossPlace Place;
+
+            // May share labels only within the current consecutive run.
+            // Flush ends that run even if the next two IDs are identical.
+            internal bool SamePlace(Town home,Identity who,long city)
+            {
+                return count>0 && home==town && who==origin && Place.Ready &&
+                    Place.City==city && Place.Realm==home.Realm;
+            }
 
             internal void Include(Town home,Identity who)
             {

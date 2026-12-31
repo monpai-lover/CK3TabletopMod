@@ -17,6 +17,34 @@ namespace CK3TabletopMod
             for(int i=n+1;i<key.Length;i++)if(key[i]<'0' || key[i]>'9')return false;
             return true;
         }
+        // The six values below are full world histories. Native autosave
+        // rotation reads the menu twice, but loads the world from SavedMap.
+        // Match only our exact keys. Keep other mods, counters and versions.
+        static bool WorldOnly(string key)
+        {
+            switch(key)
+            {
+                case "ck3_dynasty_v1":
+                case "ck3_replay_rle":
+                case "ck3_dejure_titles":
+                case "ck3_dejure_zones":
+                case "ck3_chronicle_v2":
+                case "ck3_wanguo_meta_v1":
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        internal static void Copy(Dictionary<string,string> source, Dictionary<string,string> menu, bool snapshot)
+        {
+            foreach(var pair in source)
+            {
+                if(IsPage(pair.Key) || (snapshot && WorldOnly(pair.Key))) continue;
+                menu[pair.Key]=pair.Value;
+            }
+        }
+
         internal static bool IsPage(string key)
         {
             return Page(key,"ck3_countries_1") || Page(key,"ck3_spelling_1") || Page(key,"ck3_lives_2") || Page(key,"ck3_events_2") || Page(key,"ck3_pedigree_1");
@@ -138,12 +166,75 @@ namespace CK3TabletopMod
 
     internal sealed class KinCountries : LifePages<KinCountry>
     {
+        // Most death records have one country entry in the same order.
+        // Reuse the immutable life address for those runs. Departures, repeated
+        // IDs, holes and out-of-order data still have their own latest index.
+        // The on-disk formats stay independent, even after a damaged page.
+        struct Run
+        {
+            internal int Start,End,Offset;
+        }
+        readonly List<Run> runs=new List<Run>();
+        readonly KinArchive lives;
         readonly KinIndex latest=new KinIndex();
-        internal KinCountries():base("ck3_countries_1",0x314e5443,true){}
+        internal KinCountries(KinArchive source=null):base("ck3_countries_1",0x314e5443,true){lives=source;}
+
+        internal int SharedRows
+        {
+            get {int n=0;foreach(var r in runs)n+=r.End-r.Start+1;return n;}
+        }
+
+        int Find(int life)
+        {
+            if(life==0 || runs.Count==0 || life>runs[runs.Count-1].End)return 0;
+            int low=0,high=runs.Count-1;
+            while(low<=high)
+            {
+                int mid=(low+high)>>1;
+                var r=runs[mid];
+                if(life<r.Start)high=mid-1;
+                else if(life>r.End)low=mid+1;
+                else return life+r.Offset;
+            }
+            return 0;
+        }
+
+        int Head(long id)
+        {
+            if(id<0)return 0;
+            int head=latest.Get(id);
+            return head!=0 || lives==null ? head : Find(lives.Address(id));
+        }
+
+        bool Share(int life,int address)
+        {
+            int n=runs.Count;
+            if(n>0)
+            {
+                var last=runs[n-1];
+                if(life<=last.End)return false;
+                if(life==last.End+1 && last.Offset==address-life)
+                {
+                    last.End=life;
+                    runs[n-1]=last;
+                    return true;
+                }
+            }
+            // Bound the extra memory even if every other row is an exception.
+            if(n>=32+Count/40)return false;
+            runs.Add(new Run {Start=life, End=life, Offset=address-life});
+            return true;
+        }
         protected override long Owner(in KinCountry row){return row.Id;}
         protected override int Publish(in KinCountry row,int address)
         {
             int previous=latest.Get(row.Id);
+            if(previous==0 && lives!=null)
+            {
+                int life=lives.Address(row.Id);
+                if(life!=0 && !row.Former && Share(life,address))return 0;
+                previous=Find(life);
+            }
             latest.Put(row.Id,address);
             return previous;
         }
@@ -156,12 +247,12 @@ namespace CK3TabletopMod
         }
         internal KinCountry Get(long id)
         {
-            int addr=id<0?0:latest.Get(id);
+            int addr=Head(id);
             return addr>0?Fetch(addr,out _):default;
         }
         internal IEnumerable<KinCountry> Departures(long id)
         {
-            int address=latest.Get(id);
+            int address=Head(id);
             while(address>0)
             {
                 var row=Fetch(address,out int previous);
@@ -175,10 +266,10 @@ namespace CK3TabletopMod
             b.Number(row.Id);
             // Zero was never a valid realm. Unmarked name-only records still read
             // exactly as before. Repeated flags use the page's string pool.
-            if(!string.IsNullOrEmpty(row.Banner)){b.Number(0);b.Word(row.Banner);}
+            if(!string.IsNullOrEmpty(row.Banner)){b.Number(0);b.Field(0,row.Banner);}
             b.Number(row.Former?-row.Realm:row.Realm);
             if(row.Former)b.Number(row.Year);
-            b.Word(row.Name);
+            b.Field(1,row.Name);
         }
         protected override KinCountry Read(KinBytes b)
         {
@@ -263,128 +354,17 @@ namespace CK3TabletopMod
         }
     }
 
-    // No array sized to the highest unit ID. A dense block costs one Int32
-    // per ID. Sparse blocks (including very large imported IDs) start small.
-    internal sealed class KinIndex
-    {
-        const int Bits=9,Size=1<<Bits;
-        // A handful of entries needs no rank table. Medium blocks keep a
-        // presence bit per ID, four offsets for 128-ID groups, then addresses
-        // ordered by ID. Dense blocks have the original direct read path.
-        sealed class Block
-        {
-            const int MaskWords=Size/32,Header=MaskWords+Size/128,Pairs=16;
-            internal int[] Slots=new int[8];
-            internal int Used;
-
-            static int Pop(uint x)
-            {
-                x-=(x>>1)&0x55555555u;
-                x=(x&0x33333333u)+((x>>2)&0x33333333u);
-                return (int)(unchecked(((x+(x>>4))&0x0f0f0f0fu)*0x01010101u)>>24);
-            }
-            static int Offset(int[] data,int word,int bit)
-            {
-                int at=Header+data[MaskWords+(word>>2)];
-                for(int i=word&~3;i<word;i++)at+=Pop((uint)data[i]);
-                return at+Pop((uint)(data[word]&unchecked(bit-1)));
-            }
-            internal int Get(int key)
-            {
-                var data=Slots;
-                if(data.Length==Size)return data[key];
-                if(data.Length<=2*Pairs)
-                {
-                    for(int i=0;i<Used*2;i+=2)if(data[i]==key)return data[i+1];
-                    return 0;
-                }
-                int word=key>>5,bit=1<<(key&31);
-                return (data[word]&bit)==0 ? 0 : data[Offset(data,word,bit)];
-            }
-            internal void Put(int key,int location)
-            {
-                var data=Slots;
-                if(data.Length==Size){data[key]=location;return;}
-                if(data.Length<=2*Pairs)
-                {
-                    for(int i=0;i<Used*2;i+=2)if(data[i]==key){data[i+1]=location;return;}
-                    if(Used<Pairs)
-                    {
-                        if(Used*2==data.Length)Array.Resize(ref Slots,2*data.Length);
-                        Slots[2*Used]=key;
-                        Slots[2*Used+1]=location;
-                        Used++;
-                        return;
-                    }
-                    // Build ranks once. Restoring a sparse block must not
-                    // depend on the order in which death events were saved.
-                    Slots=new int[Header+Pairs*2];
-                    for(int i=0;i<data.Length;i+=2)Slots[data[i]>>5]|=1<<(data[i]&31);
-                    int rank=0;
-                    for(int word=0;word<MaskWords;word++)
-                    {
-                        if((word&3)==0)Slots[MaskWords+(word>>2)]=rank;
-                        rank+=Pop((uint)Slots[word]);
-                    }
-                    for(int i=0;i<data.Length;i+=2)
-                        Slots[Offset(Slots,data[i]>>5,1<<(data[i]&31))]=data[i+1];
-                }
-                Insert(key,location);
-            }
-            void Insert(int key,int location)
-            {
-                int word=key>>5,bit=1<<(key&31);
-                int at=Offset(Slots,word,bit);
-                if((Slots[word]&bit)!=0){Slots[at]=location;return;}
-                if(Used==Size/2)
-                {
-                    var dense=new int[Size];
-                    int from=Header;
-                    for(int k=0;k<Size;k++)
-                        if((Slots[k>>5]&(1<<(k&31)))!=0)dense[k]=Slots[from++];
-                    dense[key]=location;
-                    Slots=dense;
-                    return;
-                }
-                if(Header+Used==Slots.Length)Array.Resize(ref Slots,Header+Used*2);
-                if(at<Header+Used)Array.Copy(Slots,at,Slots,at+1,Header+Used-at);
-                Slots[at]=location;
-                Slots[word]|=bit;
-                for(int group=MaskWords+(word>>2)+1;group<Header;group++)Slots[group]++;
-                Used++;
-            }
-        }
-        readonly Dictionary<long,Block> blocks=new Dictionary<long,Block>();
-        long last=-1;
-        Block recent;
-        internal int Get(long id)
-        {
-            if(id<0)return 0;
-            long n=id>>Bits;
-            if(n==last)return recent.Get((int)id&(Size-1));
-            if(!blocks.TryGetValue(n,out var block))return 0;
-            last=n;recent=block;
-            return block.Get((int)id&(Size-1));
-        }
-        internal void Put(long id,int location)
-        {
-            long n=id>>Bits;
-            if(n!=last)
-            {
-                if(!blocks.TryGetValue(n,out recent))blocks[n]=recent=new Block();
-                last=n;
-            }
-            recent.Put((int)id&(Size-1),location);
-        }
-    }
-
     // A sealed page is reused by both the journal and the save snapshot.
     // Keep plain V2 blocks when smaller. Repeated runs use a bounded backward
     // distance within this page only, never a dependency on a different page.
     internal sealed class KinFold
     {
         const int Header=9;
-        readonly ushort[] offsets=new ushort[4096];
+        // Each slot holds the exact four bytes, a nonzero page stamp,
+        // and the one-based position (32 + 16 + 16 bits). Offsets only
+        // refer to this page. Clear before reusing any stamp.
+        readonly ulong[] offsets=new ulong[4096];
+        uint epoch;
         byte[] scratch;
         static uint Checksum(byte[] b,int n,int first)
         {
@@ -398,35 +378,66 @@ namespace CK3TabletopMod
         }
         internal string Pack(byte[] b,int n)
         {
-            if(n<192 || n>65535)return Convert.ToBase64String(b,0,n);
+            byte[] src=Encode(b,n,out int size);
+            return Convert.ToBase64String(src,0,size);
+        }
+
+        // Keep one independently owned byte sequence for a sealed page.
+        // No buffer rented by the encoder escapes to the snapshot thread.
+        internal byte[] Seal(byte[] b,int n)
+        {
+            byte[] src=Encode(b,n,out int size);
+            var page=new byte[size];
+            Buffer.BlockCopy(src,0,page,0,size);
+            return page;
+        }
+        byte[] Encode(byte[] b,int n,out int size)
+        {
+            size=n;
+            if(n<192 || n>65535)return b;
             if(scratch==null || scratch.Length<n)scratch=new byte[Math.Max(8192,n)];
-            Array.Clear(offsets,0,offsets.Length);
-            int i=0,from=0,at=Header;
-            while(i<=n-4)
+            epoch=unchecked(epoch+65536u);
+            if(epoch==0)
             {
-                uint key=Word(b,i);
+                Array.Clear(offsets,0,offsets.Length);
+                epoch=65536u;
+            }
+            int i=0,from=0,at=Header;
+            uint key=Word(b,0);
+            while(true)
+            {
                 int bucket=(int)(unchecked(key*2654435761u)>>20);
-                int previous=offsets[bucket]-1;
-                offsets[bucket]=(ushort)(i+1);
-                if(previous<0 || Word(b,previous)!=key){i++;continue;}
+                ulong hit=offsets[bucket],tag=((ulong)key<<32)|epoch;
+                offsets[bucket]=tag|(uint)(i+1);
+                if((hit & ~65535UL)!=tag)
+                {
+                    if(++i>n-4)break;
+                    // Little-endian window advances by a single byte.
+                    key=(key>>8)|((uint)b[i+3]<<24);
+                    continue;
+                }
+                int previous=unchecked((ushort)hit)-1;
                 int len=4;
                 int max=Math.Min(131,n-i);
                 while(len<max && b[i+len]==b[previous+len])len++;
-                if(!CopyLiterals(b,from,i,ref at,n) || at+3>=n)return Convert.ToBase64String(b,0,n);
+                if(!CopyLiterals(b,from,i,ref at,n) || at+3>=n)return b;
                 int distance=i-previous;
                 scratch[at++]=(byte)(128+len-4);
                 scratch[at++]=(byte)distance;
                 scratch[at++]=(byte)(distance>>8);
                 i+=len;
                 from=i;
+                if(i>n-4)break;
+                key=Word(b,i);
             }
-            if(!CopyLiterals(b,from,n,ref at,n) || at>=n-n/12)return Convert.ToBase64String(b,0,n);
+            if(!CopyLiterals(b,from,n,ref at,n) || at>=n-n/12)return b;
             // The integer signature of a raw V2 page never starts with zero.
             scratch[0]=0;scratch[1]=75;scratch[2]=3;
             scratch[3]=(byte)n;scratch[4]=(byte)(n>>8);
             uint sum=Checksum(scratch,at,Header);
             for(int j=0;j<4;j++)scratch[5+j]=(byte)(sum>>(8*j));
-            return Convert.ToBase64String(scratch,0,at);
+            size=at;
+            return scratch;
         }
         bool CopyLiterals(byte[] b,int first,int stop,ref int at,int capacity)
         {
@@ -443,12 +454,33 @@ namespace CK3TabletopMod
         }
         internal static byte[] Restore(string text)
         {
-            var src=Convert.FromBase64String(text);
-            if(src.Length==0 || src[0]!=0)return src;
+            // Queried rows are cached, so their buffers must be independent.
+            byte[] own=null;
+            return LoadPage(text,ref own,out _);
+        }
+
+        // During bulk restore we only keep validated offsets and the encoded
+        // string. Reuse one bounded expansion buffer across compressed pages.
+        // The current payload length, never its capacity, bounds every read.
+        internal static byte[] LoadPage(string text,ref byte[] scratch,out int length)
+        {
+            return Expand(Convert.FromBase64String(text),ref scratch,out length);
+        }
+        internal static byte[] Decode(byte[] src)
+        {
+            byte[] own=null;
+            return Expand(src,ref own,out _);
+        }
+        static byte[] Expand(byte[] src,ref byte[] scratch,out int length)
+        {
+            length=src.Length;
+            if(length==0 || src[0]!=0)return src;
             if(src.Length<=Header || src[1]!=75 || src[2]!=3)throw new InvalidDataException();
             int n=src[3]|src[4]<<8;
             if(n<=src.Length || n<192 || Word(src,5)!=Checksum(src,src.Length,Header))throw new InvalidDataException();
-            var output=new byte[n];
+            if(scratch==null || scratch.Length<n)scratch=new byte[n];
+            var output=scratch;
+            length=n;
             int pos=0,at=Header;
             while(at<src.Length)
             {
@@ -483,12 +515,22 @@ namespace CK3TabletopMod
         static readonly Encoding Utf8=new UTF8Encoding(false,true);
         static readonly Encoding Output=new UTF8Encoding(false,false);
         readonly Dictionary<string,int> words=new Dictionary<string,int>(StringComparer.Ordinal);
+        // A flag or a town name is often the very same string on consecutive
+        // rows. Keep the literal address, never a reference to the writer's
+        // last back-reference. A miss still uses the page-wide ordinal pool.
+        struct Literal
+        {
+            internal string Value;
+            internal int Address;
+        }
+        Literal[] recent;
         internal byte[] Bytes;
         internal int At,Limit;
         internal bool Checking;
         internal void Begin(int signature)
         {
             words.Clear();At=0;
+            if(recent!=null)Array.Clear(recent,0,recent.Length);
             if(Bytes==null)Bytes=new byte[16384];
             Number(signature);At+=5;
         }
@@ -497,22 +539,39 @@ namespace CK3TabletopMod
             Bytes=data;At=offset;Limit=length;Checking=check;
         }
         KinFold packer;
-        internal string Finish(int rows)
+        void Header(int rows)
         {
             // Signature occupies five bytes. Check both count and byte
             // length so a valid prefix of the records is not a valid page.
             Bytes[5]=(byte)rows;
             for(int i=0;i<4;i++)Bytes[6+i]=(byte)(At>>(8*i));
             if(packer==null)packer=new KinFold();
+        }
+        internal string Finish(int rows)
+        {
+            Header(rows);
             return packer.Pack(Bytes,At);
+        }
+        internal byte[] Seal(int rows)
+        {
+            Header(rows);
+            return packer.Seal(Bytes,At);
         }
         void Space(int n)
         {
             if(Bytes.Length-At<n)Array.Resize(ref Bytes,Math.Max(Bytes.Length*2,checked(At+n)));
         }
+        // Most fields are sentinels or small numbers. Keep the signed
+        // one-byte case in the caller without a second capacity check.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         internal void Number(long value)
         {
             ulong bits=unchecked((ulong)((value<<1)^(value>>63)));
+            if(bits<128 && At<Bytes.Length){Bytes[At++]=(byte)bits;return;}
+            LongNumber(bits);
+        }
+        void LongNumber(ulong bits)
+        {
             if(At+10>Bytes.Length)Space(10);
             while(bits>=128){Bytes[At++]=(byte)(bits|128);bits>>=7;}
             Bytes[At++]=(byte)bits;
@@ -536,6 +595,22 @@ namespace CK3TabletopMod
             if(n<int.MinValue || n>int.MaxValue)throw new InvalidDataException();
             return (int)n;
         }
+        internal void Field(int column,string value)
+        {
+            if(string.IsNullOrEmpty(value)){Number(0);return;}
+            if(recent==null)recent=new Literal[7];
+            ref var last=ref recent[column];
+            if(last.Value==value){Number(-last.Address);return;}
+            if(words.TryGetValue(value,out int offset))Number(-offset);
+            else
+            {
+                offset=At;
+                words.Add(value,offset);
+                Word(value,false);
+            }
+            last.Value=value;
+            last.Address=offset;
+        }
         internal void Word(string value,bool pool=true)
         {
             if(string.IsNullOrEmpty(value)){Number(0);return;}
@@ -544,12 +619,29 @@ namespace CK3TabletopMod
                 if(words.TryGetValue(value,out int literal)){Number(-literal);return;}
                 words.Add(value,At);
             }
+            // For 21 or fewer UTF-16 units the encoder emits at most 63
+            // bytes, including its replacement fallback. Reserve one byte
+            // for the length and let the real UTF-8 encoder count as it writes.
+            if(value.Length<=21 && Bytes.Length-At>=64)
+            {
+                int count=Output.GetBytes(value,0,value.Length,Bytes,At+1);
+                Bytes[At]=(byte)(count<<1);
+                At+=count+1;
+                return;
+            }
             int bytes=Output.GetByteCount(value);
             Number(bytes);Space(bytes);
             At+=Output.GetBytes(value,0,value.Length,Bytes,At);
         }
         internal void Word(char[] chars,int start,int length)
         {
+            if((uint)length<=21 && Bytes.Length-At>=64)
+            {
+                int count=Output.GetBytes(chars,start,length,Bytes,At+1);
+                Bytes[At]=(byte)(count<<1);
+                At+=count+1;
+                return;
+            }
             int bytes=Output.GetByteCount(chars,start,length);
             Number(bytes);Space(bytes);
             At+=Output.GetBytes(chars,start,length,Bytes,At);
@@ -576,19 +668,46 @@ namespace CK3TabletopMod
         }
     }
 
-    // IDs use 1-based row addresses. A sealed page is immutable Base64, the
-    // same object later handed to MapStats and to the frozen save. Retain a
-    // small working set of decoded pages only while inspecting individuals.
+    // IDs use 1-based row addresses. Each sealed page owns immutable
+    // bytes or an existing save string. Decode only a small working set
+    // when reading individual records.
     internal abstract class LifePages<T> where T:struct
     {
         protected const int Size=128;
         const int MaxPages=1048576;
         sealed class Page
         {
-            internal readonly int[] At=new int[Size];
+            // Only positions within this page. Rare custom names and very
+            // long notes can exceed 64 KiB. Promote that page alone, including
+            // a partially filled tail. The serialized offsets remain unchanged.
+            internal ushort[] At=new ushort[Size];
+            int[] wide;
+            internal void Place(int row,int position)
+            {
+                if(wide==null)
+                {
+                    if(position<=ushort.MaxValue){At[row]=(ushort)position;return;}
+                    wide=new int[Size];
+                    for(int i=0;i<row;i++)wide[i]=At[i];
+                    At=null;
+                }
+                wide[row]=position;
+            }
+            internal int Offset(int row){return wide==null?At[row]:wide[row];}
             internal int[] Previous;
             internal int First,Rows;
             internal string Text;
+            internal byte[] Block;
+            internal string SavedKey;
+            internal string AsText()
+            {
+                if(Text==null && Block!=null)
+                {
+                    Text=Convert.ToBase64String(Block);
+                    Block=null;
+                }
+                return Text;
+            }
         }
         readonly string key;
         readonly int signature;
@@ -623,12 +742,12 @@ namespace CK3TabletopMod
             if(id<0 || Exists(id) || pages.Count>=MaxPages)return false;
             int start=current.At;
             Write(current,in row);
-            tail.At[used]=start;
+            tail.Place(used,start);
             Index(tail,used,pages.Count,id,in row);
             used++;
             if(used==Size || current.At>=1048576)
             {
-                tail.Text=current.Finish(used);
+                tail.Block=current.Seal(used);
                 pages.Add(tail);
                 tail=new Page();used=0;
                 current.Begin(signature);
@@ -673,25 +792,46 @@ namespace CK3TabletopMod
             int n=(address-1)/Size,slot=(address-1)%Size;
             var page=n==pages.Count?tail:pages[n];
             previous=page.Previous==null?0:page.Previous[slot];
-            if(n==pages.Count)reader.Open(current.Bytes,page.At[slot],current.At);
+            if(n==pages.Count)reader.Open(current.Bytes,page.Offset(slot),current.At);
             else
             {
                 int index=n&(cache.Length-1);
                 if(tags[index]!=page)
                 {
-                    cache[index]=KinFold.Restore(page.Text);
+                    cache[index]=page.Block==null?KinFold.Restore(page.Text):KinFold.Decode(page.Block);
                     tags[index]=page;
                 }
                 var bytes=cache[index];
-                reader.Open(bytes,page.At[slot],bytes.Length);
+                reader.Open(bytes,page.Offset(slot),bytes.Length);
             }
             return Read(reader);
         }
+        // Automatic snapshots take immutable references. Do not advance the
+        // live dictionary's watermark here. A second capture, an interrupted
+        // save or a manual export must still see the same unflushed pages.
+        internal void Snapshot(Action<string,object> put)
+        {
+            if(!dirty)return;
+            for(int i=flushed;i<pages.Count;i++)
+            {
+                var p=pages[i];
+                if(p.SavedKey==null)p.SavedKey=PageKey(key,i);
+                put(p.SavedKey,(object)p.Block??p.Text);
+            }
+            if(used>0)put(PageKey(key,pages.Count),current.Seal(used));
+            put(key,(pages.Count+(used>0?1:0)).ToString(CultureInfo.InvariantCulture));
+        }
+
         internal void Save(Action<string,string> put)
         {
             SealOther(put);
             if(!dirty)return;
-            for(int i=flushed;i<pages.Count;i++)put(PageKey(key,i),pages[i].Text);
+            for(int i=flushed;i<pages.Count;i++)
+            {
+                var p=pages[i];
+                put(p.SavedKey??PageKey(key,i),p.AsText());
+                p.SavedKey=null;
+            }
             if(used>0)put(PageKey(key,pages.Count),current.Finish(used));
             put(key,(pages.Count+(used>0?1:0)).ToString(CultureInfo.InvariantCulture));
             flushed=pages.Count;
@@ -708,6 +848,7 @@ namespace CK3TabletopMod
                 else
                 {
                     var test=new T[Size];
+                    byte[] scratch=null;
                     var ids=new HashSet<long>();
                     for(int i=0;i<n;i++)
                     {
@@ -717,17 +858,17 @@ namespace CK3TabletopMod
                         {
                             page.Text=get(PageKey(key,i));
                             if(string.IsNullOrEmpty(page.Text)||page.Text.Length>16777216)throw new InvalidDataException();
-                            var bytes=KinFold.Restore(page.Text);
-                            reader.Open(bytes,0,bytes.Length,true);
-                            if(reader.Int()!=signature || reader.At!=5 || bytes.Length<=10 ||
-                                bytes[5]==0 || bytes[5]>Size || (bytes[6]|bytes[7]<<8|bytes[8]<<16|bytes[9]<<24)!=bytes.Length)
+                            var bytes=KinFold.LoadPage(page.Text,ref scratch,out int length);
+                            reader.Open(bytes,0,length,true);
+                            if(reader.Int()!=signature || reader.At!=5 || length<=10 ||
+                                bytes[5]==0 || bytes[5]>Size || (bytes[6]|bytes[7]<<8|bytes[8]<<16|bytes[9]<<24)!=length)
                                 throw new InvalidDataException();
                             reader.At=10;
                             ids.Clear();
-                            while(reader.At<bytes.Length)
+                            while(reader.At<length)
                             {
                                 if(count>=Size)throw new InvalidDataException();
-                                page.At[count]=reader.At;
+                                page.Place(count,reader.At);
                                 var row=Read(reader);
                                 long id=Owner(in row);
                                 if(id<0 || (!linked && (Exists(id) || !ids.Add(id))))throw new InvalidDataException();
@@ -745,6 +886,7 @@ namespace CK3TabletopMod
                     }
                 }
             }
+            reader.Open(null,0,0);
             flushed=pages.Count;
             LoadOther(get);
         }
@@ -764,6 +906,7 @@ namespace CK3TabletopMod
             return 0;
         }
         internal bool Add(in KinNote row){return Append(in row);}
+        internal int Address(long id){return index.Get(id);}
         internal bool Contains(long id){return Exists(id);}
         internal bool TryGet(long id,out KinNote record)
         {
@@ -780,8 +923,8 @@ namespace CK3TabletopMod
             b.Number(p.Occupation);b.Number(p.Cause);b.Number(p.Generation);b.Number(p.Custom?1:0);
             if(p.NameChars==null)b.Word(p.Name,false);
             else b.Word(p.NameChars,p.Start,p.Length);
-            b.Word(p.Ethnicity);b.Word(p.HouseName);b.Word(p.Asset);
-            b.Word(p.CityName);b.Word(p.CultureName);b.Word(p.FaithName);b.Word(p.Job);
+            b.Field(0,p.Ethnicity);b.Field(1,p.HouseName);b.Field(2,p.Asset);
+            b.Field(3,p.CityName);b.Field(4,p.CultureName);b.Field(5,p.FaithName);b.Field(6,p.Job);
         }
         protected override KinNote Read(KinBytes b)
         {

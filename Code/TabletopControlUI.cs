@@ -519,6 +519,11 @@ namespace CK3TabletopMod
             GUILayout.Label("CK3 近景3D地形 · 纸质古图 · 曲面国名", _titleLabelStyle);
             GUILayout.Space(3f);
 
+            GUILayout.Label("战场编队", _smallMutedStyle);
+            TabletopConfig.BattleTactics = GUILayout.Toggle(TabletopConfig.BattleTactics, " 军团自动编队 · 近战展开与远程掩护");
+            if (TabletopConfig.BattleTactics)
+                TabletopConfig.BattlePennants = GUILayout.Toggle(TabletopConfig.BattlePennants, " 阵形小旗 · 近景标示军团当前动作");
+            GUILayout.Space(3f);
             GUILayout.Label("近景地形风格", _smallMutedStyle);
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("CK3 3D 立体地形",
@@ -582,7 +587,7 @@ namespace CK3TabletopMod
                     TabletopConfig.EnableCK3Ships = ships3D;
                 }
 
-                bool war3D = GUILayout.Toggle(TabletopConfig.EnableCK3Warfare3D, " CK3 3D 军团战旗 / 攻城器械 / 战火硝烟");
+                bool war3D = GUILayout.Toggle(TabletopConfig.EnableCK3Warfare3D, " CK3 战旗 / 攻城 / 占领线 / 战火硝烟");
                 if (war3D != TabletopConfig.EnableCK3Warfare3D)
                 {
                     TabletopConfig.EnableCK3Warfare3D = war3D;

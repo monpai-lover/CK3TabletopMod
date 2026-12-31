@@ -515,6 +515,18 @@ namespace CK3TabletopMod
                 group.Refresh();
             }
             if (group.Species == null) return true;
+            // A fed adult with no age or family check may consume the
+            // entire tick without touching a food bag or changing hunger.
+            // At zero, equality, or a transition use the full rules below.
+            if(meal && !annual && (body.FastFlags&5)==0 && group.Capacity>0 && group.Species.needs_food)
+            {
+                int pending=body.Nutrition-group.Metabolism;
+                if(pending>0 && pending>group.HungryAt)
+                {
+                    body.Nutrition=pending;
+                    return true;
+                }
+            }
             if ((body.FastFlags & 4) != 0 || annual)
             {
                 long upper = ((long)settlementMonth - body.BirthMonth + 1)/12 + body.ExtraYears;
@@ -572,7 +584,59 @@ namespace CK3TabletopMod
             // longer copies tens of KiB of unrelated identities on save.
             internal const int Size = 32;
             Compact[][] pages = System.Array.Empty<Compact[]>();
-            ReadLease[] shared = System.Array.Empty<ReadLease>();
+            // An ordinary save leases 8,192 rows at once. Only one owner
+            // and a bit for each 32-person page are needed per 1,024 rows.
+            // Nested or unaligned readers can fall back to individual leases.
+            struct Readers
+            {
+                ReadLease single;
+                uint active;
+                ReadLease[] split;
+
+                [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+                internal ReadLease At(int page)
+                {
+                    if((active & (1U<<(page&31)))==0)return null;
+                    return split==null ? single : split[page&31];
+                }
+
+                [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+                internal void Drop(int page)
+                {
+                    active&=~(1U<<(page&31));
+                    if(split!=null)split[page&31]=null;
+                }
+
+                internal void Attach(ReadLease next,int first,int length,Compact[][] copy,int at)
+                {
+                    uint mask=(uint.MaxValue>>(32-length))<<first;
+                    if(active==0)split=null;
+                    if(split==null)
+                    {
+                        if(active==0 || single.Closed || single==next)
+                        {
+                            if(single!=next)active=0;
+                            single=next;
+                            active|=mask;
+                            return;
+                        }
+                        // An earlier reader must keep its original page.
+                        // A second reader of that page takes its own copy.
+                        split=new ReadLease[32];
+                        for(int i=0;i<32;i++)if((active&(1U<<i))!=0)split[i]=single;
+                        single=null;
+                    }
+                    for(int i=0;i<length;i++)
+                    {
+                        var old=split[first+i];
+                        if(old!=null && old!=next && !old.Closed)
+                            copy[at+i]=(Compact[])copy[at+i].Clone();
+                        else split[first+i]=next;
+                    }
+                    active|=mask;
+                }
+            }
+            Readers[] shared = System.Array.Empty<Readers>();
             // Rows eligible for direct writing. Any general-purpose edit
             // invalidates its bit until a complete record is set again.
             uint[] plain=System.Array.Empty<uint>();
@@ -653,7 +717,7 @@ namespace CK3TabletopMod
             internal void Reset()
             {
                 pages=System.Array.Empty<Compact[]>();
-                shared=System.Array.Empty<ReadLease>();
+                shared=System.Array.Empty<Readers>();
                 plain=System.Array.Empty<uint>();
                 MayHaveNotes=false;
                 OpenPages=0;
@@ -666,7 +730,7 @@ namespace CK3TabletopMod
                 {
                     int capacity=System.Math.Max(n,pages.Length*2);
                     System.Array.Resize(ref pages,capacity);
-                    System.Array.Resize(ref shared,capacity);
+                    System.Array.Resize(ref shared,(capacity+31)/32);
                     System.Array.Resize(ref plain,capacity);
                 }
                 while (OpenPages<n)
@@ -708,13 +772,14 @@ namespace CK3TabletopMod
                 while (OpenPages>keep)
                 {
                     int p=--OpenPages;
-                    if(AvailablePages<spare.Length && (shared[p]==null || shared[p].Closed))
+                    var reader=shared[p>>5].At(p);
+                    if(AvailablePages<spare.Length && (reader==null || reader.Closed))
                     {
                         var retired=pages[p];
                         System.Array.Clear(retired,0,retired.Length);
                         spare[AvailablePages++]=retired;
                     }
-                    shared[p]=null;
+                    shared[p>>5].Drop(p);
                     pages[p]=null;
                     plain[p]=0;
                     DroppedPages++;
@@ -747,7 +812,7 @@ namespace CK3TabletopMod
             internal ref Compact Touch(int i)
             {
                 int page = i/Size;
-                var lease = shared[page];
+                var lease = shared[page>>5].At(page);
                 if (lease!=null)
                 {
                     if (!lease.Closed)
@@ -770,7 +835,7 @@ namespace CK3TabletopMod
                         Defer(lease,prior);
                         Copies++;
                     }
-                    shared[page]=null;
+                    shared[page>>5].Drop(page);
                 }
                 return ref pages[page][i%Size];
             }
@@ -782,17 +847,14 @@ namespace CK3TabletopMod
                 if (offset<0 || offset%Size!=0 || count<0 || offset/Size>OpenPages-n)
                     throw new System.ArgumentOutOfRangeException(nameof(offset));
                 var result = new Compact[n][];
-                for (int slot=0; slot<n; slot++)
+                int start=offset/Size;
+                System.Array.Copy(pages,start,result,0,n);
+                for(int slot=0;slot<n;)
                 {
-                    int i=slot+offset/Size;
-                    // Nested callers must never shorten an earlier lease.
-                    if (shared[i]!=null && !shared[i].Closed && shared[i]!=lease)
-                    {
-                        result[slot]=(Compact[])pages[i].Clone();
-                        continue;
-                    }
-                    shared[i]=lease;
-                    result[slot]=pages[i];
+                    int page=start+slot;
+                    int countHere=System.Math.Min(32-(page&31),n-slot);
+                    shared[page>>5].Attach(lease,page&31,countHere,result,slot);
+                    slot+=countHere;
                 }
                 return result;
             }

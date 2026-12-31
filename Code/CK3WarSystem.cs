@@ -175,6 +175,9 @@ namespace CK3TabletopMod
         public static void FlushToMapStats()
         {
             if (World.world == null || World.world.map_stats == null) return;
+            // A paused map can be saved before the first warfare frame or
+            // simulation tick. Preserve the original occupation and treaties.
+            EnsureLoaded();
             if (World.world.map_stats.custom_data == null) World.world.map_stats.custom_data = new SaveCustomData();
 
             if (Occupations.Count == 0)
@@ -246,7 +249,6 @@ namespace CK3TabletopMod
             if (Occupations.Remove(c.id))
             {
                 OccupationVersion++;
-                RefreshPaperHighlight();
             }
         }
 
@@ -436,7 +438,6 @@ namespace CK3TabletopMod
                 ThirdPartyTicks = 0f
             };
             OccupationVersion++;
-            RefreshPaperHighlight();
 
             // Immediately retarget friendly armies away from this now-occupied city so they advance cleanly!
             RetargetArmiesAwayFromOccupiedCity(city, capturer);
@@ -562,7 +563,6 @@ namespace CK3TabletopMod
                         rec.ThirdPartyId = -1L;
                         rec.ThirdPartyTicks = 0f;
                         OccupationVersion++;
-                        RefreshPaperHighlight();
                         RetargetArmiesAwayFromOccupiedCity(city, bestThird);
                         CK3WarScoreBreakdown tws = ComputeWarscore(thirdWar);
                         if (tws.Total >= 100) SettleWar(thirdWar, WarWinner.Attackers);
@@ -1045,7 +1045,6 @@ namespace CK3TabletopMod
             for (int i = 0; i < warOccs.Count; i++) Occupations.Remove(warOccs[i].CityId);
             OccupationVersion++;
             FlushToMapStats();
-            RefreshPaperHighlight();
             CK3TributarySystem.BumpHierarchyVersion();
             CK3InstitutionSystem.NotifyExternalStateChanged();
 
@@ -1455,7 +1454,6 @@ namespace CK3TabletopMod
             {
                 for (int i = 0; i < rm.Count; i++) Occupations.Remove(rm[i]);
                 OccupationVersion++;
-                RefreshPaperHighlight();
             }
         }
 
@@ -1486,7 +1484,6 @@ namespace CK3TabletopMod
                 {
                     for (int i = 0; i < stale.Count; i++) Occupations.Remove(stale[i]);
                     OccupationVersion++;
-                    RefreshPaperHighlight();
                 }
             }
 
@@ -1641,12 +1638,14 @@ namespace CK3TabletopMod
             }
         }
 
-        private static void RefreshPaperHighlight()
+        // Reading a live record must not remove it or update simulation state.
+        // The renderer validates its owner and war before painting it.
+        internal static CityOccupationRecord OccupationForDisplay(long cityId)
         {
-            if (PaperMapRenderer.Instance != null)
-            {
-                PaperMapRenderer.Instance.UpdateHighlightTexture();
-            }
+            if (!TabletopConfig.EnableInstitutions || !CK3InstitutionSystem.Ready) return null;
+            EnsureLoaded();
+            Occupations.TryGetValue(cityId,out var record);
+            return record;
         }
     }
 }
