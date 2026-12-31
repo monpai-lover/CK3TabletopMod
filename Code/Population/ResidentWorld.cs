@@ -274,7 +274,7 @@ namespace CK3TabletopMod
             if (list == null || list.Count < Threshold || !TabletopConfig.Current.PopulationLod ||
                 CK3NativeEngine.IsActive || Registered != 0) return;
             var w = World.world;
-            long low=long.MaxValue,high=long.MinValue;
+            long low=long.MaxValue,high=long.MinValue,relations=0;
             var sizes = new Dictionary<long, int>();
             int total = 0, homeless = 0;
             foreach (var a in list)
@@ -282,6 +282,9 @@ namespace CK3TabletopMod
                 if (a == null) return;
                 low=Math.Min(low,a.id);
                 high=Math.Max(high,a.id);
+                // An absent partner can be cleared below. Retain that ID
+                // without enlarging the dense range of living residents.
+                relations=KinPersonIds.Relatives(relations,a.parent_id_1,a.parent_id_2,a.lover);
                 if (a.cityID >= 0 && a.civ_kingdom_id >= 0)
                 {
                     Change(sizes, a.cityID, 1);
@@ -301,7 +304,7 @@ namespace CK3TabletopMod
             var ids=new ResidentLoadIds(list.Count,low,high);
             foreach (var a in list) if(!ids.Add(a.id))return;
 
-            CK3KinRegister.Reserve(high);
+            CK3KinRegister.Reserve(KinPersonIds.Include(relations,high));
             var keep = new HashSet<long>();
             var quota = new Dictionary<long, int>();
             var royals = new HashSet<long>();

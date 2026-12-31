@@ -364,8 +364,66 @@ namespace ArchiveTests
                 System.Reflection.BindingFlags.NonPublic)!=null,"Missing separate long integer path");
         }
 
+        static void CheckReferenceIds()
+        {
+            // A missing death page must never let a new baby inherit an
+            // existing relative's numeric ID. Do not manufacture their data.
+            var store=new Dictionary<string,string>();
+            void Put(string k,string v){store[k]=v;}
+            string Get(string k){return store.TryGetValue(k,out var v)?v:null;}
+            var past=new KinArchive();
+            var note=new KinNote{Id=61,A=5001,B=5021,Mate=5007,Clan=67003,Family=70001,Town=64000,
+                Culture=77002,Faith=99001,Household=77001,Name="顾远"};
+            Check(past.Add(in note),"Lost test person");
+            past.Save(Put);
+            var read=new KinArchive();
+            read.Load(Get,null);
+            Check(read.High==5021 && read.Count==1 && !read.Contains(5021),"Missing parent's ID became reusable");
+            Check(read.TryGet(61,out var unchanged) && unchanged.A==5001 && unchanged.B==5021 && unchanged.Mate==5007 &&
+                unchanged.Name==note.Name && unchanged.Clan==note.Clan,"Reference repair rewrote a person");
+            note.Id=62;note.B=-1;note.Mate=5177;
+            Check(read.Add(in note) && read.High==5177,"Unrecorded spouse's ID became reusable");
+            note.Id=63;note.A=5401;note.Mate=long.MaxValue;
+            Check(read.Add(in note) && read.High==5401,"Invalid spouse masked valid parent");
+            read.Save(Put);
+            var more=new KinArchive();
+            more.Load(Get,null);
+            Check(more.High==5401 && more.Count==3,"High reference lost on manual round trip");
+            var lost=new KinArchive();
+            lost.Load(k=>k=="ck3_lives_2_0" ? "invalid" : Get(k),null);
+            Check(lost.Damaged==1 && lost.High==5401 && lost.Count==2 && !lost.Contains(61),
+                "Corrupt page damaged a later reference");
+            var letters=new KinSpellings();
+            letters.Add(new KinSpelling{Id=6271,Given="宁",Shi="顾",Original="顾宁"});
+            letters.Save(Put);
+            var recovered=new KinSpellings();
+            recovered.Load(Get);
+            Check(recovered.High==6271 && recovered.Get(6271).Given=="宁","Spelling-only identity was lost");
+            var events=new LifeJournal();
+            long last=0;
+            foreach(LifeKind kind in Enum.GetValues(typeof(LifeKind)))
+            {
+                bool person=kind==LifeKind.Line || kind==LifeKind.Married || kind==LifeKind.Widowed || kind==LifeKind.Separated;
+                var e=new LifeEvent{Id=61,Kind=kind,Related=person ? 7800L+(long)kind : 700000L+(long)kind,Year=10};
+                Check(events.Add(in e),"Lost relation event");
+                if(person)last=e.Related;
+                Check(events.High==last,"Wrong identity domain in "+kind);
+            }
+            events.Add(new LifeEvent{Id=99,Kind=LifeKind.Line,Related=-2});
+            events.Add(new LifeEvent{Id=102,Kind=LifeKind.Widowed,Related=long.MaxValue-1});
+            events.Add(new LifeEvent{Id=long.MaxValue,Kind=LifeKind.Travel,Related=778999});
+            var packet=new Dictionary<string,object>();
+            events.Snapshot((k,v)=>packet[k]=v);
+            var image=Materialize(packet);
+            var after=new LifeJournal();
+            after.Load(k=>image.TryGetValue(k,out var v)?v:null);
+            Check(after.Count==events.Count && after.High==last && after.Damaged==0,"Lost references in snapshot");
+            Check(after.Add(new LifeEvent{Id=8150,Kind=LifeKind.Office,Related=900000}) && after.High==8150,"Owner ignored");
+            Console.WriteLine("PASS referenced parents, partner, surname and marriage IDs, damaged page and saved snapshots");
+        }
         public static string Check()
         {
+            CheckReferenceIds();
             LiteralBytes();
             FieldEquivalence();
             CheckSnapshot();

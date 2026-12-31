@@ -125,6 +125,7 @@ namespace CK3TabletopMod
             string Read(string k){stats.custom_data.get(k,out string v,null);return v;}
             past.Load(Read,Link);
             spellings.Load(Read);
+            Reserve(spellings.High);
             countries.Load(Read);
             Reserve(countries.High);
             journal.Load(Read);
@@ -140,13 +141,16 @@ namespace CK3TabletopMod
         {
             if(CK3NativeEngine.IsActive || World.world?.units==null)return;
             EnsureArchive();
+            long high=0;
             foreach(var actor in World.world.units.dict.Values)
             {
                 var data=actor?.data;
                 if(data==null)continue;
-                Reserve(data.id);
+                high=KinPersonIds.Include(high,data.id);
+                high=KinPersonIds.Relatives(high,data.parent_id_1,data.parent_id_2,data.lover);
                 Link(data.id,data.parent_id_1,data.parent_id_2);
             }
+            Reserve(high);
         }
 
         internal static void Save()

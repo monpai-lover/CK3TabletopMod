@@ -6,6 +6,21 @@ using System.Text;
 
 namespace CK3TabletopMod
 {
+    // Native and legacy saves can omit dead people but still name their
+    // numeric IDs in relationships. Only look at unit fields, never a
+    // family, realm, location, job, culture or synthetic surname source.
+    internal static class KinPersonIds
+    {
+        internal static long Include(long high,long person)
+        {
+            return person>high && person<long.MaxValue-1 ? person : high;
+        }
+        internal static long Relatives(long high,long a,long b,long mate)
+        {
+            return Include(Include(Include(high,a),b),mate);
+        }
+    }
+
     internal static class LifePreview
     {
         static bool Page(string key,string prefix)
@@ -722,6 +737,7 @@ namespace CK3TabletopMod
         internal int Count {get;private set;}
         internal int Damaged {get;private set;}
         internal long High {get;private set;}
+        protected void IncludePerson(long id){High=KinPersonIds.Include(High,id);}
         protected LifePages(string k,int magic,bool histories)
         {
             key=k;signature=magic;linked=histories;
@@ -765,7 +781,7 @@ namespace CK3TabletopMod
                 if(page.Previous==null)page.Previous=new int[Size];
                 page.Previous[slot]=previous;
             }
-            if(id>High)High=id;
+            IncludePerson(id);
             Count++;
         }
         // Binary search by validated row count. Missing pages are skipped
@@ -902,6 +918,8 @@ namespace CK3TabletopMod
         protected override int Publish(in KinNote row,int address)
         {
             index.Put(row.Id,address);
+            // Publish runs only after the entire page has validated.
+            IncludePerson(row.A);IncludePerson(row.B);IncludePerson(row.Mate);
             link?.Invoke(row.Id,row.A,row.B);
             return 0;
         }
@@ -1022,6 +1040,8 @@ namespace CK3TabletopMod
         {
             int old=head.Get(row.Id);
             head.Put(row.Id,address);
+            if(row.Kind==LifeKind.Line || row.Kind==LifeKind.Married ||
+               row.Kind==LifeKind.Widowed || row.Kind==LifeKind.Separated)IncludePerson(row.Related);
             if(row.Kind==LifeKind.Line)names.Put(row.Id,address);
             if(row.Kind==LifeKind.Trade)trades.Put(row.Id,address);
             // Indexed by year, not by the location of the event. Reads when

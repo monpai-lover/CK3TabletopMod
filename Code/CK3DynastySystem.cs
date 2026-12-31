@@ -618,6 +618,7 @@ namespace CK3TabletopMod
 
             try
             {
+                long personHigh = 0;
                 string[] lines = raw.Split('\n');
                 for (int i = 0; i < lines.Length; i++)
                 {
@@ -661,6 +662,7 @@ namespace CK3TabletopMod
                             CurrentRealmId = ParseLong(p[19], -1L),
                             CurrentRealmName = Unesc(p[20])
                         };
+                        personHigh = KinPersonIds.Include(KinPersonIds.Include(personHigh, h.FounderActorId), h.HeadActorId);
                         HousesById[hid] = h;
                         if (!string.IsNullOrEmpty(h.Name)) UsedHouseNames.Add(h.Name);
                     }
@@ -696,6 +698,7 @@ namespace CK3TabletopMod
                             SpouseActorId = p.Length >= 25 ? ParseLong(p[23], -1L) : -1L,
                             SpouseName = p.Length >= 25 ? Unesc(p[24]) : string.Empty
                         };
+                        personHigh = KinPersonIds.Relatives(personHigh, aid, m.ParentActorId, m.SpouseActorId);
                         MembersByActorId[aid] = m;
                         DynastyHouseRecord h;
                         if (hid > 0L && HousesById.TryGetValue(hid, out h))
@@ -753,6 +756,7 @@ namespace CK3TabletopMod
                         }
                     }
                 }
+                if (!CK3NativeEngine.IsActive) CK3KinRegister.Reserve(personHigh);
                 foreach (KeyValuePair<long, DynastyHouseRecord> kv in HousesById)
                 {
                     RecomputeHouseGenerations(kv.Value);
