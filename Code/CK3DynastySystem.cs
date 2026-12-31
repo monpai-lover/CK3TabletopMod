@@ -1101,15 +1101,6 @@ namespace CK3TabletopMod
                     return saved;
                 }
 
-                int pending;
-                if (PendingCultureStyleBySeed.TryGetValue(culture.id, out pending) && pending >= 0 && pending < StyleCount)
-                {
-                    PendingCultureStyleBySeed.Remove(culture.id);
-                    culture.data.set(KeyCultureStyle, pending);
-                    CultureStyleCache[culture.id] = pending;
-                    return pending;
-                }
-
                 int assigned = ChooseStyleForCulture(culture, fallbackKingdom);
                 culture.data.set(KeyCultureStyle, assigned);
                 CultureStyleCache[culture.id] = assigned;
@@ -1128,9 +1119,11 @@ namespace CK3TabletopMod
                     int savedArch;
                     fallbackKingdom.data.get("ck3_arch_style", out savedArch, -1);
                     if (savedArch >= 0 && savedArch < CK3InstitutionSystem.ArchStyleCount)
-                        return ArchStyleToNamingStyle(savedArch);
+                        return CK3CultureBinding.ForFounder(fallbackKingdom.data.original_actor_asset,
+                            ArchStyleToNamingStyle(savedArch), Hash64(fallbackKingdom.id, 137L));
                 }
-                return (int)(Hash64(fallbackKingdom.id, 137L) % (ulong)StyleCount);
+                return CK3CultureBinding.ForFounder(fallbackKingdom.data?.original_actor_asset,
+                    -1, Hash64(fallbackKingdom.id, 137L));
             }
             return StyleHuaxia;
         }
@@ -1152,6 +1145,11 @@ namespace CK3TabletopMod
         }
 
         public static int PickBalancedStyleForNewCulture(Actor actor, long seed)
+        {
+            return PickBalancedStyleForNewCulture(actor, seed, actor?.asset?.id);
+        }
+
+        private static int PickBalancedStyleForNewCulture(Actor actor, long seed, string species)
         {
             int[] counts = new int[StyleCount];
             if (World.world != null && World.world.cultures != null && World.world.cultures.list != null)
@@ -1177,16 +1175,16 @@ namespace CK3TabletopMod
             int minCount = int.MaxValue;
             for (int s = 0; s < StyleCount; s++)
             {
-                if (counts[s] < minCount) minCount = counts[s];
+                if (CK3CultureBinding.Allows(species, s) && counts[s] < minCount) minCount = counts[s];
             }
 
             List<int> candidates = new List<int>(StyleCount);
             for (int s = 0; s < StyleCount; s++)
             {
-                if (counts[s] == minCount) candidates.Add(s);
+                if (counts[s] == minCount && CK3CultureBinding.Allows(species, s)) candidates.Add(s);
             }
             if (candidates.Count == 1) return candidates[0];
-            if (candidates.Count == 0) return (int)(Hash64(seed, 311L) % (ulong)StyleCount);
+            if (candidates.Count == 0) return CK3CultureBinding.ForFounder(species, -1, Hash64(seed, 311L));
 
             // Gentle biome & longitude tie-break ONLY among equally-underrepresented candidates
             if (actor != null && actor.current_tile != null && World.world != null)
@@ -1404,7 +1402,7 @@ namespace CK3TabletopMod
         public static string GenerateCulturalCityName(int style, long seed, HashSet<string> used, bool isCoastal = false, bool isMountain = false, bool isDesert = false, bool isForest = false, string speciesId = "human")
         {
             int s = Mathf.Clamp(style, 0, StyleCount - 1);
-            bool nonHuman = !string.IsNullOrEmpty(speciesId) && !string.Equals(speciesId, "human", StringComparison.OrdinalIgnoreCase);
+            bool nonHuman = !string.IsNullOrEmpty(speciesId) && !CK3CultureBinding.HumanLine(speciesId);
             if (nonHuman || (Hash64(seed, 503L) % 100UL) < 65UL)
             {
                 string libCity = CK3WordLibraryLoader.PickCityName(s, speciesId, seed, used);
@@ -2363,25 +2361,24 @@ namespace CK3TabletopMod
                 {
                     long seed = pSeed != 0L ? pSeed : (pActor.id * 31L + (long)pType * 997L + Environment.TickCount);
                     string speciesId = (pActor.asset != null && !string.IsNullOrEmpty(pActor.asset.id)) ? pActor.asset.id : "human";
-                    bool nonHuman = !string.Equals(speciesId, "human", StringComparison.OrdinalIgnoreCase);
+                    bool nonHuman = !CK3CultureBinding.HumanLine(speciesId);
 
                     if (pType == MetaType.Culture)
                     {
-                        // CRITICAL: If the culture founder ALREADY has a Clan, Language, or Kingdom style
-                        // (e.g. an Indian Clan/Language already spawned before createCulture), inherit THAT exact style
-                        // so Clan + Culture + Ethnicity + Language + Script stay 100% unified!
-                        int cStyle = -1;
-                        if (pActor.hasClan() && pActor.clan != null)
+                        // An inherited style can only seed a new culture within
+                        // the founder's group. A mixed kingdom is not a species.
+                        int cStyle = BookmarkStyle(pActor.kingdom, speciesId);
+                        if (cStyle < 0 && pActor.hasClan() && pActor.clan != null)
                         {
                             DynastyHouseRecord existingH;
-                            if (HousesById.TryGetValue(pActor.clan.id, out existingH) && existingH != null && existingH.NamingStyle >= 0 && existingH.NamingStyle < StyleCount)
+                            if (HousesById.TryGetValue(pActor.clan.id, out existingH) && existingH != null && CK3CultureBinding.Allows(speciesId, existingH.NamingStyle))
                                 cStyle = existingH.NamingStyle;
                         }
                         if (cStyle < 0)
                         {
                             Language aLang = pActor.language ?? (pActor.city != null ? pActor.city.getLanguage() : null) ?? (pActor.kingdom != null ? pActor.kingdom.getLanguage() : null);
                             int langSt;
-                            if (CK3WanguoMetaSystem.TryGetExistingLanguageStyle(aLang, out langSt))
+                            if (CK3WanguoMetaSystem.TryGetExistingLanguageStyle(aLang, out langSt) && CK3CultureBinding.Allows(speciesId, langSt))
                                 cStyle = langSt;
                         }
                         if (cStyle < 0 && pActor.kingdom != null && !pActor.kingdom.isRekt())
@@ -2390,14 +2387,17 @@ namespace CK3TabletopMod
                             if (ki != null && ki.ArchStyle >= 0 && ki.ArchStyle < CK3InstitutionSystem.ArchStyleCount)
                                 cStyle = ArchStyleToNamingStyle(ki.ArchStyle);
                         }
-                        if (cStyle < 0)
+                        if (!CK3CultureBinding.Allows(speciesId, cStyle))
                         {
                             cStyle = PickBalancedStyleForNewCulture(pActor, seed);
                         }
                         if (PendingCultureStyleBySeed.Count > 256) PendingCultureStyleBySeed.Clear();
                         if (PendingCultureStyleByActor.Count > 256) PendingCultureStyleByActor.Clear();
-                        PendingCultureStyleBySeed[seed] = cStyle;
-                        if (pSeed != 0L) PendingCultureStyleBySeed[pSeed] = cStyle;
+                        // Actor.generateName adds life_dna to the culture ID.
+                        // Use the ID consumed by the postfix, so a completed
+                        // culture is not counted again as a pending assignment.
+                        if (World.world?.map_stats != null)
+                            PendingCultureStyleBySeed[unchecked(pSeed - World.world.map_stats.life_dna)] = cStyle;
                         PendingCultureStyleByActor[pActor.id] = cStyle;
 
                         string cn = null;
@@ -2540,12 +2540,9 @@ namespace CK3TabletopMod
                         PendingCultureStyleBySeed.Remove(__instance.id);
                         hasPending = true;
                     }
-                    else if (PendingCultureStyleByActor.TryGetValue(pActor.id, out pendingStyle))
-                    {
-                        PendingCultureStyleByActor.Remove(pActor.id);
-                        hasPending = true;
-                    }
-                    if (hasPending && pendingStyle >= 0 && pendingStyle < StyleCount && __instance.data != null)
+                    else hasPending = PendingCultureStyleByActor.TryGetValue(pActor.id, out pendingStyle);
+                    PendingCultureStyleByActor.Remove(pActor.id);
+                    if (hasPending && CK3CultureBinding.Allows(pActor.asset?.id, pendingStyle) && __instance.data != null)
                     {
                         __instance.data.set(KeyCultureStyle, pendingStyle);
                         CultureStyleCache[__instance.id] = pendingStyle;
@@ -3573,7 +3570,7 @@ namespace CK3TabletopMod
         // Cultural Naming & Style Assignment Helpers
         // =====================================================================
 
-        private static int ArchStyleToNamingStyle(int archStyle)
+        internal static int ArchStyleToNamingStyle(int archStyle)
         {
             switch (archStyle)
             {
@@ -3592,6 +3589,7 @@ namespace CK3TabletopMod
         private static int ResolveActorNamingStyle(Actor pActor, long seed)
         {
             if (pActor == null) return (int)(Hash64(seed, 277L) % (ulong)StyleCount);
+            string species = pActor.asset?.id;
             Culture effCult = pActor.culture
                 ?? (pActor.city != null ? pActor.city.getCulture() : null)
                 ?? (pActor.kingdom != null ? pActor.kingdom.getCulture() : null);
@@ -3599,23 +3597,42 @@ namespace CK3TabletopMod
                 return GetOrAssignCultureNamingStyle(effCult, pActor.kingdom);
 
             int pending;
-            if (PendingCultureStyleByActor.TryGetValue(pActor.id, out pending) && pending >= 0 && pending < StyleCount)
+            if (PendingCultureStyleByActor.TryGetValue(pActor.id, out pending) && CK3CultureBinding.Allows(species, pending))
                 return pending;
+            int preferred = BookmarkStyle(pActor.kingdom, species);
+            if (preferred < 0 && pActor.kingdom != null && !pActor.kingdom.isRekt() && pActor.kingdom.isCiv())
+                preferred = GetOrAssignCultureNamingStyle(null, pActor.kingdom);
+            return CK3CultureBinding.ForFounder(species, preferred, Hash64(pActor.id, 281L));
+        }
 
-            if (pActor.kingdom != null && !pActor.kingdom.isRekt())
-                return GetOrAssignCultureNamingStyle(null, pActor.kingdom);
+        internal const string BookmarkStyleKey = "ck3_bookmark_founding_style";
 
-            return (int)(Hash64(pActor.id ^ seed, 281L) % (ulong)StyleCount);
+        // The first king's name is recorded by Kingdom.setKing before the
+        // historical kingdom or its culture is available to the name generator.
+        internal static void NameBookmarkFounder(Actor founder, int style)
+        {
+            if (founder?.data == null || founder.data.custom_name || !string.IsNullOrEmpty(founder.data.name) ||
+                !CK3CultureBinding.Allows(founder.asset.id, style)) return;
+            PendingCultureStyleByActor[founder.id] = style;
+            try { founder.getName(); }
+            finally { PendingCultureStyleByActor.Remove(founder.id); }
+        }
+
+        private static int BookmarkStyle(Kingdom realm, string species)
+        {
+            if (realm?.data == null || realm.getCulture() != null) return -1;
+            realm.data.get(BookmarkStyleKey, out int style, -1);
+            return CK3CultureBinding.Allows(species, style) ? style : -1;
         }
 
         private static int ChooseStyleForCulture(Culture culture, Kingdom fallbackKingdom)
         {
-            // 1. Honor pending style chosen during NameGenerator.generateName(MetaType.Culture)
-            int pending;
-            if (PendingCultureStyleBySeed.TryGetValue(culture.id, out pending) && pending >= 0 && pending < StyleCount)
+            string species = culture.data.creator_species_id;
+            if (string.IsNullOrEmpty(species)) species = culture.data.original_actor_asset;
+            if (PendingCultureStyleBySeed.TryGetValue(culture.id, out int pending))
             {
                 PendingCultureStyleBySeed.Remove(culture.id);
-                return pending;
+                if (CK3CultureBinding.Allows(species, pending)) return pending;
             }
 
             // 2. Honor kingdom arch style ONLY if manually locked by the player
@@ -3628,16 +3645,17 @@ namespace CK3TabletopMod
                 {
                     int arch;
                     k.data.get("ck3_arch_style", out arch, -1);
-                    if (arch >= 0 && arch < CK3InstitutionSystem.ArchStyleCount)
+                    if (arch >= 0 && arch < CK3InstitutionSystem.ArchStyleCount &&
+                        CK3CultureBinding.Allows(species, ArchStyleToNamingStyle(arch)))
                         return ArchStyleToNamingStyle(arch);
                 }
             }
 
-            // 3. Strictly balanced 8-way allocation across living cultures (no Huaxia default bias)
+            // Existing saved styles are retained. Only allocate a fresh style for unassigned cultures.
             Actor sampleActor = null;
             if (culture.units != null && culture.units.Count > 0) sampleActor = culture.units[0];
             else if (k != null && k.hasKing()) sampleActor = k.king;
-            return PickBalancedStyleForNewCulture(sampleActor, culture.id);
+            return PickBalancedStyleForNewCulture(sampleActor, culture.id, species);
         }
 
         private static Kingdom FindKingdomForCulture(Culture culture)
@@ -3711,7 +3729,7 @@ namespace CK3TabletopMod
                 }
             }
 
-            bool nonHuman = !string.IsNullOrEmpty(speciesId) && !string.Equals(speciesId, "human", StringComparison.OrdinalIgnoreCase);
+            bool nonHuman = !string.IsNullOrEmpty(speciesId) && !CK3CultureBinding.HumanLine(speciesId);
             if (nonHuman || (Hash64(seed, 701L) % 100UL) < 65UL)
             {
                 for (int attempt = 0; attempt < 12; attempt++)
@@ -3757,7 +3775,7 @@ namespace CK3TabletopMod
         {
             int s = Mathf.Clamp(style, 0, StyleCount - 1);
             bool female = (sex == ActorSex.Female);
-            bool nonHuman = !string.IsNullOrEmpty(speciesId) && !string.Equals(speciesId, "human", StringComparison.OrdinalIgnoreCase);
+            bool nonHuman = !string.IsNullOrEmpty(speciesId) && !CK3CultureBinding.HumanLine(speciesId);
             string given = null;
             if (nonHuman || (Hash64(seed, 733L) % 100UL) < 70UL)
             {

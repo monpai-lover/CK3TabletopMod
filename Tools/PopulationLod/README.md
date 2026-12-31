@@ -50,7 +50,7 @@ pwsh -NoProfile -File .\Tools\PopulationLod\preflight.ps1
 
 1. 用 PowerShell 7 和 Python 3.9+。在一个新目录（下称 `$lab`）下准备 `game`、`runs`、`backup\CK3TabletopMod`。从本机正版游戏复制可独立运行的目录到 `game`，包括 NML。保留一份未改动的 CK3 模组作为 `backup\CK3TabletopMod`，在游戏副本的 `Mods\CK3TabletopMod` 中也放一份完整模组（包括资源）。关闭其他模组。不要使用链接或硬链接，也不要把正式目录当测试目录。
 2. **只改副本**的 `game\worldbox_Data\app.info`，第一行是 `mkarpenko`，第二行是 `CK3Bench`。存档目录对应 `%USERPROFILE%\AppData\LocalLow\mkarpenko\CK3Bench\saves`。脚本会检查产品名、路径、槽位、重名和游戏进程。探针仅在 `CK3Bench` 的独立存档路径生效。启动器创建非输入桌面并保留 D3D11 渲染窗口，退出后不切换用户桌面。
-3. 从有城市的存档**副本**生成测试地图。以下命令都从本工具目录运行。将示例中的路径换成本机路径。输出目录必须是新的。在不依赖其他模组的原版世界上省略 `--normalize-xia`。它仅用于兼容测试样本中的 Xia 人种和 ji、ge 武器，同时将测试图的 aw_normal_war 映射到 normal。替换只发生在新地图里。
+3. 从有城市的存档**副本**生成测试地图。以下命令都从本工具目录运行。将示例中的路径换成本机路径。输出目录必须是新的。默认保留夏人，测试文化绑定时请省略 `--normalize-xia`。只有复测不支持夏人的老版本时才使用该参数。它将测试图中的 Xia 物种和命名模板映射到 human，同时替换 ji、ge 武器和 aw_normal_war 战争类型，保留人物姓名及历史名称。
 4. 将生成的 `map.wbox` 放在隔离区域的新 `save1` 目录。切换测试另需 `save2`，其中有 1 至 2,999 名城市居民。不要把玩家存档、游戏副本或反编译文件提交到版本库。
 
 ```powershell

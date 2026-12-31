@@ -278,6 +278,7 @@ try {
     Test-ResidentCode Siege ResidentSiegeMask '' SiegeTest.CheckSiege
     Test-ResidentCode Pacing ResidentTimer 'using System.Runtime.InteropServices;' PacingTests
     if (!$SkipWriter) {
+        & "$PSScriptRoot\TestXia.ps1" -ModDll $ModDll
         if (!$Publicized) {
             $Publicized=Join-Path (Split-Path -Parent $Managed) 'StreamingAssets\mods\NML\Assembly-CSharp-Publicized.dll'
         }

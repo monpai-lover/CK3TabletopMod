@@ -106,6 +106,13 @@ if ($Test -eq 1) {
     }
     Copy-Item -LiteralPath $validation -Destination "$target\Code\Validation.cs"
 }
+$resources=Join-Path $target 'GameResources'
+if (Test-Path -LiteralPath $resources) {
+    Move-Item -LiteralPath $resources -Destination "$out\previous-GameResources"
+}
+if (Test-Path -LiteralPath "$mod\GameResources") {
+    Copy-Item -LiteralPath "$mod\GameResources" -Destination $target -Recurse
+}
 foreach ($file in @('default_config.json','Locales','mod.json')) {
     Copy-Item -LiteralPath "$mod\$file" -Destination $target -Recurse -Force
 }
@@ -113,7 +120,9 @@ foreach ($file in @('default_config.json','Locales','mod.json')) {
 # so the product manifest is directly comparable to an installed mod.
 $code=[ordered]@{}
 $instrumentation=[ordered]@{}
-foreach ($part in @('Code','Locales','default_config.json','mod.json')) {
+$parts=@('Code','Locales','default_config.json','mod.json')
+if (Test-Path -LiteralPath $resources) { $parts+='GameResources' }
+foreach ($part in $parts) {
     $entries=Get-ChildItem -LiteralPath (Join-Path $target $part) -Recurse -File | Sort-Object FullName
     foreach ($item in $entries) {
         $key=$item.FullName.Substring($target.Length+1)

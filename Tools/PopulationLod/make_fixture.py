@@ -21,12 +21,21 @@ def build(source, dest, population, normalize, paired=False, varied=False, kin=F
     if dest.resolve() == source.resolve() or (dest / 'map.wbox').exists():
         raise SystemExit('Choose a new output directory')
     original = zlib.decompress((source/'map.wbox').read_bytes()).decode('utf-8-sig')
-    if normalize:
-        # The original test world used an optional race and two polearm types
-        # outside CK3TT. Map those references to available vanilla assets.
-        original = original.replace('Xia', 'human')
     data = json.loads(original)
     if normalize:
+        # Only for baseline builds without Xia. Do not edit personal names,
+        # historical labels, player text or opaque mod data in the fixture.
+        for records in data.values():
+            if not isinstance(records, list):
+                continue
+            for record in records:
+                if not isinstance(record, dict):
+                    continue
+                for key in ('asset_id', 'species_id', 'creator_species_id', 'original_actor_asset'):
+                    if record.get(key) == 'Xia':
+                        record[key] = 'human'
+                if record.get('name_template_set') == 'Xia_default_set':
+                    record['name_template_set'] = 'human_default_set'
         # The second map also depends on an optional war definition. Retain
         # every war ID and participant in the isolated copy.
         for war in data.get('wars', []):
@@ -240,7 +249,8 @@ if __name__ == '__main__':
     parser.add_argument('source', type=Path)
     parser.add_argument('destination', type=Path)
     parser.add_argument('--population', type=int, default=105000)
-    parser.add_argument('--normalize-xia', action='store_true')
+    parser.add_argument('--normalize-xia', action='store_true',
+                        help='Legacy benchmarks only: substitute human for Xia and map AW3 polearms and war type')
     parser.add_argument('--paired', action='store_true',
                         help='Include reciprocal adult partner links in added townspeople')
     parser.add_argument('--varied', action='store_true',

@@ -24,6 +24,7 @@ namespace CK3TabletopMod
             LogInfo("Loading CK3 3D Antique Tabletop Mod from: " + ModFolderPath);
 
             TabletopConfig.Initialize(ModFolderPath);
+            XiaSpecies.Register();
             CK3Cavalry.RegisterStud();
             ApplyHarmonyPatches();
 
@@ -36,6 +37,7 @@ namespace CK3TabletopMod
             host.AddComponent<ResidentPacing>();
             host.AddComponent<MapModeBridge>();
             host.AddComponent<CK3StudPowers>();
+            if (XiaSpecies.OwnArt) host.AddComponent<CK3XiaPower>();
             host.AddComponent<CK3EraAtmosphereController>();
             host.AddComponent<CK3InstitutionRuntime>();
             host.AddComponent<CK3InstitutionPanelUI>();

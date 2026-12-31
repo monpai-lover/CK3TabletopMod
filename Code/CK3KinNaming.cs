@@ -163,7 +163,11 @@ namespace CK3TabletopMod
         {
             if(!TabletopConfig.Enabled || baby==null || baby.custom_name || !string.IsNullOrEmpty(baby.name))return;
             var w=World.world;
-            int style=GetOrAssignCultureNamingStyle(w.cultures?.get(baby.culture),w.kingdoms?.get(baby.civ_kingdom_id));
+            var culture=w.cultures?.get(baby.culture);
+            var kingdom=w.kingdoms?.get(baby.civ_kingdom_id);
+            int style=GetOrAssignCultureNamingStyle(culture,kingdom);
+            if(culture==null && kingdom?.getCulture()==null)
+                style=CK3CultureBinding.ForFounder(baby.asset_id,style,Hash64(baby.id,281L));
             long seed=unchecked(w.map_stats.life_dna+baby.id*543);
             baby.name=NameFor(baby,baby.clan,style,baby.sex,seed,false,baby.asset_id,true);
         }

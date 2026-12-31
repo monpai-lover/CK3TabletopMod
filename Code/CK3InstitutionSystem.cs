@@ -912,6 +912,20 @@ namespace CK3TabletopMod
             {
                 return CK3DynastySystem.NamingStyleToArchStyle(CK3DynastySystem.GetOrAssignCultureNamingStyle(cult, null));
             }
+            // A newly founded realm may acquire a building style before its
+            // first culture. Keep geographic preferences within the same pool.
+            int preferred = PreferredArchStyle(k, info);
+            string species = k.data?.original_actor_asset;
+            if (!CK3CultureBinding.HumanLine(species)) return preferred;
+            int style = CK3DynastySystem.ArchStyleToNamingStyle(preferred);
+            k.data.get(CK3DynastySystem.BookmarkStyleKey, out int bookmark, -1);
+            if (CK3CultureBinding.Allows(species, bookmark)) style = bookmark;
+            return CK3DynastySystem.NamingStyleToArchStyle(
+                CK3CultureBinding.ForFounder(species, style, HashGovSeed(k.id, 0L)));
+        }
+
+        private static int PreferredArchStyle(Kingdom k, KingdomInstitution info)
+        {
             int gov = info != null ? info.Gov : -1;
             if (gov == GovNomad) return ArchSteppe;
 

@@ -141,6 +141,27 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(*sets)
         self.assertEqual(raw,self.file.read_bytes())
 
+    def test_xia_survives_fixtures_and_legacy_mode_keeps_names(self):
+        for person in self.data['actors_data']:
+            person.update(asset_id='Xia', name='Xia', custom_name=True)
+        self.data['subspecies'][0]['species_id']='Xia'
+        self.data['cultures']=[dict(creator_species_id='Xia', original_actor_asset='Xia',
+                                    name_template_set='Xia_default_set', name='Xia dynasty')]
+        raw=put(self.root,self.data).read_bytes()
+        for legacy,expected in ((False,'Xia'),(True,'human')):
+            target=self.root/expected
+            build(self.root,target,12,legacy)
+            result=json.loads(zlib.decompress((target/'map.wbox').read_bytes()))
+            self.assertEqual({a['asset_id'] for a in result['actors_data']},{expected})
+            self.assertEqual(result['actors_data'][0]['name'],'Xia')
+            self.assertEqual(result['subspecies'][0]['species_id'],expected)
+            culture=result['cultures'][0]
+            self.assertEqual(culture['name'],'Xia dynasty')
+            self.assertEqual(culture['original_actor_asset'],expected)
+            self.assertEqual(culture['creator_species_id'],expected)
+            self.assertEqual(culture['name_template_set'],expected+'_default_set')
+        self.assertEqual(self.file.read_bytes(),raw)
+
     def test_kin_fixtures_preserve_source_and_links(self):
         raw=self.file.read_bytes()
         out=self.root/'kin'

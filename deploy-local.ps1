@@ -31,6 +31,7 @@ foreach ($excludedDir in @('UnityAssetBuilder', 'Tools', 'bin', 'obj')) {
 
 $productionDirectories = @(
     'Code',
+    'GameResources',
     'WordLibraries',
     'ABPackages',
     'Locales',

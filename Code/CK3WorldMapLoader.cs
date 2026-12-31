@@ -689,11 +689,16 @@ namespace CK3TabletopMod
                     WorldTile capTile = FindBuildTile(world, capTx, capTy, 18, requireFreeZone: true);
                     if (capTile == null) continue;
 
-                    Actor founder = world.units.spawnNewUnit("human", capTile, false, false, 6.0f, null, false, true);
+                    int arch = CK3InstitutionSystem.ParseArchStyle(archStr);
+                    int style = arch >= 0 ? CK3DynastySystem.ArchStyleToNamingStyle(arch) : -1;
+                    string species = CK3CultureBinding.ForStyle(style);
+                    Actor founder = world.units.spawnNewUnit(species, capTile, false, false, 6.0f, null, false, true);
                     if (founder == null) continue;
+                    CK3DynastySystem.NameBookmarkFounder(founder, style);
 
                     Kingdom kingdom = world.kingdoms.makeNewCivKingdom(founder, null, false);
                     if (kingdom == null) continue;
+                    if (style >= 0) kingdom.data.set(CK3DynastySystem.BookmarkStyleKey, style);
 
                     City capital = world.cities.buildFirstCivilizationCity(founder);
                     if (capital == null) continue;
@@ -706,7 +711,6 @@ namespace CK3TabletopMod
 
                     // Stamp historical CK3 institution metadata (gov, tier, arch_style, authority)
                     int gov = CK3InstitutionSystem.ParseGovName(govStr);
-                    int arch = CK3InstitutionSystem.ParseArchStyle(archStr);
                     if (kingdom.data != null)
                     {
                         if (gov >= 0) kingdom.data.set("ck3_gov", gov);
@@ -731,8 +735,14 @@ namespace CK3TabletopMod
                         }
                     }
                     capital.setName(capCityName);
+                    // Follow Actor.buildCityAndStartCivilization. The bookmark
+                    // already chose the realm and city names, so let the culture
+                    // use its own name instead of copying the capital's label.
+                    founder.createDefaultCultureAndLanguageAndClan();
+                    kingdom.setUnitMetas(founder);
+                    capital.setUnitMetas(founder);
                     ClaimNeighborZones(world, capital, capTile.zone, radiusZones: 1);
-                    PopulateStarterCity(world, kingdom, capital, capTile, isCapital: true, tier: tier);
+                    PopulateStarterCity(world, kingdom, capital, capTile, species, isCapital: true, tier: tier);
 
                     realmsSpawned++;
                     citiesSpawned++;
@@ -754,9 +764,9 @@ namespace CK3TabletopMod
                             WorldTile cTile = FindBuildTile(world, ctx, cty, 14, requireFreeZone: true);
                             if (cTile == null || cTile.zone == null || cTile.zone.city != null) continue;
 
-                            Actor pioneer = world.units.spawnNewUnit("human", cTile, false, false, 6.0f, null, false, true);
+                            Actor pioneer = world.units.spawnNewUnit(species, cTile, false, false, 6.0f, null, false, true);
                             if (pioneer == null) continue;
-                            pioneer.setKingdom(kingdom);
+                            JoinStarterRealm(pioneer, kingdom);
 
                             City subCity = world.cities.newCity(kingdom, cTile.zone, pioneer);
                             if (subCity == null) continue;
@@ -767,7 +777,7 @@ namespace CK3TabletopMod
                             if (!string.IsNullOrEmpty(subName)) subCity.setName(subName);
 
                             ClaimNeighborZones(world, subCity, cTile.zone, radiusZones: 1);
-                            PopulateStarterCity(world, kingdom, subCity, cTile, isCapital: false, tier: tier);
+                            PopulateStarterCity(world, kingdom, subCity, cTile, species, isCapital: false, tier: tier);
                             citiesSpawned++;
                         }
                     }
@@ -787,7 +797,14 @@ namespace CK3TabletopMod
             }
         }
 
-        private static void PopulateStarterCity(MapBox world, Kingdom k, City city, WorldTile center, bool isCapital, int tier)
+        private static void JoinStarterRealm(Actor unit, Kingdom realm)
+        {
+            unit.setKingdom(realm);
+            if (realm.getCulture() != null) unit.setCulture(realm.getCulture());
+            if (realm.getLanguage() != null) unit.joinLanguage(realm.getLanguage());
+        }
+
+        private static void PopulateStarterCity(MapBox world, Kingdom k, City city, WorldTile center, string species, bool isCapital, int tier)
         {
             if (world == null || k == null || city == null || center == null) return;
 
@@ -817,10 +834,10 @@ namespace CK3TabletopMod
                 int oy = (i / 5) - 1;
                 WorldTile t = FindBuildTile(world, center.x + ox, center.y + oy, 4, requireFreeZone: false);
                 if (t == null) t = center;
-                Actor u = world.units.spawnNewUnit("human", t, false, false, 6.0f, null, false, true);
+                Actor u = world.units.spawnNewUnit(species, t, false, false, 6.0f, null, false, true);
                 if (u != null)
                 {
-                    u.setKingdom(k);
+                    JoinStarterRealm(u, k);
                     u.joinCity(city);
                 }
             }

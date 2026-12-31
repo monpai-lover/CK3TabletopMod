@@ -8,6 +8,6 @@
   "GUID": "CK3_TABLETOP_MOD",
   "UsePublicizedAssembly": true,
   "Dependencies": [],
-  "OptionalDependencies": [],
+  "OptionalDependencies": ["ANCIENTWARFARE3"],
   "IncompatibleWith": []
 }

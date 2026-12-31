@@ -29,6 +29,19 @@
 1. 克隆本仓库至 `<WorldBox>/Mods/CK3TabletopMod/`（注意不要在模组根目录放置预编译 `.dll`，NeoModLoader 会直接编译 `Code/`）。
 2. 从 **[Releases (`v1.1.0`)](https://github.com/monpai-lover/CK3TabletopMod/releases)** 下载 **`ck3_tabletop.bundle`**（156 MB），放入 `<WorldBox>/Mods/CK3TabletopMod/ABPackages/ck3_tabletop.bundle`。
 
+### 夏人与文化
+
+使用当前源码版，按 **Tab** 展开原版工具栏，在生物页选择 **夏人** 或 **人类**。两者使用不同的生物编号。角色创建新文化时，按创始人的种族选择文化，混居与改朝换代不会改变这个选择。
+
+| 生物 | 可创建的文化 |
+|---|---|
+| 夏人 `Xia` | 华夏、东瀛、交南（东南亚） |
+| 人类 `human` | 西欧、拜占庭、大食、天竺、草原 |
+
+867 和 1066 剧本按各政权的建筑风格选用开国者、开拓者和居民。已有存档保留已记录的文化、姓名和家系。其他种族沿用原有规则。
+
+夏人的外观、图标、旗帜和备用词库来自 [Ancient Warfare 3](https://github.com/monpai-lover/AncientWarfare3.0)。独立安装时保留 `GameResources/`，无需另装 AW3。夏人沿用原版人类的基础属性和 CK3 建筑系统。若 AW3 已注册夏人，CK3 会复用同一物种。
+
 ### 军团编队和攻城
 
 按 **F8**，展开 **战场编队**。自动编队与阵形小旗默认开启。近景军牌上的图标和文字显示部队当前动作，右侧是包括队长在内的军团总人数和国名。拉远后会收起阵形细节。

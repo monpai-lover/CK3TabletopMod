@@ -2348,7 +2348,7 @@ namespace CK3TabletopMod
                         return CK3DynastySystem.GetOrAssignCultureNamingStyle(u.culture, u.kingdom);
                 }
             }
-            return (int)(Hash64(r.id, 13L) % (ulong)CK3DynastySystem.StyleCount);
+            return CK3CultureBinding.ForFounder(r.data?.creator_species_id, -1, Hash64(r.id, 13L));
         }
 
         private static int ResolveStyleForLanguage(Language l, out Culture sampleCulture)
@@ -2400,7 +2400,7 @@ namespace CK3TabletopMod
                     }
                 }
             }
-            return (int)(Hash64(l.id, 23L) % (ulong)CK3DynastySystem.StyleCount);
+            return CK3CultureBinding.ForFounder(l.data?.creator_species_id, -1, Hash64(l.id, 23L));
         }
 
         private static void ResolveReligionTypeForStyle(int style, long seed, out string typeKey, out string typeZh, out string descZh, out string headTitle)
