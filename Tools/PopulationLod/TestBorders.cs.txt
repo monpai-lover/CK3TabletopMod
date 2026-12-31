@@ -193,8 +193,65 @@ namespace BorderTests
             Console.WriteLine("PASS {0} live perimeters with direct edits, ownership changes and reordering, {1} without rehash",checks,hits);
         }
 
+        static void CheckStamps()
+        {
+            var stamp=new ResidentBorders.Stamp<City>();
+            var realm=new Kingdom();
+            var owner=new City{kingdom=realm};
+            var u=new City{kingdom=realm};
+            var v=new City{kingdom=realm};
+            var seen=new HashSet<City>{u,v};
+            var expected=new List<City>{u,v};
+            if(!stamp.Same(expected,seen) || !stamp.Matches(seen))
+                throw new Exception("Set stamp was not initialized");
+            seen.Remove(u);
+            seen.Add(owner);
+            if(stamp.Matches(seen) || stamp.Same(expected,seen))
+                throw new Exception("A replacement was hidden by an unchanged size");
+            seen.Clear();
+            seen.Add(v);
+            seen.Add(u);
+            if(stamp.Same(expected,seen))throw new Exception("A reorder was hidden by a stamp");
+            seen=new HashSet<City>{u,v};
+            if(stamp.Matches(seen) || !stamp.Same(expected,seen))throw new Exception("Set identity");
+            var e1=new TileZone{city=u};
+            var e2=new TileZone{city=v};
+            owner.neighbour_zones.Add(e1);owner.neighbour_zones.Add(e2);
+            ResidentBorders.Clear();
+            ResidentBorders.Prefix(owner);
+            for(int i=0;i<512;i++)
+            {
+                var a=(i&1)==0 ? v : u;
+                var b=a==u ? v : u;
+                e1.city=a;e2.city=b;
+                b.kingdom=(i&2)==0 ? realm : null;
+                a.kingdom=realm;
+                if((i&4)!=0)
+                {
+                    owner.neighbour_zones.Remove(e1);
+                    owner.neighbour_zones.Add(e1=new TileZone{city=a});
+                }
+                if(i%5==0)owner.neighbours_cities=new HashSet<City>{b,a};
+                if(i%7==0)owner.neighbours_cities_kingdom.Remove(a);
+                if(i%9==0)owner.neighbours_kingdoms.Add(realm);
+                if(ResidentBorders.Prefix(owner) || !owner.neighbours_cities.SequenceEqual(new[]{a,b}) ||
+                    owner.neighbours_cities_kingdom.Contains(b)!=(b.kingdom==realm) ||
+                    owner.neighbours_kingdoms.Contains(realm) || !owner.neighbours_cities_kingdom.Contains(a))
+                    throw new Exception("Edge ownership hidden "+i);
+            }
+            ResidentBorders.Prefix(owner);
+            long before=GC.GetAllocatedBytesForCurrentThread();
+            for(int i=0;i<100000;i++)
+                if(ResidentBorders.Prefix(owner))throw new Exception("Native override");
+            if(GC.GetAllocatedBytesForCurrentThread()!=before)
+                throw new Exception("Repeated border queries allocated");
+            ResidentBorders.Clear();
+            Console.WriteLine("PASS border stamps, 512 live ownership and ordering changes, 100000 warm hits with 0 B");
+        }
+
         public static void Check()
         {
+            CheckStamps();
             Perimeter();
             var rng=new Random(831);
             var realms=Enumerable.Range(0,6).Select(i=>i==0?null:new Kingdom()).ToArray();

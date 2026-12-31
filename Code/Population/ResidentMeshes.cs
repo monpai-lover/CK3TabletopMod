@@ -221,7 +221,7 @@ namespace CK3TabletopMod
                     if(surface!=null)
                     {
                         var p=trip.Position;
-                        float up=surface.Top(p.x-.66f,p.y-.15f,p.x+.66f,p.y+1.28f);
+                        float up=Projection.Top(i,surface,p);
                         z=Mathf.Min(z,TabletopStageManager.MapPlaneZ-.14f-up*heightScale);
                     }
                 }

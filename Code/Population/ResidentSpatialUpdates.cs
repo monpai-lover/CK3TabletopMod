@@ -29,6 +29,7 @@ namespace CK3TabletopMod
             ResidentErrands.Clear();
             ResidentQueries.Clear();
             ResidentLookout.Reset();
+            ResidentWingSight.Reset();
             ResidentCitySteps.Clear();
             ResidentBuildingCosts.Clear();
             ResidentMuster.Clear();
@@ -54,7 +55,9 @@ namespace CK3TabletopMod
         {
             ResidentGrid.PrepareSlots();
             ResidentQueries.Begin();
+            ResidentSearch.Setup();
             ResidentLookout.Begin();
+            ResidentWingSight.Begin();
             ResidentWorld.BeginFireQueries();
             ResidentShuffle.Setup();
             var cities = World.world.cities.list;

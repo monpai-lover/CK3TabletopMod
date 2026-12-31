@@ -5,10 +5,11 @@ namespace CK3TabletopMod
 {
     // The terrain shader displaces the vertices of a coarse grid, not
     // individual tiles. Query the same facets over a sprite's footprint.
-    // Only the render thread touches this cache. Each terrain revision
+    // Only the render thread fills this cache. Each terrain revision
     // invalidates the vertices without re-sampling the entire world.
     internal sealed class ResidentSurfaceDepth
     {
+        internal int Revision { get; private set; }
         int lastX,lastY,stride;
         float wx,wy,gx,gy;
         float[] vertices;
@@ -27,6 +28,7 @@ namespace CK3TabletopMod
             if(vertices==null || vertices.Length!=size)vertices=new float[size];
             else Array.Clear(vertices,0,size);
             sample=read;
+            unchecked { Revision++; }
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -50,6 +52,19 @@ namespace CK3TabletopMod
 
         internal float Top(float left,float bottom,float right,float top)
         {
+            return Query(left,bottom,right,top,false);
+        }
+
+        // A miss must not call the terrain sampler or publish a vertex.
+        // The owner is waiting at the same projection barrier and repeats
+        // only misses, in the original sprite order.
+        internal float Cached(float left,float bottom,float right,float top)
+        {
+            return Query(left,bottom,right,top,true);
+        }
+
+        float Query(float left,float bottom,float right,float top,bool cached)
+        {
             float x0=Clip(left*gx,lastX),x1=Clip(right*gx,lastX);
             float y0=Clip(bottom*gy,lastY),y1=Clip(top*gy,lastY);
             if(!(x0<=x1 && y0<=y1))return 0;
@@ -59,8 +74,22 @@ namespace CK3TabletopMod
             for(int i=Math.Min((int)x0,lastX);i<=hiX;i++)
             {
                 int k=i+j*stride;
-                float a=Height(k,i,j), b=Height(k+1,i+1,j);
-                float c=Height(k+stride,i,j+1),d=Height(k+stride+1,i+1,j+1);
+                float a,b,c,d;
+                if(cached)
+                {
+                    a=vertices[k]; b=vertices[k+1];
+                    c=vertices[k+stride]; d=vertices[k+stride+1];
+                    if(a==0 || b==0 || c==0 || d==0)return -1;
+                    if(a<0)a=0;
+                    if(b<0)b=0;
+                    if(c<0)c=0;
+                    if(d<0)d=0;
+                }
+                else
+                {
+                    a=Height(k,i,j); b=Height(k+1,i+1,j);
+                    c=Height(k+stride,i,j+1); d=Height(k+stride+1,i+1,j+1);
+                }
                 if(a<=result && b<=result && c<=result && d<=result)continue;
                 if(a==b && a==c && a==d){result=a; continue;}
                 float l=x0>i?x0-i:0,r=x1<i+1?x1-i:1;

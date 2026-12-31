@@ -543,16 +543,17 @@ namespace CK3TabletopMod
             else if (group!=null && actorShape && source.Count>=256 &&
                 (typeof(T)==typeof(BuildingData) || typeof(T)==typeof(FamilyData) || typeof(T)==typeof(ItemData)))
             {
-                int parts=Math.Min(48,(source.Count+511)/512);
+                int parts=Math.Min(Page.Stripes,(source.Count+511)/512);
                 var counts=new int[parts];
                 bool gear=typeof(T)==typeof(ItemData);
                 bool pack=gear || (typeof(T)==typeof(BuildingData) && PlainHouses());
+                if(pack)result.leases=new Page[parts];
                 Action<int> run = p =>
                 {
                     int n=0;
                     int end=(p+1)*source.Count/parts;
                     int begin=p*source.Count/parts;
-                    Page page=pack ? new Page(begin,end,gear) : null;
+                    Page page=pack ? (result.leases[p]=new Page(p,begin,end,gear)) : null;
                     for (int i=begin; i<end; i++)
                     {
                         var v=source[i];
@@ -615,8 +616,52 @@ namespace CK3TabletopMod
             }
         }
 
+        // The UTF-8 encoder and JSON escape scratch belong to one map.
+        // An unusually large value is allowed, but not retained. Json.NET
+        // can rent a new slice before returning its previous one.
+        internal sealed class Encoder : StreamWriter, IArrayPool<char>
+        {
+            char[] spare;
+            internal Encoder(Stream stream,int size)
+                : base(stream,new UTF8Encoding(false,true),size,true) { }
+
+            public char[] Rent(int minimumLength)
+            {
+                var old=spare;
+                if(old==null || old.Length<minimumLength)return new char[minimumLength];
+                spare=null;
+                return old;
+            }
+
+            public void Return(char[] data)
+            {
+                if(data!=null && data.Length<=131072 && (spare==null || data.Length>spare.Length))
+                    spare=data;
+            }
+
+            internal JsonTextWriter BeginValue()
+            {
+                return new JsonTextWriter(this){CloseOutput=false,ArrayPool=this};
+            }
+        }
+
         internal void Write(Stream destination)
         {
+            using(var writer=new Encoder(destination,4096))
+                WriteTo(writer);
+        }
+
+        // The map writer enters at a byte boundary and may immediately
+        // resume raw stream output. JSON state is still local to each field.
+        internal void WriteTo(Encoder writer)
+        {
+            Emit(writer);
+            writer.Flush();
+        }
+
+        void Emit(Encoder writer)
+        {
+            var destination=writer.BaseStream;
             // A second writer must not access arrays already returned to the pool.
             var rows = System.Threading.Interlocked.Exchange(ref entries, null);
             if (rows == null) throw new InvalidOperationException("Section already encoded");
@@ -626,8 +671,7 @@ namespace CK3TabletopMod
             {
                 // Same field order and default quoting as the
                 // original CustomDataContainerConverter. No live serializer.
-                using(var writer=new StreamWriter(destination,new UTF8Encoding(false,true),32768,true))
-                using(var json=new JsonTextWriter(writer))
+                using(var json=writer.BeginValue())
                 {
                     if(rows[0] is Dictionary<string,object> table)
                     {
@@ -671,11 +715,10 @@ namespace CK3TabletopMod
             {
                 if(rows.Length==1 && rows[0] is ResidentTerrain page)
                 {
-                    page.Write(destination);
+                    page.Write(writer);
                     return;
                 }
-                using(var writer=new StreamWriter(destination,new UTF8Encoding(false,true),32768,true))
-                using(var json=new JsonTextWriter(writer))
+                using(var json=writer.BeginValue())
                 {
                     json.WriteStartArray();
                     for(int i=0;i<rows.Length;i++)
@@ -692,8 +735,7 @@ namespace CK3TabletopMod
             }
             if(indices)
             {
-                using(var writer=new StreamWriter(destination,new UTF8Encoding(false,true),32768,true))
-                using(var json=new JsonTextWriter(writer))
+                using(var json=writer.BeginValue())
                 {
                     json.WriteStartArray();
                     foreach(int id in (int[])rows[0])json.WriteValue(id);
@@ -704,22 +746,24 @@ namespace CK3TabletopMod
             if (text)
             {
                 if(ResidentLiteral.TryWrite(destination,(string)rows[0]))return;
-                using (var writer = new StreamWriter(destination,new UTF8Encoding(false,true),4096,true))
-                using (var json = new JsonTextWriter(writer))
+                using(var json=writer.BeginValue())
                     json.WriteValue((string)rows[0]);
                 return;
             }
             var serializer = new JsonSerializer { DefaultValueHandling = DefaultValueHandling.IgnoreAndPopulate };
             try
             {
-                using (var writer = new StreamWriter(destination,new UTF8Encoding(false,true),rows.Length<1024 ? 4096 : 65536,true))
-                using (var json = new JsonTextWriter(writer))
+                using(var json=writer.BeginValue())
                     if (coordinates!=null) WriteCities(serializer,json,rows,coordinates);
                     else if (PackedRows>0) WritePages(serializer,json,rows);
                     else serializer.Serialize(json,rows);
             }
             finally
             {
+                var owned=leases;
+                leases=null;
+                if(owned!=null)
+                    foreach(var page in owned)page?.Release();
                 if (pooled)
                     for (int i=0; i<rows.Length; i++)
                         if (rows[i] is ItemData item) item.modifiers.Dispose();

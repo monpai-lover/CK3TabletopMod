@@ -1,0 +1,85 @@
+using System;
+using System.Collections.Generic;
+using CK3TabletopMod;
+
+public static class ForageListTests
+{
+    public static string Check()
+    {
+        var warm=new ResidentForageDemand();
+        var a=new object();
+        var b=new object();
+        int ready=0,cold=0;
+        for(int mode=0;mode<3;mode++)
+        for(int pass=0;pass<192;pass++)
+        {
+            // Replacement with the same version, version-only change,
+            // and a building's template changing without a list edit.
+            if(mode==2 || pass==0)warm=default;
+            int stamp=mode==1?unchecked(int.MaxValue+pass):11;
+            object key=mode==0 && (pass&1)==1 ? b : a;
+            for(int j=1;j<=24;j++)
+            {
+                bool build=warm.Repeated(key,stamp);
+                if(build!=(j>=8))throw new Exception("rarely visited chunk rebuilt or stale list reused");
+                if(build)ready++;else cold++;
+            }
+        }
+        long floor=GC.GetAllocatedBytesForCurrentThread();
+        int selected=0;
+        for(int i=0;i<262144;i++)
+            if(warm.Repeated(a,i/16))selected++;
+        if(GC.GetAllocatedBytesForCurrentThread()!=floor || selected!=147456)
+            throw new Exception("activity counter allocated or admitted one-off work");
+        Console.WriteLine("PASS hot areas "+ready+", cold areas "+cold+", 262144 allocation-free probes");
+        var test = new ResidentForageList();
+        var random = new Random(191254);
+        var source = new List<int>();
+        int compared=0;
+        for(int sample=0;sample<720;sample++)
+        {
+            source.Clear();
+            int n=sample<130 ? sample : random.Next(1,512);
+            test.Reset();
+            for(int i=0;i<n;i++)
+            {
+                int k=sample%11==1 ? 0 : sample%11==2 ? 1 : random.Next(8);
+                source.Add(k);
+                if(k==1 || k==2)test.Add(k,i);
+            }
+            test.Stamp(source,sample);
+            if(!test.Matches(source,sample) || test.Matches(new List<int>(source),sample) ||
+                test.Matches(source,sample+1))throw new Exception("Stale list");
+            for(int kind=1;kind<=2;kind++)
+            for(int start=0;start<n;start++)
+            {
+                var row=test.Read(kind,start);
+                for(int j=0;j<n;j++)
+                {
+                    int k=(start+j)%n;
+                    if(source[k]!=kind)continue;
+                    if(row.Next()!=k)throw new Exception("Different native wrap order");
+                    compared++;
+                }
+                if(row.Next()!=-1)throw new Exception("Extra building");
+            }
+            test.Reset();
+            if(test.Matches(source,sample) || test.Read(1,0).Next()!=-1 || test.Read(2,0).Next()!=-1)
+                throw new Exception("Template or pool invalidation failed");
+        }
+        long startBytes=GC.GetAllocatedBytesForCurrentThread();
+        int used=0;
+        for(int i=0;i<100000;i++)
+        {
+            test.Reset();
+            test.Add(1,4);
+            test.Add(1,12);
+            test.Stamp(source,i);
+            var row=test.Read(1,5);
+            used+=row.Next()+row.Next();
+        }
+        long bytes=GC.GetAllocatedBytesForCurrentThread()-startBytes;
+        if(bytes!=0 || used!=1600000)throw new Exception("Per-query storage "+bytes);
+        return "PASS forage wrap, list edits, pool invalidation and "+compared+" candidates allocated "+bytes+" B after warmup";
+    }
+}

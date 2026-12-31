@@ -114,15 +114,13 @@ namespace CK3TabletopMod
         {
             internal List<Resident> Members = new List<Resident>();
             internal WorldTile City = new WorldTile {id=2};
+            internal double SampledAt = -1;
+            internal readonly Dictionary<int,Resident> Addresses = new Dictionary<int,Resident>();
             internal int Hungry;
             internal bool Unsettled;
             internal long Realm=4;
         }
         internal sealed class Trip {}
-        internal readonly partial struct Resident
-        {
-            internal void ChangeAddress(int location) { PlaceId=location; }
-        }
     }
 }
 
@@ -1272,6 +1270,82 @@ public static class StorageTests
         Console.WriteLine("PASS "+total+" adult, child, annual, stock and hunger boundaries");
     }
 
+    // Exercise the live per-town hazard address links during snapshot writes.
+    // Mutating one resident must not reorder a different tile or another town.
+    static void CheckStreetIndex()
+    {
+        var old=World.world;
+        try
+        {
+            var w=World.world=new World();
+            const int size=4103, moves=98304;
+            var towns=new[]{new ResidentWorld.Town(),new ResidentWorld.Town()};
+            var slots=new ResidentWorld.Resident[size];
+            var expected=new int[size];
+            var chains=new List<int>[2,68];
+            var rng=new Random(482103);
+            for(int k=0;k<2;k++)
+                for(int j=0;j<68;j++)chains[k,j]=new List<int>();
+            for(int i=0;i<size;i++)
+            {
+                var input=NewCitizen(182100+i);
+                input.homeBuildingID=-1;
+                slots[i]=Add(towns[i&1],input);
+                expected[i]=-2;
+                if(i%5==3 && slots[i].Data.id!=input.id)throw new Exception("Unexpected materialization");
+            }
+            var target=new WorldTile{pos=new WorldTile{x=8,y=19},tile_id=888};
+            var point=new WorldTile{pos=target.pos};
+            for(int n=0;n<moves;n++)
+            {
+                int i=n<size?n:rng.Next(size);
+                int loc=n<size ? (n%13) : rng.Next(-1,67);
+                if(n>=size && n%11==0)loc=expected[i];
+                var v=slots[i];
+                int k=i&1;
+                v.House=loc<0 && (n&2)==0 ? 111 : -1;
+                w.Active=loc>=0 ? point : null;
+                point.tile_id=loc;
+                var town=towns[k];
+                town.SampledAt=n+2;
+                v.PositionAt(target);
+                int previous=expected[i];
+                if(previous!=loc)
+                {
+                    if(previous!=-2 && !chains[k,previous+1].Remove(i))throw new Exception("Missing resident");
+                    chains[k,loc+1].Insert(0,i);
+                    expected[i]=loc;
+                }
+                if(v.PlaceId!=loc || town.SampledAt!=(previous==loc ? n+2 : -1))
+                    throw new Exception("Address move or invalidation");
+                if(n%2048!=2047)continue;
+                for(int t=0;t<2;t++)
+                {
+                    int active=0;
+                    for(int j=0;j<68;j++)
+                    {
+                        var list=chains[t,j];
+                        if(list.Count==0)continue;
+                        active++;
+                        if(!towns[t].Addresses.TryGetValue(j-1,out var cur))throw new Exception("Missing chain");
+                        var prev=default(ResidentWorld.Resident);
+                        foreach(int at in list)
+                        {
+                            if(cur!=slots[at] || cur.PlaceId!=j-1 || cur.PrevAt!=prev || cur.Home!=towns[t])
+                                throw new Exception("Broken address order");
+                            prev=cur;
+                            cur=cur.NextAt;
+                        }
+                        if(!cur.Empty)throw new Exception("Extra occupant");
+                    }
+                    if(active!=towns[t].Addresses.Count)throw new Exception("Stale address");
+                }
+            }
+            Console.WriteLine("PASS 98304 address moves, independent towns, housing, repeated tiles and live links");
+        }
+        finally { World.world=old; }
+    }
+
     static void CheckStreetPositions()
     {
         var original=World.world;
@@ -1343,6 +1417,7 @@ public static class StorageTests
         CheckWideLinks();
         CheckPageSize();
         CheckStreetPositions();
+        CheckStreetIndex();
         var t=new ResidentWorld.Town();
         var first=NewCitizen(1);
         var a=Add(t,first);

@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Collections.Generic;
 
 namespace CK3TabletopMod
@@ -96,22 +97,52 @@ namespace CK3TabletopMod
             }
         }
 
-        // One page per worker stripe, with private arrays. A slot may contain
-        // an exceptional record instead of the stripe's marker, including a
-        // verbatim custom row, empty record, or independent storage snapshot.
+        // Each job has one stripe. Only a completed writer can publish
+        // its cleared rows. Concurrent snapshots therefore never alias,
+        // including after a failed write. Limit the retained capacity to
+        // 48 * 1024 buildings and 48 * 512 items across all maps.
         sealed class Page
         {
+            internal const int Stripes=48;
+            static readonly BuildingRow[][] houses=new BuildingRow[Stripes][];
+            static readonly ItemRow[][] equipment=new ItemRow[Stripes][];
             internal readonly int Begin;
+            readonly int stripe,count;
             internal readonly BuildingRow[] Houses;
             internal readonly ItemRow[] Gear;
 
-            internal Page(int start,int end,bool items)
+            internal Page(int slot,int start,int end,bool items)
             {
+                stripe=slot;
                 Begin=start;
-                if(items)Gear=new ItemRow[end-start];
-                else Houses=new BuildingRow[end-start];
+                count=end-start;
+                if(items)Gear=Take(equipment,512);
+                else Houses=Take(houses,1024);
+            }
+
+            T[] Take<T>(T[][] slots,int limit)
+            {
+                if(count>limit)return new T[count];
+                var a=Interlocked.Exchange(ref slots[stripe],null);
+                return a!=null && a.Length>=count ? a : new T[(count+127)&~127];
+            }
+
+            internal void Release()
+            {
+                if(Gear!=null)Return(equipment,Gear,512);
+                else Return(houses,Houses,1024);
+            }
+
+            void Return<T>(T[][] slots,T[] data,int limit)
+            {
+                if(data.Length>limit)return;
+                // Preserve no previous names, modifiers or custom references.
+                // Unused capacity is either initial or already clear.
+                Array.Clear(data,0,count);
+                Interlocked.CompareExchange(ref slots[stripe],data,null);
             }
         }
+        Page[] leases;
 
         static bool PlainHouses()
         {

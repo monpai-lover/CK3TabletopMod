@@ -228,6 +228,7 @@ try {
     Test-ResidentCode Workers ResidentWorkers 'using System.Runtime.ExceptionServices;' StreetWorkerTests
     Test-ResidentCode ReaderLife ResidentReaderLife '' ReaderLifeTests
     Test-ResidentCode PixelBuffer ResidentPixelBuffer '' PreviewBufferTest
+    Test-ResidentCode PreviewRows ResidentPreviewRows '' PreviewRowsTest
     Test-ResidentCode Depth ResidentSurfaceDepth 'using System.Runtime.CompilerServices;' DepthTest
     Test-ResidentCode ClosedNodes ResidentClosedNodes '' StepTest.CleanSteps
     Test-ResidentCode Slots ResidentBuildingSlots '' BuildingSequenceTests.VerifySlots
@@ -268,6 +269,7 @@ try {
     Test-ResidentCode Nearby ResidentNearby '' LocalSiteTests.LocalTests
     Test-ResidentCode Post ResidentPost '' PostTests.CheckPost
     Test-ResidentCode Decision ResidentDecisionBuffers '' DecisionRangeTests
+    Test-ResidentCode Forage ResidentForageList '' ForageListTests
     Test-ResidentCode Removals ResidentRemovals 'using System.Reflection;' OrderedRemovalChecks
     Test-ResidentCode SlotOrder ResidentSlotList '' SlotOrderChecks
     Test-ResidentCode Buffers ResidentBuffers '' BufferTests.CheckBuffers

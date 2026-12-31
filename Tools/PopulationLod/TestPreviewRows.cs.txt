@@ -1,0 +1,247 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using CK3TabletopMod;
+
+public static class PreviewRowsTest
+{
+    static void Check(bool p,string reason){if(!p)throw new Exception(reason);}
+    public static void Check()
+    {
+        var dir=Path.Combine(Path.GetTempPath(),"CK3-preview-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var created=new List<string>();
+        string Save(int i,byte[] bytes)
+        {
+            string file=Path.Combine(dir,i+".meta");
+            using(var f=new FileStream(file,FileMode.CreateNew,FileAccess.Write))f.Write(bytes,0,bytes.Length);
+            created.Add(file);
+            return file;
+        }
+        try
+        {
+            // A positive hint holds no ticket. Recheck the path after a
+            // replacement, a removal, and the appearance of a different format.
+            string folder=dir+Path.DirectorySeparatorChar;
+            string binary=folder+"map.wbax",native=folder+"map.wbox",json=folder+"map.json";
+            int misses=0;
+            bool Legacy(string p)
+            {
+                misses++;
+                return Directory.Exists(p) && (File.Exists(p+"map.wbox") ||
+                    File.Exists(p+"map.wbax") || File.Exists(p+"map.json"));
+            }
+            for(int i=0;i<64;i++)
+            {
+                foreach(string s in new[]{native,binary,json})
+                {
+                    if(!created.Contains(s))created.Add(s);
+                    if(File.Exists(s))File.Delete(s);
+                }
+                if((i&1)!=0)File.WriteAllBytes(native,new byte[]{33});
+                if((i&2)!=0)File.WriteAllBytes(binary,new byte[]{42});
+                if((i&4)!=0)File.WriteAllBytes(json,new byte[]{77});
+                int count=misses;
+                bool hit=ResidentPreviewRows<object>.HasWorld(folder,Legacy);
+                Check(hit==((i&7)!=0) && misses-count==((i&2)==0?1:0),"old save formats");
+                File.Delete(binary);
+                Check(ResidentPreviewRows<object>.HasWorld(folder,Legacy)==((i&5)!=0),"binary deletion was cached");
+            }
+            Directory.CreateDirectory(binary);
+            try
+            {
+                File.Delete(json);
+                File.Delete(native);
+                Check(!ResidentPreviewRows<object>.HasWorld(folder,Legacy),"directory used as world");
+            }
+            finally{Directory.Delete(binary);}
+            Console.WriteLine("PASS 129 fresh world checks, binary, mixed, deleted, directory and empty");
+
+            var rd=new ResidentPreviewRows<object>();
+            var large=new byte[32768+103];
+            var incoming=new byte[32768];
+            var coins=new Random(100267);
+            coins.NextBytes(large);
+            int matches=0,changes=0;
+            foreach(var at in new[]{0,1,2,3,4,5,6,7,17,99})
+            {
+                for(int count=0;count<=32768;count+=count<100 || count>=32752 ? 1 : Math.Min(163,32752-count))
+                {
+                    Array.Copy(large,at,incoming,0,count);
+                    Check(rd.EqualBytes(large,at,incoming,count),"short or misaligned block was rejected");
+                    matches++;
+                    if(count==0)continue;
+                    for(int j=0;j<10;j++)
+                    {
+                        int position=j==0?0:j==1?count-1:j<9?Math.Max(0,count-j):coins.Next(count);
+                        byte mask=(byte)(1<<(j%8));
+                        incoming[position]^=mask;
+                        Check(!rd.EqualBytes(large,at,incoming,count),"changed partial block was accepted");
+                        incoming[position]^=mask;
+                        changes++;
+                    }
+                }
+            }
+            Check(!rd.EqualBytes(large,-1,incoming,1) && !rd.EqualBytes(large,0,incoming,-1)
+                && !rd.EqualBytes(large,0,incoming,32769) && !rd.EqualBytes(large,104,incoming,32768)
+                && !rd.EqualBytes(large,int.MaxValue,incoming,0),"invalid block bounds");
+            Array.Copy(large,1,incoming,0,incoming.Length);
+            long b0=GC.GetAllocatedBytesForCurrentThread();
+            for(int i=0;i<2000;i++)Check(rd.EqualBytes(large,1,incoming,32768),"unequal full block");
+            Check(GC.GetAllocatedBytesForCurrentThread()==b0,"temporary preview block allocation");
+            Console.WriteLine("PASS exact partial reads: "+matches+" equal, "+changes+" modified including tails, 2000 full blocks 0 B");
+            var stage=new ResidentPreviewRows<object>();
+            var original=new byte[123539];
+            coins.NextBytes(original);
+            int parsed=0;
+            var meta=new object();
+            object Parse(Stream stream){parsed++;stream.Position=stream.Length;return meta;}
+            for(int i=0;i<67;i++)
+            {
+                var name=Save(300+i,original);
+                Check(stage.Fetch(name,Parse),"preload");
+                Check(stage.Confirm(name)==null,"unconfirmed row escaped");
+                Check(stage.Stage(name)==meta && stage.Stage(name)==null &&
+                    stage.Accept(name)==null,"first scan ticket reused");
+                if(i<64)
+                {
+                    var edit=(byte[])original.Clone();
+                    edit[i==0?0:i==1?32767:i==2?32768:i==3?edit.Length-1:coins.Next(edit.Length)]^=1;
+                    var time=File.GetLastWriteTimeUtc(name);
+                    File.WriteAllBytes(name,edit);
+                    File.SetLastWriteTimeUtc(name,time);
+                    Check(stage.Confirm(name)==null,"rotation did not reread exact bytes");
+                    File.WriteAllBytes(name,original);
+                    Check(stage.Confirm(name)==null,"a failed check must consume its ticket");
+                }
+                else if(i==64) { File.Delete(name);Check(stage.Confirm(name)==null,"deleted before rotation"); }
+                else if(i==65)
+                {
+                    using(var f=new FileStream(name,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+                        Check(stage.Confirm(name)==null,"locked before rotation");
+                    Check(stage.Confirm(name)==null,"unlocked data reused");
+                }
+                else Check(stage.Confirm(name)==meta && stage.Confirm(name)==null,"consume rotation only once");
+            }
+            string fail=Save(419,original);
+            Check(stage.Fetch(fail,Parse),"invalid first setup");
+            File.WriteAllBytes(fail,new byte[2]);
+            Check(stage.Stage(fail)==null,"shortened first scan");
+            File.WriteAllBytes(fail,original);
+            Check(stage.Confirm(fail)==null,"failed first scan leaked");
+            Check(stage.Fetch(fail,Parse) && stage.Accept(fail)==meta && stage.Confirm(fail)==null,"single read scope");
+            var fullRound=new ResidentPreviewRows<object>();
+            var quota=new string[4];
+            for(int i=0;i<4;i++)
+            {
+                quota[i]=Save(500+i,new byte[524288]);
+                Check(fullRound.Fetch(quota[i],Parse) && fullRound.Stage(quota[i])==meta,"load and verify");
+            }
+            Check(!fullRound.Fetch(fail,Parse),"rotation exceeded 2 MiB");
+            for(int i=3;i>=0;i--)
+                Check(fullRound.Confirm(quota[i])==meta,"unrelated check displaced data");
+            Check(parsed==73,"unexpected reparses");
+            Console.WriteLine("PASS single rotation, 64 same-size edits, locked, removed, first miss, exact 2 MiB, 73 independent parses");
+            var data=new byte[69637];
+            new Random(661).NextBytes(data);
+            var value=new object();
+            string path=Save(1,data);
+            object Read(Stream s)
+            {
+                for(int i=0;i<data.Length;i++)Check(s.ReadByte()==data[i],"incorrect read");
+                Check(s.ReadByte()==-1,"wrong length");
+                return value;
+            }
+            Check(rd.Fetch(path,Read),"miss");
+            Check(rd.Accept(Save(2,data))==null,"crossed directory");
+            Check(rd.Accept(path)==value && rd.Accept(path)==null,"reuse once");
+            for(int i=0;i<12;i++)
+            {
+                Check(rd.Fetch(path,Read),"reopen");
+                var altered=(byte[])data.Clone();
+                altered[i==0?0:i==1?data.Length-1:i*6037]^=64;
+                DateTime when=File.GetLastWriteTimeUtc(path);
+                File.WriteAllBytes(path,altered);
+                File.SetLastWriteTimeUtc(path,when);
+                Check(rd.Accept(path)==null,"same timestamp, changed contents");
+                File.WriteAllBytes(path,data);
+            }
+            Check(rd.Fetch(path,Read),"fetch for locked check");
+            using(var f=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+                Check(rd.Accept(path)==null,"locked file");
+            Check(rd.Fetch(path,Read),"fetch for missing file");
+            File.Delete(path);
+            Check(rd.Accept(path)==null,"missing");
+            Check(!rd.Fetch(path,Read),"not found");
+            Check(!rd.Fetch(Save(3,Array.Empty<byte>()),Read),"empty");
+            Check(!rd.Fetch(Save(4,new byte[1048577]),Read),"oversize");
+            Check(!rd.Fetch(Save(5,data),s=>null),"invalid");
+            Check(!rd.Fetch(Save(6,data),s=>throw new InvalidDataException()),"parse");
+            bool overread=false;
+            Check(!rd.Fetch(Save(20,new byte[524289]),s=>{overread=true;s.Position=s.Length;return value;}) &&
+                !overread,"oversized preview reached the reader");
+            Check(!rd.Fetch(Save(21,data),s=>new object()),"reader left an incomplete file");
+            // Include the loader's nested using scopes. Checking only the
+            // bare stream misses a successful parse followed by an early close.
+            const string raw="{\"source\":\"漢字 · É\"}";
+            var encoded=System.Text.Encoding.UTF8.GetBytes(raw);
+            var plain=Save(23,encoded);
+            var bom=new byte[encoded.Length+3];
+            bom[0]=0xef;bom[1]=0xbb;bom[2]=0xbf;
+            Array.Copy(encoded,0,bom,3,encoded.Length);
+            var marked=Save(24,bom);
+            object Text(Stream stream)
+            {
+                using(var src=ResidentPreviewRows<object>.OpenText(stream))
+                    return src.ReadToEnd()==raw ? value : null;
+            }
+            Check(rd.Fetch(plain,Text) && rd.Accept(plain)==value,"UTF-8 reader closed the cache stream");
+            Check(rd.Fetch(marked,Text) && rd.Accept(marked)==value,"BOM detection");
+            Check(!rd.Fetch(Save(25,encoded),stream=>{
+                using(var src=ResidentPreviewRows<object>.OpenText(stream))return value;
+            }),"no bytes consumed");
+            var limited=new ResidentPreviewRows<object>();
+            object Entire(Stream s) { s.Position=s.Length; return value; }
+            // Sample lengths from five existing territory-history previews.
+            var legacy=new ResidentPreviewRows<object>();
+            int n=32;
+            var samples=new List<string>();
+            foreach(int length in new[]{470577,187903,319823,319514,314913,25329})
+            {
+                var entry=Save(n++,new byte[length]);
+                Check(legacy.Fetch(entry,Entire),"territory preview bypassed at "+length);
+                samples.Add(entry);
+            }
+            for(int i=0;i<samples.Count;i++)
+            {
+                var entry=samples[i];
+                if(i==0 || i==2)
+                {
+                    DateTime stamp=File.GetLastWriteTimeUtc(entry);
+                    using(var file=new FileStream(entry,FileMode.Open,FileAccess.Write))
+                    {
+                        file.Position=i==0 ? file.Length-1 : 262144;
+                        file.WriteByte(1);
+                    }
+                    File.SetLastWriteTimeUtc(entry,stamp);
+                    Check(legacy.Accept(entry)==null,"large same-size edit reused");
+                }
+                else Check(legacy.Accept(entry)==value && legacy.Accept(entry)==null,"large read once");
+            }
+            for(int i=0;i<4;i++)
+                Check(limited.Fetch(Save(8+i,new byte[524288]),Entire),"within budget");
+            Check(!limited.Fetch(Save(22,data),Entire),"budget not respected");
+            Check(!limited.Fetch(path,s=>value),"missing after budget");
+            var dirs=new ResidentPreviewRows<object>();
+            for(int i=0;i<32;i++)Check(dirs.Fetch(Save(100+i,new byte[10]),Entire),"directory budget");
+            Check(!dirs.Fetch(Save(132,new byte[10]),Entire),"too many files");
+            Check(!rd.Fetch(path,Read),"missing file accepted");
+            Console.WriteLine("PASS exact preview bytes, disposed UTF-8 reader, BOM, same-timestamp edits, missing, partial, lock, one-time use, 512 KiB files, 32 directories, six mixed sizes, 2 MiB total");
+        }
+        finally
+        {
+            foreach(string file in created)File.Delete(file);
+            Directory.Delete(dir);
+        }
+    }
+}

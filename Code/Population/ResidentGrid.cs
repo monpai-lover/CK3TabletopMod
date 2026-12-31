@@ -203,13 +203,13 @@ namespace CK3TabletopMod
         [HarmonyPatch(typeof(Building),"setBuilding")]
         internal static class Relocated
         {
-            static void Prefix(Building __instance) { slots?.Touch(__instance); anchors?.Invalidate(__instance); }
+            static void Prefix(Building __instance) { slots?.Touch(__instance); anchors?.Invalidate(__instance); ResidentSearch.Invalidate(__instance); }
         }
 
         [HarmonyPatch(typeof(Building),"Dispose")]
         internal static class Recycled
         {
-            static void Prefix(Building __instance) { slots?.Touch(__instance); anchors?.Invalidate(__instance); }
+            static void Prefix(Building __instance) { slots?.Touch(__instance); anchors?.Invalidate(__instance); ResidentSearch.Invalidate(__instance); }
         }
 
         static void Scan(int lane) { anchors.Scan(lane,buildings,candidates[lane]); }

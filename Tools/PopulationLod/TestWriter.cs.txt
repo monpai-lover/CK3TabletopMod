@@ -34,6 +34,9 @@ public static class WriterChecks
             if(args[3]=="pages")
             {
                 Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Newtonsoft.Json.dll"));
+                CheckTerrain(mod);
+                CheckBuildingRows(mod);
+                CheckColumnWarmup(mod);
                 CheckActorPages(mod);
                 CheckColumns(mod);
                 CheckActorLists(mod);
@@ -44,6 +47,7 @@ public static class WriterChecks
                 Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Newtonsoft.Json.dll"));
                 CheckTimestamps(mod);
                 CheckHistoryBlocks(mod);
+                CheckSharedEncoder(mod);
                 CheckGrids(mod);
                 CheckRepeatedTerrain(mod);
                 CheckSections(mod);
@@ -229,6 +233,64 @@ public static class WriterChecks
     }
 
 
+    static StreamWriter MapEncoder(Type section,Stream stream)
+    {
+        var encoder=section.GetNestedType("Encoder",BindingFlags.NonPublic);
+        if(encoder==null)return new StreamWriter(stream,new System.Text.UTF8Encoding(false,true),65536,true);
+        return (StreamWriter)Activator.CreateInstance(encoder,BindingFlags.NonPublic|BindingFlags.Instance,
+            null,new object[]{stream,65536},CultureInfo.InvariantCulture);
+    }
+
+    static void CheckSharedEncoder(Assembly mod)
+    {
+        var section=mod.GetType("CK3TabletopMod.ResidentSection",true);
+        const BindingFlags flags=BindingFlags.Static|BindingFlags.NonPublic;
+        var line=section.GetMethod("Indices",flags);
+        var text=section.GetMethod("Text",flags);
+        var shared=section.GetMethod("WriteTo",BindingFlags.NonPublic|BindingFlags.Instance);
+        var emit=shared??section.GetMethod("Write",BindingFlags.NonPublic|BindingFlags.Instance);
+        var read=typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread",Type.EmptyTypes);
+        var allocated=read==null?null:(Func<long>)Delegate.CreateDelegate(typeof(Func<long>),read);
+        var encoding=new System.Text.UTF8Encoding(false,true);
+        var ids=new List<int>{int.MaxValue,int.MinValue};
+        for(int i=0;i<298;i++)ids.Add(i-149);
+        string value="汉字\n🧭"+new string('y',65535)+"\u2028\"";
+        string plain=new string('z',16383);
+        var expected=JsonConvert.SerializeObject(new object[]{plain,value,ids,"end"});
+        long diff=0;
+        using(var stream=new MemoryStream(1<<18))
+        using(var output=MapEncoder(section,stream))
+        {
+            var dest=new object[]{shared==null?(object)stream:output};
+            for(int pass=0;pass<=32;pass++)
+            {
+                var parts=new object[]{
+                    text.Invoke(null,new object[]{plain,0}),
+                    text.Invoke(null,new object[]{value,0}),
+                    line.Invoke(null,new object[]{ids}),
+                    text.Invoke(null,new object[]{"end",0})};
+                stream.SetLength(0);
+                long before=allocated==null?0:allocated();
+                stream.WriteByte((byte)'[');
+                for(int i=0;i<parts.Length;i++)
+                {
+                    if(i!=0)stream.WriteByte((byte)',');
+                    emit.Invoke(parts[i],dest);
+                }
+                output.Write(']');
+                output.Flush();
+                if(allocated!=null && pass>0)diff+=allocated()-before;
+                if(encoding.GetString(stream.GetBuffer(),0,(int)stream.Length)!=expected)
+                    throw new Exception("Incorrect section boundary or UTF-8 bytes");
+                try { emit.Invoke(parts[0],dest);throw new Exception("Section consumed twice"); }
+                catch(TargetInvocationException e){if(!(e.InnerException is InvalidOperationException))throw;}
+            }
+        }
+        Console.WriteLine("128 alternating sections allocated {0} bytes",diff);
+        if(diff>1048576 || shared==null)throw new Exception("Per-section encoder allocation");
+        Console.WriteLine("PASS 128 alternating ASCII, UTF-8 and signed-index sections share the map encoder");
+    }
+
     static void CheckGrids(Assembly mod)
     {
         var type=mod.GetType("CK3TabletopMod.ResidentWorld+FrameWriter",true);
@@ -290,6 +352,7 @@ public static class WriterChecks
         using(var text=new StreamWriter(shell,encoding,4096,true))
         using(var frame=(JsonTextWriter)Activator.CreateInstance(type,hidden,null,new object[]{text,shell,null},CultureInfo.InvariantCulture))
         using(var actual=new MemoryStream())
+        using(var encoder=MapEncoder(sections,actual))
         {
             method.Invoke(frame,new object[]{map});
             if(tile!=map.tileArray || amount!=map.tileAmounts)throw new Exception("Map not restored");
@@ -315,7 +378,7 @@ public static class WriterChecks
                 if(position<start || !((bytes[position]=='[' && bytes[position+1]==']') ||
                     (bytes[position]=='"' && bytes[position+1]=='"')))throw new Exception("Offset mismatch");
                 actual.Write(bytes,start,position-start);
-                write.Invoke(p,new object[]{actual});
+                sections.GetMethod("WriteTo",hidden).Invoke(p,new object[]{encoder});
                 start=position+2;
             }
             actual.Write(bytes,start,bytes.Length-start);
@@ -657,6 +720,208 @@ public static class WriterChecks
             typeof(ActorBag).GetField("dict",f).GetValue(a.inventory),
             typeof(ActorBag).GetField("last_item_to_render",f).GetValue(a.inventory)};
         return JsonConvert.SerializeObject(new object[]{a.saved_items,a.saved_traits,a.past_names,bag});
+    }
+
+    static T EmptyInstance<T>() where T:class
+    {
+        return (T)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(T));
+    }
+
+    static void CheckTerrain(Assembly mod)
+    {
+        const BindingFlags flags=BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance;
+        const int width=193,height=149;
+        var ground=mod.GetType("CK3TabletopMod.ResidentGround",true);
+        var stripe=ground.GetNestedType("Stripe",BindingFlags.NonPublic);
+        var fill=stripe.GetMethod("Fill",flags);
+        var tiles=new WorldTile[width*height];
+        var fires=new bool[tiles.Length];
+        var fields=new string[]{"Fires","Eaters","Creators","Frozen"};
+        // Empty labels, aliases between (base,top) and a literal label,
+        // a shared index, and distinct assets with the same label.
+        var bottoms=new TileType[6];
+        var tops=new TopTileType[4];
+        var labels=new string[]{"a","a","a:b","","雪","雪"};
+        for(int i=0;i<bottoms.Length;i++){
+            bottoms[i]=EmptyInstance<TileType>();
+            bottoms[i].id=labels[i];bottoms[i].index_id=0;
+        }
+        for(int i=1;i<tops.Length;i++){
+            tops[i]=EmptyInstance<TopTileType>();
+            tops[i].id=i==3?"":"b";tops[i].index_id=0;
+        }
+        var position=typeof(WorldTile).GetField("pos",flags);
+        for(int k=0;k<tiles.Length;k++)
+        {
+            int col=k%width,row=k/width;
+            var tile=tiles[k]=EmptyInstance<WorldTile>();
+            tile.data=new WorldTileData(k);
+            position.SetValue(tile,Activator.CreateInstance(position.FieldType,new object[]{col,row}));
+            tile.main_type=bottoms[row%4==0?row%6:row%4==1?col%6:(col/20+row)%6];
+            tile.top_type=tops[row%4==0?0:row%4==1?col%4:(col/8+row)%4];
+            fires[k]=k%13==0;
+            if(k%17==0)tile.data.conwayType=ConwayType.Creator;
+            else if(k%7==0)tile.data.conwayType=ConwayType.Eater;
+            tile.data.frozen=k%5==0;
+        }
+        foreach(int parts in new[]{24,72})
+        {
+            var ids=new int[height][];
+            var lengths=new int[height][];
+            for(int p=parts-1;p>=0;p--)
+            {
+                int y0=height*p/parts,y1=height*(p+1)/parts;
+                var block=Activator.CreateInstance(stripe,true);
+                stripe.GetField("Start",flags).SetValue(block,y0);
+                stripe.GetField("End",flags).SetValue(block,y1);
+                fill.Invoke(block,new object[]{tiles,fires,width,ids,lengths,null});
+                if(!(bool)stripe.GetField("Valid",flags).GetValue(block))throw new Exception("Ground stripe rejected");
+                var names=(List<string>)stripe.GetField("Names",flags).GetValue(block);
+                var distinct=new List<string>();
+                var slots=new List<int>[fields.Length];
+                for(int j=0;j<fields.Length;j++)slots[j]=new List<int>();
+                for(int y=y0;y<y1;y++)
+                {
+                    int run=-1,span=0;
+                    string last=null;
+                    for(int x=0;x<width;x++)
+                    {
+                        int address=y*width+x;
+                        var t=tiles[address];
+                        var value=t.top_type==null?t.main_type.id:t.main_type.id+":"+t.top_type.id;
+                        if(!distinct.Contains(value))distinct.Add(value);
+                        if(last!=value)
+                        {
+                            if(run>=0 && lengths[y][run]!=span)throw new Exception("Wrong terrain run");
+                            span=0;last=value;run++;
+                        }
+                        span++;
+                        if(names[ids[y][run]]!=value)throw new Exception("Wrong terrain label");
+                        if(fires[address])slots[0].Add(address);
+                        if(t.data.conwayType==ConwayType.Eater)slots[1].Add(address);
+                        if(t.data.conwayType==ConwayType.Creator)slots[2].Add(address);
+                        if(t.data.frozen)slots[3].Add(address);
+                    }
+                    if(ids[y].Length!=run+1 || lengths[y].Length!=run+1 || lengths[y][run]!=span)
+                        throw new Exception("Final row span");
+                }
+                if(distinct.Count!=names.Count)throw new Exception("Terrain palette size");
+                for(int j=0;j<names.Count;j++)if(distinct[j]!=names[j])throw new Exception("Terrain palette order");
+                for(int j=0;j<slots.Length;j++){
+                    var actual=(List<int>)stripe.GetField(fields[j],flags).GetValue(block);
+                    if(actual.Count!=slots[j].Count)throw new Exception("Lost terrain flag");
+                    for(int k=0;k<actual.Count;k++)if(actual[k]!=slots[j][k])throw new Exception("Terrain flag order");
+                }
+            }
+        }
+        var partition=ground.GetMethod("PartitionCount",BindingFlags.NonPublic|BindingFlags.Static);
+        if(partition==null)throw new Exception("Missing terrain size policy");
+        foreach(int side in new[]{256,448,512,1024,2048})
+            foreach(int readers in new[]{0,2,5,11})
+            {
+                int expected=side>=1024 && readers>=5 ? 72:24;
+                int actual=(int)partition.Invoke(null,new object[]{side*side,readers});
+                if(expected!=actual)throw new Exception("Bad map partition count");
+            }
+        Console.WriteLine("PASS 57514 terrain labels and 4 ordered flags in 24 and 72 stripes, collisions and map sizes");
+    }
+
+    static void CheckBuildingRows(Assembly mod)
+    {
+        var owner=mod.GetType("CK3TabletopMod.ResidentBuildingRows");
+        if (owner==null) throw new Exception("Missing read-only building save pass");
+        var capture=owner.GetMethod("Append",BindingFlags.Static|BindingFlags.NonPublic);
+        var source=new Building[8193];
+        var list=new List<BuildingData>();
+        var slots=new List<CityStorageSlot>[source.Length];
+        int expected=0;
+        for(int k=0;k<source.Length;k++)
+        {
+            Building b=source[k]=EmptyInstance<Building>();
+            b.data=new BuildingData {id=50000+k,frameID=-50,cityID=-77};
+            b.animData_index=k%27;
+            b.current_tile=EmptyInstance<WorldTile>();
+            var zone=b.current_tile.zone=EmptyInstance<TileZone>();
+            if (k%5!=0)
+            {
+                zone.city=EmptyInstance<City>();
+                zone.city.data=new CityData {id=(1L<<36)+k};
+            }
+            if (k%3==0)
+            {
+                var bag=b.data.resources=new CityResources();
+                bag.saved_resources=new List<CityStorageSlot>();
+                var store=bag._resources;
+                store.Add("wood",new CityStorageSlot("wood"){amount=0});
+                store.Add("bread",new CityStorageSlot("bread"){amount=k+3});
+                store.Add("meat",new CityStorageSlot("meat"){amount=-(k+1)});
+                if(k%2==0) { store.Remove("wood");store.Add("stone",new CityStorageSlot("stone"){amount=10}); }
+                slots[k]=new List<CityStorageSlot>();
+                foreach(var slot in bag.getSlots())if(slot.amount!=0)slots[k].Add(slot);
+            }
+            if(k%17==0)b.data.custom_data_flags=new HashSet<string>{"test"};
+            if(k%23==0)b.data.state=BuildingState.Removed;
+            else expected++;
+        }
+        Func<int,Action<int>,Action,bool> run=delegate(int count,Action<int> work,Action main){
+            if (main!=null||count<2)throw new Exception("Unordered owner pass");
+            for (int j=count-1;j>=0;j--)work(j);
+            foreach(var b in source)if(b.data.cityID!=-77||b.data.frameID!=-50||
+                b.resources!=null && b.resources.saved_resources.Count!=0)
+                throw new Exception("Observation updated building data");
+            return true;
+        };
+        Func<bool> perform=delegate{return (bool)capture.Invoke(null,new object[]{source,list,run});};
+        var tile=source[8192].current_tile;
+        source[8192].current_tile=null;
+        if(perform()||list.Count!=0)throw new Exception("Accepted stale building");
+        source[8192].current_tile=tile;
+        list.Add(null);
+        if(perform()||list.Count!=1)throw new Exception("Accepted nonempty output");
+        list.Clear();
+        var saved=run;
+        run=delegate(int count,Action<int> work,Action main){work(0);return false;};
+        if(perform()||list.Count!=0)throw new Exception("Committed unsubmitted snapshot");
+        run=saved;
+        if(!perform()||list.Count!=expected)throw new Exception("Missing rows");
+        int at=0;
+        for(int k=0;k<source.Length;k++)
+        {
+            var b=source[k];var row=b.data;
+            if(k%23==0) {
+                if(row.cityID!=-77||row.frameID!=-50||b.resources!=null && b.resources.saved_resources.Count!=0)
+                    throw new Exception("Changed removed structure");
+                continue;
+            }
+            if(row!=list[at++]||row.id!=50000+k||row.frameID!=k%27||row.cityID!=(k%5==0?-1:(1L<<36)+k))
+                throw new Exception("Building order or native field changed");
+            if(k%17==0&&!row.custom_data_flags.Contains("test"))throw new Exception("Lost custom flag");
+            if(k%3!=0)continue;
+            var got=b.resources.saved_resources;
+            if(got.Count!=slots[k].Count)throw new Exception("Nonempty resources");
+            for(int j=0;j<got.Count;j++)if(!ReferenceEquals(got[j],slots[k][j]))throw new Exception("Resource order");
+        }
+        Console.WriteLine("PASS 8193 ordered building rows, removed structures, resource aliases, late invalidation and read-only passes");
+    }
+
+    static void CheckColumnWarmup(Assembly mod)
+    {
+        var page=mod.GetType("CK3TabletopMod.ResidentSection+ActorPage",true);
+        var ready=page.GetMethod("PrepareColumns",BindingFlags.Static|BindingFlags.NonPublic);
+        if(ready==null)throw new Exception("Missing private actor column warmup");
+        const BindingFlags all=BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance;
+        int expected=0;
+        foreach(var f in page.GetFields(all))
+        {
+            var t=f.FieldType;
+            if(t.IsGenericType && t.DeclaringType==page && t.GetMethod("Store",all)!=null)expected++;
+        }
+        if(expected!=9)throw new Exception("Actor page shape");
+        foreach(var f in page.GetFields(BindingFlags.NonPublic|BindingFlags.Public|BindingFlags.Static))
+            if(!f.IsLiteral)throw new Exception("Retained column state");
+        for(int pass=0;pass<2;pass++)
+            if((int)ready.Invoke(null,null)!=expected)throw new Exception("Page stores missed");
+        Console.WriteLine("PASS {0} independent column stores twice before writer roundtrip",expected);
     }
 
     static void CheckActorLists(Assembly mod)
@@ -1064,6 +1329,44 @@ public static class WriterChecks
                     long delta=heap()-started;
                     Console.WriteLine("Scalar write {0} rows=16384 allocated={1}",type,delta);
                     if(delta>1024*1024)throw new Exception("Boxing numeric values in "+type+" "+delta);
+                    // Measure a full capture on this thread. Concurrent worker
+                    // allocations would otherwise be invisible to the counter.
+                    Func<int,Action<int>,Action,bool> inline=delegate(int n,Action<int> visit,Action owner){
+                        for(int i=n-1;i>=0;i--)visit(i);
+                        if(owner!=null)owner();
+                        return true;
+                    };
+                    var capture=split.MakeGenericMethod(type);
+                    object[] full={sample,inline};
+                    var earlier=capture.Invoke(null,full);
+                    if(records==towns)bases[0].name="新城";
+                    else weapons[0].name="新弓";
+                    var later=capture.Invoke(null,full);
+                    if(records==towns)bases[0].name=null;
+                    else weapons[0].name=null;
+                    foreach(var frame in new object[]{later,earlier})
+                    using(var destination=new MemoryStream())
+                    {
+                        write.Invoke(frame,new object[]{destination});
+                        string label=records==towns?"新城":"新弓";
+                        if(System.Text.Encoding.UTF8.GetString(destination.ToArray()).Contains(label)!=(frame==later))
+                            throw new Exception("Overlapping snapshot leases alias "+type);
+                    }
+                    var interrupted=capture.Invoke(null,full);
+                    using(var shortBuffer=new MemoryStream(new byte[16]))
+                    {
+                        try { write.Invoke(interrupted,new object[]{shortBuffer});throw new Exception("Truncated output accepted"); }
+                        catch(TargetInvocationException e){if(!(e.InnerException is NotSupportedException))throw;}
+                    }
+                    long before=heap();
+                    var repeated=capture.Invoke(null,full);
+                    long allocated=heap()-before;
+                    Console.WriteLine("Repeated 16384 {0} captures allocated {1} bytes",type,allocated);
+                    if(allocated>262144)throw new Exception("Repeated scalar snapshot allocation "+type);
+                    write.Invoke(repeated,new object[]{Stream.Null});
+                    try {write.Invoke(repeated,new object[]{Stream.Null});throw new Exception("Snapshot lease consumed twice");}
+                    catch(TargetInvocationException e){if(!(e.InnerException is InvalidOperationException))throw;}
+                    Console.WriteLine("PASS reusing {0} stripes after overlapping saves and output failure",type);
                 }
             }
             var snapshot=split.MakeGenericMethod(type).Invoke(null,new object[]{records,submit});

@@ -160,11 +160,20 @@ namespace CK3TabletopMod
             }
         }
 
+        // Distances are in unscaled tree units from the current viewport
+        // center. Include a whole cell past the card edge to prepare for a
+        // drag. A jump can cross any number of cells in a single event.
+        internal static bool ShowCard(double dx,double dy,double scale,bool path)
+        {
+            return path || Math.Abs(dx*scale)<=432+(84+186)*scale &&
+                Math.Abs(dy*scale)<=268+(43+125)*scale;
+        }
+
         internal sealed class Place
         {
             internal long Id;
             internal int Row;
-            internal double X;
+            internal double X,LocalX;
             internal int Span=1;
             internal long A=-1,B=-1;
             internal bool OnPath;
@@ -218,6 +227,62 @@ namespace CK3TabletopMod
             {
                 if(node.A>=0)Nodes[node.A].X=node.X-(node.Span-Nodes[node.A].Span)*.5;
                 if(node.B>=0)Nodes[node.B].X=node.X+(node.Span-Nodes[node.B].Span)*.5;
+            }
+            PlaceLocalRows(ordered);
+        }
+
+        // Whole-tree coordinates reserve the full width of every ancestor's
+        // branch. Using those coordinates at reading scale pushes the parents
+        // outside the viewport. Keep a second, row-ordered layout for the
+        // cards. The overview continues to use the full branch spans.
+        internal bool Folded {get;private set;}
+        void PlaceLocalRows(List<Place> ordered)
+        {
+            if(ordered[0].Span<=4)
+            {
+                foreach(var p in ordered)p.LocalX=p.X;
+                return;
+            }
+            Folded=true;
+            int first=0;
+            var row=new List<Place>();
+            Place previous=null;
+            while(first<ordered.Count)
+            {
+                int depth=ordered[first].Row;
+                row.Clear();
+                do row.Add(ordered[first++]);
+                while(first<ordered.Count && ordered[first].Row==depth);
+                row.Sort((a,b)=>a.X.CompareTo(b.X));
+
+                // Allow the first two generations a complete pair of slots
+                // on each side. Deeper rows follow the selected branch.
+                double step=depth==-1?2:1.06;
+                double pivot=(row.Count-1)*.5,origin=0;
+                if(depth<-2 && previous!=null)
+                {
+                    int at=-1,last=-1;
+                    for(int i=0;i<row.Count;i++)
+                    {
+                        if(previous.A!=row[i].Id && previous.B!=row[i].Id)continue;
+                        if(at<0)at=i;
+                        last=i;
+                    }
+                    if(at>=0)
+                    {
+                        pivot=(at+last)*.5;
+                        origin=Math.Max(-.8,Math.Min(.8,previous.LocalX));
+                    }
+                }
+                previous=null;
+                foreach(var p in row)
+                {
+                    p.LocalX=origin-pivot*step;
+                    pivot--;
+                    if(p.OnPath)previous=p;
+                    else if((p.A>=0 || p.B>=0) && (previous==null ||
+                        !previous.OnPath && Math.Abs(p.LocalX)<Math.Abs(previous.LocalX)))previous=p;
+                }
             }
         }
     }

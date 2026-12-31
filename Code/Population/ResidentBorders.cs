@@ -10,10 +10,75 @@ namespace CK3TabletopMod
     [HarmonyPatch(typeof(City),nameof(City.recalculateNeighbourCities))]
     internal static class ResidentBorders
     {
+        // Keep the original ordered check if this CLR does not expose a
+        // usable change stamp. A remove may leave the stamp alone on some
+        // runtimes; the count still changes, and a new add must bump it.
+        internal struct Stamp<T> where T:class
+        {
+            static readonly Func<HashSet<T>,int> Version=Resolve();
+            HashSet<T> source;
+            int revision,size;
+
+            static Func<HashSet<T>,int> Resolve()
+            {
+                try
+                {
+                    const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.NonPublic |
+                        System.Reflection.BindingFlags.Instance;
+                    var type=typeof(HashSet<T>);
+                    var field=type.GetField("_version",flags) ?? type.GetField("m_version",flags);
+                    if(field==null || field.FieldType!=typeof(int))return null;
+                    var set=System.Linq.Expressions.Expression.Parameter(type,"set");
+                    var read=System.Linq.Expressions.Expression.Lambda<Func<HashSet<T>,int>>(
+                        System.Linq.Expressions.Expression.Field(set,field),set).Compile();
+                    var test=new HashSet<T>();
+                    int a=read(test);
+                    test.Add(null);
+                    int b=read(test);
+                    test.Remove(null);
+                    int c=read(test);
+                    test.Add(null);
+                    int d=read(test);
+                    test.Clear();
+                    test.Add(null);
+                    return a!=b && b!=d && c!=d && d!=read(test) ? read : null;
+                }
+                catch(Exception) { return null; }
+            }
+
+            internal static bool Available { get { return Version!=null; } }
+
+            internal readonly bool Matches(HashSet<T> set)
+            {
+                return Version!=null && ReferenceEquals(source,set) && set.Count==size && Version(set)==revision;
+            }
+
+            internal void Remember(HashSet<T> set)
+            {
+                if(Version==null)return;
+                source=set;
+                size=set.Count;
+                revision=Version(set);
+            }
+
+            internal bool Same(List<T> prior,HashSet<T> set)
+            {
+                if(set.Count!=prior.Count)return false;
+                if(Matches(set))return true;
+                if(!Border.Same(prior,set))return false;
+                Remember(set);
+                return true;
+            }
+        }
+
         sealed class Border
         {
             internal readonly ResidentDistanceOrder Distances=new ResidentDistanceOrder();
             internal City[] Neighbours = Array.Empty<City>();
+            TileZone[] sites=Array.Empty<TileZone>();
+            Stamp<TileZone> edgeStamp;
+            Stamp<City> allStamp,localStamp;
+            Stamp<Kingdom> foreignStamp;
             internal int Count = -1;
             internal Kingdom Realm;
             internal readonly List<City> All = new List<City>();
@@ -35,20 +100,39 @@ namespace CK3TabletopMod
             {
                 var edges = city.neighbour_zones;
                 if (Count != edges.Count || city.kingdom != Realm) return false;
-                int n=0;
-                foreach (var edge in edges)
-                    if (edge.city != Neighbours[n++]) return false;
+                // A saved set order can only save the enumeration. Ownership
+                // of every edge and city remains a live input on every call.
+                if(edgeStamp.Matches(edges))
+                {
+                    for(int i=0;i<Count;i++)
+                        if(sites[i].city!=Neighbours[i])return false;
+                }
+                else
+                {
+                    int n=0;
+                    foreach(var edge in edges)
+                    {
+                        if(edge.city!=Neighbours[n])return false;
+                        sites[n++]=edge;
+                    }
+                    edgeStamp.Remember(edges);
+                }
                 for (int i=0; i<All.Count; i++)
                     if (All[i].kingdom != Owners[i]) return false;
-                return Same(All,city.neighbours_cities) && Same(Local,city.neighbours_cities_kingdom) &&
-                    Same(Foreign,city.neighbours_kingdoms);
+                return allStamp.Same(All,city.neighbours_cities) && localStamp.Same(Local,city.neighbours_cities_kingdom) &&
+                    foreignStamp.Same(Foreign,city.neighbours_kingdoms);
             }
 
             internal void Rebuild(City city)
             {
                 var edges = city.neighbour_zones;
                 if (Neighbours.Length < edges.Count) Neighbours = new City[Math.Max(edges.Count,Neighbours.Length*2)];
-                else if (Count > edges.Count) Array.Clear(Neighbours,edges.Count,Count-edges.Count);
+                else if (Count > edges.Count)
+                {
+                    Array.Clear(Neighbours,edges.Count,Count-edges.Count);
+                    Array.Clear(sites,edges.Count,Count-edges.Count);
+                }
+                if(sites.Length<Neighbours.Length)sites=new TileZone[Neighbours.Length];
                 Count = -1;
                 All.Clear();
                 Local.Clear();
@@ -62,6 +146,7 @@ namespace CK3TabletopMod
                 foreach (var edge in edges)
                 {
                     var other = edge.city;
+                    sites[slot]=edge;
                     Neighbours[slot++] = other;
                     if (other == null || other == city || !city.neighbours_cities.Add(other)) continue;
                     All.Add(other);
@@ -72,6 +157,10 @@ namespace CK3TabletopMod
                     }
                     else if (city.neighbours_kingdoms.Add(other.kingdom)) Foreign.Add(other.kingdom);
                 }
+                edgeStamp.Remember(edges);
+                allStamp.Remember(city.neighbours_cities);
+                localStamp.Remember(city.neighbours_cities_kingdom);
+                foreignStamp.Remember(city.neighbours_kingdoms);
                 Count = slot;
             }
         }
@@ -132,6 +221,7 @@ namespace CK3TabletopMod
                 struct Pair { internal TileZone From,To; }
                 Pair[] pairs=Array.Empty<Pair>();
                 int count=-1;
+                Stamp<TileZone> inside,outside;
                 readonly List<TileZone> inner=new List<TileZone>();
                 readonly List<TileZone> outer=new List<TileZone>();
 
@@ -156,8 +246,8 @@ namespace CK3TabletopMod
                             changed=true;
                         }
                     }
-                    if(!changed && n==count && Border.Same(inner,city.border_zones) &&
-                        Border.Same(outer,city.neighbour_zones)) return true;
+                    if(!changed && n==count && inside.Same(inner,city.border_zones) &&
+                        outside.Same(outer,city.neighbour_zones)) return true;
                     if(count>n)Array.Clear(pairs,n,count-n);
                     count=n;
                     inner.Clear();
@@ -172,6 +262,8 @@ namespace CK3TabletopMod
                         prior=pair.From;
                         if(city.neighbour_zones.Add(pair.To)) outer.Add(pair.To);
                     }
+                    inside.Remember(city.border_zones);
+                    outside.Remember(city.neighbour_zones);
                     return false;
                 }
             }

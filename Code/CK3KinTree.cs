@@ -41,6 +41,10 @@ namespace CK3TabletopMod
         float scale;
         Vector2 origin,lower,upper;
         int segment;
+        // At most 220 places on this layer. Keep already visited cards until
+        // the layer changes to avoid rebuilding them while panning back.
+        readonly HashSet<long> drawnCards=new HashSet<long>();
+        bool addOnPan;
         internal RectTransform FocusCard {get;private set;}
 
         void ShowTree()
@@ -71,7 +75,7 @@ namespace CK3TabletopMod
             layout=new CK3KinLayout(family,family.Depth.ContainsKey(Selected)?Selected:Query.Root,140);
             points.Clear();
             foreach(var p in layout.Nodes.Values)
-                points[p.Id]=new Vector2((float)p.X*CellW,p.Row*CellH);
+                points[p.Id]=new Vector2((float)p.LocalX*CellW,p.Row*CellH);
             if(Query.Mate>=0)points[Query.Mate]=new Vector2(CellW,0);
             for(int i=0;i<Query.Children.Count;i++)
                 points[Query.Children[i]]=new Vector2((i-(Query.Children.Count-1)*.5f)*CellW,CellH);
@@ -97,6 +101,8 @@ namespace CK3TabletopMod
         void ShowOverview()
         {
             Remove(layer);
+            drawnCards.Clear();
+            addOnPan=false;
             layer=Area(display,"Overview",0,0,GraphW,GraphH);
             guides=null;
             overview=new CK3KinLayout.Overview(layout,Query.Root,Selected,Query.Mate,Query.Children,GraphW,GraphH);
@@ -325,6 +331,20 @@ namespace CK3TabletopMod
             // Panning is unconstrained, including in the compact overview.
             // Fit and Home remain accessible even if every node is off-screen.
             if(overview==null && points.Count>220 && Math.Abs(VisibleRow()-segment)>5){Redraw();return;}
+            if(addOnPan)
+            {
+                var center=(Center-origin)/scale;
+                foreach(var pair in points)
+                {
+                    if(drawnCards.Contains(pair.Key))continue;
+                    var delta=pair.Value-center;
+                    if(!CK3KinLayout.ShowCard(delta.x,delta.y,scale,
+                        pair.Key==Selected || pair.Key==Query.Root || layout.Path.Contains(pair.Key)))continue;
+                    Node(pair.Key,pair.Value);
+                    drawnCards.Add(pair.Key);
+                }
+                if(drawnCards.Count==points.Count)addOnPan=false;
+            }
             layer.localScale=new Vector3(scale,scale,1);
             layer.anchoredPosition=new Vector2(origin.x,-origin.y);
             if(shownZoom!=scale || shownMap!=(overview!=null))
@@ -362,8 +382,11 @@ namespace CK3TabletopMod
             }
             if(Query.Tree.People.Count==1)
                 Label(layer,L("尚无可核对的双亲记录","No recorded parents available"),-200,-123,400,46,20,Dim,TextAnchor.MiddleCenter);
-            foreach(var p in points)
-                if(InSegment(p.Value))Node(p.Key,p.Value);
+            drawnCards.Clear();
+            addOnPan=points.Count>32 && points.Count<=220;
+            if(!addOnPan)
+                foreach(var p in points)
+                    if(InSegment(p.Value))Node(p.Key,p.Value);
             MoveLayer();
         }
 
@@ -374,6 +397,21 @@ namespace CK3TabletopMod
             float w=on?4:2;
             float sign=p.y<=q.y?1:-1;
             float start=p.y+sign*NodeH*.5f,end=q.y-sign*NodeH*.5f;
+            if(layout.Folded && q.y<=-2*CellH && q.y-p.y==CellH)
+            {
+                // The midpoint of neighboring elbow connectors would
+                // overlap. Keep the two short stems on each card and
+                // separate their arms throughout the space between rows.
+                const float stem=5;
+                Box(layer,"From",p.x-w*.5f,start,w,stem+1,color);
+                Box(layer,"To",q.x-w*.5f,end-stem-1,w,stem+1,color);
+                float dx=q.x-p.x,dy=end-start-2*stem;
+                var arm=Box(layer,"Relation",(p.x+q.x)*.5f,(start+end)*.5f,
+                    Mathf.Sqrt(dx*dx+dy*dy)+1,w,color);
+                arm.pivot=Middle;
+                arm.localRotation=Quaternion.Euler(0,0,-Mathf.Atan2(dy,dx)*Mathf.Rad2Deg);
+                return;
+            }
             float mid=(start+end)*.5f;
             if(p.y==q.y){start=end=p.y-NodeH*.5f;mid=start-13;}
             Box(layer,"From",p.x-w*.5f,Mathf.Min(start,mid),w,Mathf.Abs(start-mid)+1,color);

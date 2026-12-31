@@ -40,6 +40,49 @@ public static class DepthTest
         crest.Reset(2,2,1,1,(u,v)=>.33333334f);
         Require(crest.Top(0,.25f,2,2)==.33333334f && crest.Top(.1f,1,.2f,1.5f)==.33333334f,
             "flat landmark depth changed");
+        int owner=System.Threading.Thread.CurrentThread.ManagedThreadId;
+        int cold=0;
+        var hills=new ResidentSurfaceDepth();
+        float Hills(float x,float y)
+        {
+            if(owner!=System.Threading.Thread.CurrentThread.ManagedThreadId)
+                throw new Exception("worker entered height reader");
+            ++cold;
+            return (int)(x+y)%5==0?0f:((int)x^((int)y*27))*.000097f;
+        }
+        hills.Reset(103,78,48,39,Hills);
+        int version=hills.Revision;
+        Require(hills.Cached(3,4,5,6)<0 && cold==0,"worker entered height reader");
+        float peak=hills.Top(3,4,5,6);
+        int warmed=cold;
+        Require(peak==hills.Cached(3,4,5,6) && cold==warmed,"cached peak");
+        Require(hills.Cached(3,4,99,67)<0 && cold==warmed,"partial hit touched a cold vertex");
+        hills.Top(0,0,103,78);
+        Require(cold==49*40,"not every corner was covered");
+        float[] expected=new float[12000];
+        for(int j=0;j<expected.Length;j++)
+        {
+            float x=(j*619%11511-550)*.01f, y=(j*2549%8571-500)*.01f;
+            expected[j]=hills.Top(x-.66f,y-.15f,x+.66f,y+1.28f);
+        }
+        System.Threading.Tasks.Parallel.For(0,8,k=>{
+            for(int j=0;j<expected.Length;j++)
+            {
+                float x=(j*619%11511-550)*.01f,y=(j*2549%8571-500)*.01f;
+                var sample=hills.Cached(x-.66f,y-.15f,x+.66f,y+1.28f);
+                Require(expected[j]==sample,"worker changed a triangle height");
+            }
+        });
+        Require(cold==49*40,"worker touched terrain sampler");
+        hills.Reset(103,78,48,39,Hills);
+        Require(hills.Revision!=version && hills.Cached(3,4,5,6)<0 && cold==49*40,"stale revision");
+        hills.Top(0,0,103,78);
+        float cached=0;
+        for(int j=0;j<2500;j++)cached+=hills.Cached(j%100,23,j%100+1,24);
+        long baseAlloc=GC.GetAllocatedBytesForCurrentThread();
+        for(int j=0;j<50000;j++)cached+=hills.Cached(j%100,23,j%100+1,24);
+        Require(GC.GetAllocatedBytesForCurrentThread()==baseAlloc && cached>0,"allocating cached depth");
+        Console.WriteLine("PASS read-only height: 96000 comparisons, cold cache, partial miss, reset, 50000 queries with 0 B");
         var p=new ResidentSurfaceDepth();
         int reads=0;
         float[,] field={{0,2,3},{1,5,6},{2,6,15}};

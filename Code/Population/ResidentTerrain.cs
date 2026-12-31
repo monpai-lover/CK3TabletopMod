@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Text;
 using System.Threading;
 
 namespace CK3TabletopMod
@@ -59,40 +58,37 @@ namespace CK3TabletopMod
         // Json.NET's ordinary int[] representation uses only these ASCII
         // delimiters and invariant signed decimals. Complete an entire number
         // before flushing, including the scratch space used by ResidentDigits.
-        internal void Write(Stream stream)
+        internal void Write(TextWriter writer)
         {
             var data=Interlocked.Exchange(ref values,null);
             if(data==null)throw new InvalidOperationException("Terrain already written");
             try
             {
                 var buffer=new char[8192];
-                using(var writer=new StreamWriter(stream,new UTF8Encoding(false,true),8192,true))
+                int used=0,cursor=rows;
+                buffer[used++]='[';
+                for(int i=0;i<rows;i++)
                 {
-                    int used=0,cursor=rows;
-                    buffer[used++]='[';
-                    for(int i=0;i<rows;i++)
+                    if(used>buffer.Length-8){writer.Write(buffer,0,used);used=0;}
+                    if(i!=0)buffer[used++]=',';
+                    int length=data[i];
+                    if(length<0)
                     {
-                        if(used>buffer.Length-8){writer.Write(buffer,0,used);used=0;}
-                        if(i!=0)buffer[used++]=',';
-                        int length=data[i];
-                        if(length<0)
-                        {
-                            buffer[used++]='n';buffer[used++]='u';
-                            buffer[used++]='l';buffer[used++]='l';
-                            continue;
-                        }
-                        buffer[used++]='[';
-                        for(int j=0;j<length;j++)
-                        {
-                            if(used>buffer.Length-25){writer.Write(buffer,0,used);used=0;}
-                            if(j!=0)buffer[used++]=',';
-                            used=ResidentDigits.Put(buffer,used,data[cursor++]);
-                        }
-                        buffer[used++]=']';
+                        buffer[used++]='n';buffer[used++]='u';
+                        buffer[used++]='l';buffer[used++]='l';
+                        continue;
+                    }
+                    buffer[used++]='[';
+                    for(int j=0;j<length;j++)
+                    {
+                        if(used>buffer.Length-25){writer.Write(buffer,0,used);used=0;}
+                        if(j!=0)buffer[used++]=',';
+                        used=ResidentDigits.Put(buffer,used,data[cursor++]);
                     }
                     buffer[used++]=']';
-                    writer.Write(buffer,0,used);
                 }
+                buffer[used++]=']';
+                writer.Write(buffer,0,used);
             }
             finally
             {

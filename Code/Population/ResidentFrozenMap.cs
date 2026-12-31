@@ -596,17 +596,17 @@ namespace CK3TabletopMod
 
             void Write(Stream stream)
             {
-                int begin = 0;
-                foreach (var g in grids)
+                using (var output = new ResidentSection.Encoder(stream,65536))
                 {
-                    stream.Write(world,begin,g.Offset-begin);
-                    g.Write(stream);
-                    begin = g.Offset+2;
-                }
-                stream.Write(world,begin,offset-begin);
-                int emitted = 0;
-                using (var output = new StreamWriter(stream,new UTF8Encoding(false,true),65536,true))
-                {
+                    int begin = 0;
+                    foreach (var g in grids)
+                    {
+                        stream.Write(world,begin,g.Offset-begin);
+                        g.WriteTo(output);
+                        begin = g.Offset+2;
+                    }
+                    stream.Write(world,begin,offset-begin);
+                    int emitted = 0;
                     var serializer=new JsonSerializer { DefaultValueHandling=DefaultValueHandling.IgnoreAndPopulate };
                     for(int i=0;i<native.Length;i++)
                     {
@@ -650,16 +650,19 @@ namespace CK3TabletopMod
                     }
                     output.Write(buffer.Text,0,buffer.Used);
                     buffer.Used = 0;
+                    // The intervening map fragments already contain UTF-8.
+                    // Finish the actor bytes before copying the next fragment.
+                    output.Flush();
+                    if (emitted != Count) throw new InvalidDataException("Wrong number of residents");
+                    int next = offset;
+                    foreach (var s in sections)
+                    {
+                        stream.Write(world,next,s.Offset-next);
+                        s.WriteTo(output);
+                        next = s.Offset+2;
+                    }
+                    stream.Write(world,next,length-next);
                 }
-                if (emitted != Count) throw new InvalidDataException("Wrong number of residents");
-                int next = offset;
-                foreach (var s in sections)
-                {
-                    stream.Write(world,next,s.Offset-next);
-                    s.Write(stream);
-                    next = s.Offset+2;
-                }
-                stream.Write(world,next,length-next);
             }
         }
     }

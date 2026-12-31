@@ -4,8 +4,52 @@ using CK3TabletopMod;
 
 public static class StreetWorkerTests
 {
+    // The worker that completes the final block must release the owner only.
+    // Join an observer to the idle queue AFTER the start signal of this run.
+    static void CheckCompletion()
+    {
+        using(var w=new ResidentWorkers(4))
+        using(var parked=new ManualResetEventSlim(false))
+        using(var invoked=new ManualResetEventSlim(false))
+        {
+            var gate=typeof(ResidentWorkers).GetField("gate",
+                System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(w);
+            int woken=-1;
+            Thread observer=new Thread(()=>{
+                lock(gate)
+                {
+                    parked.Set();
+                    woken=Monitor.Wait(gate,300)?1:0;
+                }
+            }){IsBackground=true};
+            int finished=0;
+            w.Run(1,i=>{
+                invoked.Set();
+                if(!parked.Wait(3000))throw new Exception("observer did not park");
+                lock(gate){}
+                Thread.Sleep(40);
+                Interlocked.Increment(ref finished);
+            },CancellationToken.None,()=>{
+                if(!invoked.Wait(3000))throw new Exception("worker did not start");
+                observer.Start();
+            });
+            if(finished!=1 || !observer.Join(4000))throw new Exception("no completion");
+            if(woken!=0)throw new Exception("join woke the idle workers");
+            int output=0;
+            for(int j=1;j<=1800;j++)
+            {
+                int want=j%9;
+                w.Run(want,i=>Interlocked.Increment(ref output),CancellationToken.None,null,j%5);
+                if(output!=want)throw new Exception("stale completion");
+                output=0;
+            }
+        }
+        Console.WriteLine("PASS quiet join, 1800 empty and short rounds");
+    }
+
     public static string Check()
     {
+        CheckCompletion();
         int[] seen = new int[777];
         int passes = 0;
         using (var w = new ResidentWorkers(3))

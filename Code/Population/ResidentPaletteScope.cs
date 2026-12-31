@@ -102,6 +102,40 @@ namespace CK3TabletopMod
                 else unit.prepareForSave();
             }
 
+            // Intercept the one unmodified foreach after the unit callbacks.
+            // Return the native iterator unchanged on any unsupported shape.
+            static void BindBuildings(List<CodeInstruction> ops)
+            {
+                var method=AccessTools.Method(typeof(SimSystemManager<Building,BuildingData>),
+                    "GetEnumerator",Type.EmptyTypes);
+                if(method==null || method.ReturnType!=typeof(IEnumerator<Building>))return;
+                int actor=ops.FindLastIndex(op=>op.Calls(AccessTools.Method(typeof(PaletteScope),nameof(PrepareUnit))));
+                if(actor<0)return;
+                int read=ops.FindIndex(op=>op.Calls(method));
+                if(read<=actor || read+19>=ops.Count || ops[read].labels.Count!=0 ||
+                   ops[read].blocks.Count!=0 || ops.FindLastIndex(op=>op.Calls(method))!=read ||
+                   !ops[read-1].LoadsField(AccessTools.Field(typeof(MapBox),nameof(MapBox.buildings))) ||
+                   !ops[read+7].LoadsField(AccessTools.Field(typeof(Building),nameof(Building.data))) ||
+                   !ops[read+8].LoadsField(AccessTools.Field(typeof(BuildingData),nameof(BuildingData.state))) ||
+                   !ops[read+9].LoadsConstant((long)BuildingState.Removed) ||
+                   ops[read+10].opcode!=OpCodes.Beq_S && ops[read+10].opcode!=OpCodes.Beq ||
+                   !ops[read+12].Calls(AccessTools.Method(typeof(Building),nameof(Building.prepareForSave))) ||
+                   !ops[read+14].LoadsField(AccessTools.Field(typeof(SavedMap),nameof(SavedMap.buildings))) ||
+                   !ops[read+16].LoadsField(AccessTools.Field(typeof(Building),nameof(Building.data))) ||
+                   !ops[read+17].Calls(AccessTools.Method(typeof(List<BuildingData>),"Add")) ||
+                   !ops[read+19].Calls(AccessTools.Method(typeof(System.Collections.IEnumerator),"MoveNext")))return;
+                ops[read].opcode=OpCodes.Call;
+                ops[read].operand=AccessTools.Method(typeof(PaletteScope),nameof(Buildings));
+                ops.Insert(read,new CodeInstruction(OpCodes.Ldarg_0));
+            }
+
+            static IEnumerator<Building> Buildings(BuildingManager source,SavedMap map)
+            {
+                if(current!=null && AutoScope.request && ResidentBuildingRows.TryAppend(source,map))
+                    return ((IEnumerable<Building>)Array.Empty<Building>()).GetEnumerator();
+                return source.GetEnumerator();
+            }
+
             // Both paths stay inside the existing pair of pool scopes. Never
             // branch over the metadata, actor or building save callbacks.
             static void EnableRows(List<CodeInstruction> ops,ILGenerator generator)
@@ -149,6 +183,7 @@ namespace CK3TabletopMod
                 if (ops.FindAll(op=>op.Calls(name)).Count != 1 || ops.FindAll(op=>op.Calls(id)).Count != 2)
                     return ops;
                 EnableRows(ops,generator);
+                BindBuildings(ops);
                 foreach (var op in ops)
                 {
                     if (op.Calls(name)) op.operand = AccessTools.Method(typeof(PaletteScope),nameof(Label));

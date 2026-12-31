@@ -72,12 +72,14 @@ namespace CK3TabletopMod
                 // delegates. Resolve code once, without invoking callbacks or
                 // holding native addresses outside the runtime.
                 foreach(var type in new[] {
-                    typeof(ResidentPreview),typeof(ResidentGround),typeof(ResidentSection),typeof(ResidentSaveCounts),
+                    typeof(PreviousPreviews),typeof(ResidentPreviewRows<MapMetaData>),
+                    typeof(ResidentPreview),typeof(ResidentGround),typeof(ResidentBuildingRows),typeof(ResidentSection),typeof(ResidentSaveCounts),
                     typeof(ResidentStatistics),typeof(ResidentSaveJob),typeof(AutoList),
                     typeof(FrameWriter),typeof(FrozenMap),typeof(SectionConverter),typeof(SavedVitals),typeof(ResidentHistoryStrings),
                     typeof(AutoConverter),typeof(ResidentIndex<Resident>.Presence)
                 }) count+=PrepareCapture(type);
                 count+=PrepareCode(typeof(ResidentDispatch),"RunCapture","ReleaseReaders");
+                count+=ResidentSection.ActorPage.PrepareColumns();
                 count+=ResidentWarmTables.Prepare(typeof(ResidentSection),new[] {
                     typeof(BuildingData),typeof(ItemData),typeof(FamilyData),typeof(CityData),typeof(KingdomData),
                     typeof(ClanData),typeof(ArmyData),typeof(CultureData),typeof(ReligionData),

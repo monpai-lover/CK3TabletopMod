@@ -10,6 +10,9 @@ namespace CK3TabletopMod
     internal sealed class ResidentWorkers : IDisposable
     {
         readonly object gate = new object();
+        // A completed batch has one waiter. Signal that owner separately
+        // so it need not compete with sleepers from the dispatch queue.
+        readonly object joined = new object();
         readonly Thread[] workers;
         int generation, running, cursor, end, helpers;
         bool open, closed;
@@ -59,7 +62,8 @@ namespace CK3TabletopMod
                 Consume();
                 lock (gate)
                 {
-                    if (--running == 0 && !open) Monitor.PulseAll(gate);
+                    if (--running == 0 && !open)
+                        lock (joined) Monitor.Pulse(joined);
                 }
             }
         }
@@ -117,12 +121,29 @@ namespace CK3TabletopMod
             // still mandatory, including cancellation and exceptions.
             if(workers.Length<=5)
                 for (int i=0; i<96 && Volatile.Read(ref running)!=0; i++) Thread.SpinWait(12);
+            bool waiting;
             lock (gate)
             {
                 open = false;
-                while (running != 0) Monitor.Wait(gate);
-                update = null;
-                cancel = default(CancellationToken);
+                waiting = running != 0;
+                if (!waiting)
+                {
+                    update = null;
+                    cancel = default(CancellationToken);
+                }
+            }
+            if (waiting)
+            {
+                // Closing the gate prevents new claims. A finisher may still
+                // signal before the owner parks. Check the count while holding
+                // the signal lock and always release it before rejoining gate.
+                lock (joined)
+                    while (Volatile.Read(ref running) != 0) Monitor.Wait(joined);
+                lock (gate)
+                {
+                    update = null;
+                    cancel = default(CancellationToken);
+                }
             }
             failure?.Throw();
             token.ThrowIfCancellationRequested();

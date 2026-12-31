@@ -47,6 +47,34 @@ namespace CK3TabletopMod
                     if(fresh.Clear(tiles[hostile])) throw new Exception("false negative");
                 }
             }
+            // No allegiance is shared past a single radius-one search.
+            // IDs can be zero, negative for wild realms, or reused later.
+            long[] ids={0,-1,1,long.MinValue,long.MaxValue,2,-33,2147483649};
+            var rng=new Random(71403);
+            int avoided=0;
+            for(int j=0;j<32000;j++)
+            {
+                var watch=new PatrolSight<Tile>();
+                int mask=rng.Next(256),seen=0;
+                for(int tile=0;tile<8;tile++)
+                for(int i=0,limit=rng.Next(11);i<limit;i++)
+                {
+                    int k=rng.Next(8);
+                    long id=ids[k];
+                    bool enemy=(mask&(1<<k))!=0;
+                    if(watch.Friendly(id))
+                    {
+                        if(enemy || (seen&(1<<k))==0)throw new Exception("Invalid enemy omission");
+                        avoided++;
+                    }
+                    else if(!enemy)
+                    {
+                        seen|=1<<k;
+                        watch.Friend(id);
+                    }
+                }
+            }
+            if(avoided<50000)throw new Exception("no patrol reuse");
             if(hits<30000 || checks==0)throw new Exception("no reuse");
             return "PASS 131072 local patrol visits, fresh enemy checks after each column, "+hits+" safe hits";
         }

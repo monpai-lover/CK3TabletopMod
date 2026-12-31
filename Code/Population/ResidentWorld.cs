@@ -42,6 +42,7 @@ namespace CK3TabletopMod
         {
             try { FinishSnapshot(true); }
             finally { ReleaseWriter(); }
+            PreviousPreviews.Clear();
             readyVitals=null;
             RegisterBook.ConfigureReserve(0);
             Enabled = false;

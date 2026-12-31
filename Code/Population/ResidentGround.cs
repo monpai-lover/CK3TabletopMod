@@ -25,6 +25,8 @@ namespace CK3TabletopMod
                 {
                     int runs = 0;
                     int previous = -1;
+                    TileType priorBottom=null;
+                    TopTileType priorTop=null;
                     int index = y*width;
                     for (int x=0; x<width; x++,index++)
                     {
@@ -33,15 +35,25 @@ namespace CK3TabletopMod
                         image?.Draw(t,index);
                         var bottom = t.main_type;
                         var top = t.top_type;
-                        int key=bottom.index_id;
-                        int id=top==null ? local.Resolve(key,bottom.id,false,null) :
-                            local.Resolve(unchecked(key+37*(1+top.index_id)),bottom.id,true,top.id);
-                        if (id==previous) sizes[runs-1]++;
+                        // Asset identity is sufficient for a repeated label
+                        // within this read-only pass. Distinct assets can still
+                        // resolve to the same label through the palette.
+                        if (previous>=0 && ReferenceEquals(priorBottom,bottom) &&
+                            ReferenceEquals(priorTop,top)) sizes[runs-1]++;
                         else
                         {
-                            keys[runs] = id;
-                            sizes[runs++] = 1;
-                            previous = id;
+                            int key=bottom.index_id;
+                            int id=top==null ? local.Resolve(key,bottom.id,false,null) :
+                                local.Resolve(unchecked(key+37*(1+top.index_id)),bottom.id,true,top.id);
+                            priorBottom=bottom;
+                            priorTop=top;
+                            if (id==previous) sizes[runs-1]++;
+                            else
+                            {
+                                keys[runs]=id;
+                                sizes[runs++]=1;
+                                previous=id;
+                            }
                         }
                         if (burn[index]) Fires.Add(index);
                         var data = t.data;
@@ -58,6 +70,13 @@ namespace CK3TabletopMod
             }
         }
 
+        // More stripes reduce the wait on a slow worker when the map is
+        // large. On a small map the extra palettes cost more than they save.
+        internal static int PartitionCount(int tiles,int readers)
+        {
+            return tiles>=1048576 && readers>=5 ? 72:24;
+        }
+
         internal static bool Fill(SavedMap map,Action actors=null)
         {
             if (map.width<=0 || map.height<=0 || map.width>512 || map.height>512 ||
@@ -71,7 +90,7 @@ namespace CK3TabletopMod
                 burn.Length<tiles.Length) return false;
             var ids = new int[height][];
             var sizes = new int[height][];
-            const int parts = 24;
+            int parts=PartitionCount(tiles.Length,ResidentDispatch.ReadyReaders);
             var tasks = new Stripe[parts];
             var image = ResidentPreview.Share(tiles,parts);
             Action<int> fill = i =>

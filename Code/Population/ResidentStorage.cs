@@ -1345,6 +1345,42 @@ namespace CK3TabletopMod
             internal long Culture { get { return Full != null ? Full.culture : Packed.Group.Culture; } }
             internal uint Seed { get { return Full != null ? Mix(Full.id) : Packed.Seed; } }
 
+            // Transfer one registered address in native street order.
+            // Resolve the handle once. Each adjacent occupant is still
+            // generation-checked when its own forward/back link is changed.
+            void ChangeAddress(int location)
+            {
+                var page=Checked;
+                int at=Offset;
+                ref var row=ref page.Rows[at];
+                var town=page.Owners==null ? page.Primary : page.Owners[at];
+                if (row.PlaceId!=-2) UnlinkAddress(town,ref row);
+                town.SampledAt=-1;
+                row.PlaceId=location;
+                var book=town.Addresses;
+                if (book.TryGetValue(location,out row.NextAt)) row.NextAt.PrevAt=this;
+                book[location]=this;
+            }
+
+            internal void LeaveAddress()
+            {
+                var page=Checked;
+                int at=Offset;
+                UnlinkAddress(page.Owners==null ? page.Primary : page.Owners[at],ref page.Rows[at]);
+            }
+
+            static void UnlinkAddress(Town town,ref State row)
+            {
+                var prev=row.PrevAt;
+                var next=row.NextAt;
+                if (!prev.Empty) prev.NextAt=next;
+                else if (!next.Empty) town.Addresses[row.PlaceId]=next;
+                else town.Addresses.Remove(row.PlaceId);
+                if (!next.Empty) next.PrevAt=prev;
+                row.NextAt=row.PrevAt=default(Resident);
+                row.PlaceId=-2;
+            }
+
             internal void PositionAt(WorldTile tile)
             {
                 // Resolve the generation and owner once for this position edit.

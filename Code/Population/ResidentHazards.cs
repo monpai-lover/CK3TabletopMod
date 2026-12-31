@@ -37,28 +37,6 @@ namespace CK3TabletopMod
                 if (location!=PlaceId) ChangeAddress(location);
             }
 
-            void ChangeAddress(int location)
-            {
-                if (PlaceId != -2) LeaveAddress();
-                var book = Home.Addresses;
-                Home.SampledAt = -1;
-                PlaceId = location;
-                if (book.TryGetValue(location,out NextAt)) NextAt.PrevAt = this;
-                book[location] = this;
-            }
-
-            internal void LeaveAddress()
-            {
-                ref var row=ref Row;
-                var prev=row.PrevAt;
-                var next=row.NextAt;
-                if (!prev.Empty) prev.NextAt=next;
-                else if (!next.Empty) Home.Addresses[row.PlaceId]=next;
-                else Home.Addresses.Remove(row.PlaceId);
-                if (!next.Empty) next.PrevAt=prev;
-                row.NextAt=row.PrevAt=default(Resident);
-                row.PlaceId=-2;
-            }
         }
 
         static bool ValidHome(WorldTile tile, City c)

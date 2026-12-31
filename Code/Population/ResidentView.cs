@@ -330,7 +330,39 @@ namespace CK3TabletopMod
             static double clock;
             static Matrix4x4 view;
 
-            internal static void Reset() { available = null; }
+            struct Height
+            {
+                internal float X,Y,Value;
+            }
+            static readonly Height[] heights=new Height[MaxDrawn];
+            static int sampled,revision;
+            static ResidentSurfaceDepth terrain;
+
+            internal static void Reset()
+            {
+                terrain=null;
+                sampled=0;
+                available=null;
+            }
+
+            internal static void Keep(int source,int target)
+            {
+                if(terrain==null)return;
+                if(target!=source)heights[target]=heights[source];
+                sampled=target+1;
+            }
+
+            internal static float Top(int slot,ResidentSurfaceDepth surface,Vector2 p)
+            {
+                // A hover can replace the last retained entry after clipping.
+                // A newly arrived resident never inherits the old occupant's Z.
+                if(slot<sampled && ReferenceEquals(terrain,surface) && surface.Revision==revision)
+                {
+                    ref var entry=ref heights[slot];
+                    if(entry.Value>=0 && entry.X==p.x && entry.Y==p.y)return entry.Value;
+                }
+                return surface.Top(p.x-.66f,p.y-.15f,p.x+.66f,p.y+1.28f);
+            }
 
             internal static bool CanRead()
             {
@@ -342,7 +374,14 @@ namespace CK3TabletopMod
 
             internal static bool Run(double now, ref Matrix4x4 matrix)
             {
+                sampled=0;
+                terrain=null;
                 if (visible.Count < 192 || !CanRead())return false;
+                if(CK3Terrain3DRenderer.FastElevationActive && visible.Count>=384)
+                {
+                    terrain=CK3Terrain3DRenderer.SpriteSurface;
+                    if(terrain!=null)revision=terrain.Revision;
+                }
                 view = matrix;
                 clock = now;
                 lanes = visible.Count>=600 ? 4 : 3;
@@ -367,6 +406,12 @@ namespace CK3TabletopMod
                     {
                         ChooseFrame(trip,clock);
                         status[i]=3;
+                    }
+                    if(terrain!=null && (status[i]==3 || status[i]==1))
+                    {
+                        var p=trip.Position;
+                        heights[i]=new Height { X=p.x,Y=p.y,
+                            Value=terrain.Cached(p.x-.66f,p.y-.15f,p.x+.66f,p.y+1.28f) };
                     }
                 }
             }
@@ -487,7 +532,10 @@ namespace CK3TabletopMod
                     int state = Projection.status[i];
                     if (state == 2) trip.Person.Home.Stale = true;
                     else if (state==3 ? AcceptFrame(trip) : state==1 && Pose(trip,now))
+                    {
+                        Projection.Keep(i,kept);
                         visible[kept++] = trip;
+                    }
                 }
                 else if (trip.Seen == lastDraw && InView(trip,now,ref matrix))
                     visible[kept++] = trip;

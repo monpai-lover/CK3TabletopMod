@@ -78,6 +78,69 @@ namespace TreeLayoutTests
                 null,null,id==511?500:2,id==301?LineagePerson.Lord:0,0));
             var first=new CK3KinLayout(demo,1,140);
             Must(first.Nodes.Count==140);
+            // Every card intersecting a viewport, even by one pixel, must
+            // be materialized. At entry the dense rows are outside the window.
+            var eager=new HashSet<long>();
+            foreach(var place in first.Nodes.Values)
+                if(CK3KinLayout.ShowCard(place.LocalX*186,place.Row*125,.87,place.OnPath))eager.Add(place.Id);
+            Must(eager.Count>=7 && eager.Count<=24);
+            foreach(long id in new long[]{1,2,3,4,5,6,7})Must(eager.Contains(id));
+            foreach(double scale in new[]{.45,.52,.87,1.02,1.75})
+            {
+                var drawn=new HashSet<long>();
+                foreach(var target in first.Nodes.Values)
+                {
+                    foreach(var place in first.Nodes.Values)
+                    {
+                        double dx=(place.LocalX-target.LocalX)*186,dy=(place.Row-target.Row)*125;
+                        bool visible=Math.Abs(dx*scale)<=432+84*scale && Math.Abs(dy*scale)<=268+43*scale;
+                        bool begin=CK3KinLayout.ShowCard(dx,dy,scale,place.OnPath);
+                        if(visible || place.OnPath)Must(begin);
+                        if(begin)drawn.Add(place.Id);
+                    }
+                    Must(drawn.Contains(target.Id));
+                }
+                Must(drawn.Count==first.Nodes.Count && CK3KinLayout.ShowCard(88888,-88888,scale,true));
+                Must(!CK3KinLayout.ShowCard(99999,99999,scale,false));
+            }
+            // At 87% both parents and all grandparents fit inside
+            // the centered 864 by 536 viewport, including the card borders.
+            foreach(long id in new long[]{1,2,3,4,5,6,7})
+            {
+                var p=first.Nodes[id];
+                Must((Math.Abs(p.LocalX)*186+84)*.87<=432-8);
+                Must((-p.Row*125+43)*.87<=268-8);
+            }
+            for(int selected=1;selected<=511;selected++)
+            {
+                var around=new CK3KinLayout(demo,selected,140);
+                var last=new Dictionary<int,List<CK3KinLayout.Place>>();
+                foreach(var p in around.Nodes.Values)
+                {
+                    if(!last.TryGetValue(p.Row,out var row))last[p.Row]=row=new List<CK3KinLayout.Place>();
+                    foreach(var q in row)
+                    {
+                        Must(Math.Abs(q.LocalX-p.LocalX)>=.9999);
+                        Must((q.LocalX-p.LocalX)*(q.X-p.X)>0);
+                    }
+                    row.Add(p);
+                }
+                Must(around.Nodes[1].LocalX==0);
+                long prev=-1;
+                foreach(long current in demo.Path(selected))
+                {
+                    var p=around.Nodes[current];
+                    if(prev!=-1)
+                    {
+                        var child=around.Nodes[prev];
+                        Must(Math.Abs(p.LocalX-child.LocalX)<=1.75);
+                    }
+                    prev=current;
+                }
+                foreach(long parent in new[]{around.Nodes[selected].A,around.Nodes[selected].B})
+                    if(parent>=0)Must(Math.Abs(around.Nodes[parent].LocalX-around.Nodes[selected].LocalX)<=1.75);
+            }
+
             foreach(long id in demo.Path(demo.Famous))Must(first.Nodes.ContainsKey(id));
             foreach(long id in demo.Path(demo.Nearby))Must(first.Nodes.ContainsKey(id));
             foreach(long focus in new long[]{1,demo.Famous,demo.Nearby})

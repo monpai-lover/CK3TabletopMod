@@ -125,6 +125,29 @@ namespace CK3TabletopMod
             Values<NameEntry> names;
             Contents contents;
 
+            // Compile the same closed copy loops as the save workers. Use only
+            // local BCL collections. No actors, resource objects or pools are
+            // needed, and no buffers survive the large-map loading phase.
+            internal static int PrepareColumns()
+            {
+                return PrepareColumn<int>()+PrepareColumn<long>()+PrepareColumn<float>()+
+                    PrepareColumn<bool>()+PrepareColumn<string>()+PrepareColumn<ResourceContainer>()+
+                    PrepareList<long>()+PrepareList<string>()+PrepareList<NameEntry>();
+            }
+
+            static int PrepareColumn<T>()
+            {
+                var column=new Column<T>();
+                column.Store(null);
+                return column.StoreValues(new Dictionary<string,T> { { string.Empty,default(T) } }).Count;
+            }
+
+            static int PrepareList<T>()
+            {
+                var column=new Values<T>();
+                return column.Store(new List<T> { default(T) }).Count;
+            }
+
             // Each index is assigned once by the worker that owns this page.
             // Null results and exceptional rows still follow the original path.
             internal ActorData Store(int index, ActorData a)
