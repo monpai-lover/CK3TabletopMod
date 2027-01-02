@@ -27,6 +27,8 @@ namespace CK3TabletopMod
 
         private string _modFolderPath;
         private AssetBundle _bundle;
+        internal Shader HouseHeightShader { get; private set; }
+        internal Shader TerrainHeightShader { get; private set; }
         private TabletopMetricsSet _metrics = new TabletopMetricsSet();
 
         private readonly Dictionary<string, Shader> _bundleShaders = new Dictionary<string, Shader>(StringComparer.OrdinalIgnoreCase);
@@ -256,6 +258,12 @@ namespace CK3TabletopMod
                         }
                     }
                 }
+
+                // Load the matching receiver and caster shaders as one set.
+                // This also works with the original released tabletop bundle.
+                HouseHeightShader = CK3HouseLighting.Load(_modFolderPath, _bundleShaders);
+                _bundleShaders.TryGetValue(CK3TerrainLighting.CasterName, out var terrainHeight);
+                TerrainHeightShader = terrainHeight;
 
                 // Load pre-configured ready-to-use auxiliary materials from bundle
                 _sourceFrameMatTgp = _bundle.LoadAsset<Material>(_metrics.bundleAssets.frameMaterialTgp);

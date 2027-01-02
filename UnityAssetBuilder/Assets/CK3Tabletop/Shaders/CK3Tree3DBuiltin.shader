@@ -52,6 +52,7 @@ Shader "Custom/CK3Tree3DBuiltin"
             #pragma multi_compile_instancing
 
             #include "UnityCG.cginc"
+            #include "CK3TerrainLight.cginc"
 
             sampler2D _BaseMap;
             float4 _BaseMap_ST;
@@ -259,7 +260,7 @@ Shader "Custom/CK3Tree3DBuiltin"
                     albedoLin = lerp(albedoLin, CK3ToLinear(float3(0.950, 0.948, 0.960)), frostW);
                 }
 
-                float3 toLight = SafeNormalize(_SunDir.xyz, float3(-0.5, 0.2, -0.8));
+                float3 toLight = CK3SunDirection(_SunDir.xyz);
                 float3 toCamera = SafeNormalize(_WorldSpaceCameraPos - i.posWS, float3(0.0, 0.0, -1.0));
                 float3 halfDir = SafeNormalize(toCamera + toLight, N);
 
@@ -286,7 +287,9 @@ Shader "Custom/CK3Tree3DBuiltin"
                 float upFactor = saturate(-N.z * 0.5 + 0.5);
                 float3 hemiAmb = lerp(CK3ToLinear(_GroundAmbient.rgb), CK3ToLinear(_SkyAmbient.rgb), upFactor);
 
-                float3 color = (directDiff + directSpec + hemiAmb * albedoLin + sss) * canopyAo;
+                float ridge = CK3RidgeShadow(i.posWS, float3(0,0,-1));
+                float sun = 1.0 - ridge * lerp(0.80, 0.32, saturate(_CK3NightAmount));
+                float3 color = ((directDiff + directSpec) * sun + hemiAmb * albedoLin + sss * lerp(0.45, 1.0, sun)) * canopyAo;
 
                 // Plan A Era Atmosphere: drifting cloud shadows, age tint & moonlit night
                 float2 cloudDrift = float2(-1.0, 0.4) * (_Time.y * 0.0065);

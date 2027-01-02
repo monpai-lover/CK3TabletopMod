@@ -251,6 +251,7 @@ namespace CK3TabletopMod
             public int Cx;
             public int Cy;
             public Bounds WorldBounds;
+            public bool ShadowDirty = true;
             public bool Dirty;
             public bool Queued;
 
@@ -281,6 +282,7 @@ namespace CK3TabletopMod
 
             public void ClearAllBuckets()
             {
+                ShadowDirty = true;
                 for (int i = 0; i < TreeProtoCount; i++) TreeBuckets[i].Clear();
                 for (int i = 0; i < BushProtoCount; i++) BushBuckets[i].Clear();
                 WheatBucket.Clear();
@@ -395,6 +397,8 @@ namespace CK3TabletopMod
         private readonly Matrix4x4[] _uploadMatrices = new Matrix4x4[MaxBatchSize];
         private readonly Vector4[] _uploadColors = new Vector4[MaxBatchSize];
         private MaterialPropertyBlock _mpb;
+        private readonly CK3HouseLighting _houseLighting = new CK3HouseLighting();
+        private readonly List<PropSpatialChunk> _shadowChunks = new List<PropSpatialChunk>(16);
 
         // Local +Y up -> WorldBox -Z (towards camera), local +Z north -> WorldBox +Y
         private static readonly Quaternion UprightBaseRot = Quaternion.Euler(-90.0f, 0.0f, 0.0f);
@@ -489,6 +493,8 @@ namespace CK3TabletopMod
 
         private void OnDisable()
         {
+            _houseLighting.Release();
+            _shadowChunks.Clear();
             TabletopConfig.OnProps3DSettingsChanged -= HandleSettingsChanged;
             TabletopConfig.OnVisualSettingsChanged -= HandleSettingsChanged;
             TabletopConfig.OnEnabledChanged -= HandleSettingsChanged;
@@ -524,6 +530,8 @@ namespace CK3TabletopMod
 
         public void OnWorldCleared()
         {
+            _houseLighting.Release();
+            _shadowChunks.Clear();
             _chunks = null;
             _chunkCols = 0;
             _chunkRows = 0;
@@ -1609,6 +1617,9 @@ namespace CK3TabletopMod
 
         private void LateUpdate()
         {
+            // Early returns (loading, changing camera, F7, paper) must not
+            // leave the previous world's projection on a receiver.
+            _houseLighting.Hide();
             LastRiderCutaways=RiderBoxHits=0;
             _riderSight=default(SaddleSight);
             _lastRenderedTreeCount = 0;
@@ -1787,7 +1798,7 @@ namespace CK3TabletopMod
 
             if (TabletopConfig.EnableCK3Buildings && _loadedBuildingProtoCount > 0 && _visibleChunks.Count > 0)
             {
-                RenderSpatialBuildings(cam, flatFactor, isLod1);
+                RenderSpatialBuildings(cam, camCtrl, t3d, flatFactor, isLod1);
             }
 
             if (TabletopConfig.EnableCK3Buildings && _loadedWallProtoCount > 0 && _visibleChunks.Count > 0)
@@ -1884,7 +1895,27 @@ namespace CK3TabletopMod
             _lastRenderedBushCount = submitted;
         }
 
-        private void RenderSpatialBuildings(Camera cam, float flatFactor, bool useLod1)
+        private void PrepareHouseShadows(Camera cam, TabletopCameraController controller,
+            CK3Terrain3DRenderer terrain, float flatFactor, bool lod)
+        {
+            float zoom = controller.CurrentOrthoSize;
+            if (terrain == null || !terrain.Is3DTerrainVisible || zoom >= CK3HouseLighting.FadeEnd) return;
+            bool dirty = _shadowChunks.Count != _visibleChunks.Count;
+            for (int i = 0; !dirty && i < _visibleChunks.Count; ++i)
+                dirty = _shadowChunks[i] != _visibleChunks[i] || _visibleChunks[i].ShadowDirty;
+            if (!_houseLighting.Begin(controller.LogicalFocusXY, zoom, cam.aspect, terrain.TerrainSun,
+                lod, flatFactor, dirty, _riderSight.Active)) return;
+
+            _shadowChunks.Clear();
+            for (int i = 0; i < _visibleChunks.Count; ++i)
+            {
+                _visibleChunks[i].ShadowDirty = false;
+                _shadowChunks.Add(_visibleChunks[i]);
+            }
+        }
+
+        private void RenderSpatialBuildings(Camera cam, TabletopCameraController controller,
+            CK3Terrain3DRenderer terrain, float flatFactor, bool useLod1)
         {
             int visChunks = _visibleChunks.Count;
             int totalAvail = 0;
@@ -1895,6 +1926,7 @@ namespace CK3TabletopMod
             }
             if (totalAvail == 0) return;
 
+            PrepareHouseShadows(cam, controller, terrain, flatFactor, useLod1);
             int budget = useLod1 ? 3200 : MaxVisibleBuildingsPerFrame;
             float keepRatio = totalAvail > budget ? ((float)budget / totalAvail) : 1.0f;
 
@@ -1909,6 +1941,7 @@ namespace CK3TabletopMod
                     p, -1,
                     BucketKind.Building);
             }
+            _houseLighting.Finish();
             _lastRenderedBuildingCount = submitted;
         }
 
@@ -2345,6 +2378,8 @@ namespace CK3TabletopMod
             if (clearView) ClearRiderView(mesh,count,foliage);
             _mpb.Clear();
             _mpb.SetVectorArray(PropInstanceColor, _uploadColors);
+            if (_houseLighting.Recording)
+                _houseLighting.Record(mesh, submeshIndex, mat, _uploadMatrices, count, _mpb);
             Graphics.DrawMeshInstanced(
                 mesh,
                 submeshIndex,
@@ -2417,6 +2452,9 @@ namespace CK3TabletopMod
                 }
                 if (LoadPrototypeFromAssetInfo(stage, info, _buildingProtos[i], "Custom/CK3Building3DBuiltin"))
                 {
+                    if (i == BldgHouseSmall || i == BldgHouseMedium)
+                        foreach (var part in _buildingProtos[i].Parts)
+                            if (part.Material.HasProperty("_HouseWindows")) part.Material.SetFloat("_HouseWindows", 1f);
                     _loadedBuildingProtoCount++;
                 }
             }

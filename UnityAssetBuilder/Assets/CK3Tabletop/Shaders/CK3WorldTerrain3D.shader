@@ -114,8 +114,12 @@ Shader "Custom/CK3WorldTerrain3D"
             #pragma fragment Frag
 
             #include "UnityCG.cginc"
+            #include "CK3HouseLight.cginc"
+            #include "CK3TerrainSurface.cginc"
+            #include "CK3TerrainLight.cginc"
 
             sampler2D _TerrainDataTex;
+            sampler2D _CK3GroundShade;
             float4 _TerrainDataTex_TexelSize;
             sampler2D _WorldColorTex;
             sampler2D _SmoothColorTex;
@@ -169,12 +173,7 @@ Shader "Custom/CK3WorldTerrain3D"
             float _WaterSpecularPower;
             float _WaterIblScale;
             float _WaterSunIntensity;
-            float _WaterFlatten;
-
-            float _SeaLevel;
-            float _ElevationScale;
-            float _LandHeightPower;
-            float _SeaDepthScale;
+            float4 _CK3MeshStep;
             float _SkirtDepth;
             float _FlatMapLerp;
             float _ZoomStageT;
@@ -222,6 +221,7 @@ Shader "Custom/CK3WorldTerrain3D"
                 float2 uv : TEXCOORD0;
                 float3 posWS : TEXCOORD1;
                 float isSkirt : TEXCOORD2;
+                float2 gridSlope : TEXCOORD3;
             };
 
             float3 SafeNormalize(float3 v, float3 fallback)
@@ -276,22 +276,9 @@ Shader "Custom/CK3WorldTerrain3D"
                 return lerp(baseCol, res, saturate(opacity));
             }
 
-            // Canonical WorldBox terrain height formula (CPU SampleTerrainZ must match!)
-            // Returns worldUpHeight (>0 rises toward -Z camera). With _WaterFlatten=1 all water sits exactly at Z=0.
-            float EvalTerrainHeightUnits(float h01)
+            float HeightAt(float2 uv)
             {
-                float h;
-                if (h01 >= _SeaLevel)
-                {
-                    float rel = saturate((h01 - _SeaLevel) / max(1.0 - _SeaLevel, 0.001));
-                    h = pow(rel, _LandHeightPower) * _ElevationScale;
-                }
-                else
-                {
-                    float relD = saturate((_SeaLevel - h01) / max(_SeaLevel, 0.001));
-                    h = -relD * _SeaDepthScale;
-                }
-                return lerp(h, max(h, 0.0), saturate(_WaterFlatten));
+                return EvalTerrainHeightUnits(tex2Dlod(_TerrainDataTex, float4(uv, 0, 0)).r);
             }
 
             float3 CK3ToneMapAcesHill(float3 color)
@@ -333,6 +320,12 @@ Shader "Custom/CK3WorldTerrain3D"
                 o.uv = v.uv;
                 o.posWS = mul(unity_ObjectToWorld, localPos).xyz;
                 o.isSkirt = isSkirtVert;
+                // Derive the broad slopes from the same grid vertices as the
+                // silhouette. ZW are reciprocal two-cell distances in tiles.
+                float2 dx = float2(_CK3MeshStep.x, 0);
+                float2 dy = float2(0, _CK3MeshStep.y);
+                o.gridSlope = float2(HeightAt(v.uv + dx) - HeightAt(v.uv - dx),
+                                     HeightAt(v.uv + dy) - HeightAt(v.uv - dy)) * _CK3MeshStep.zw * flattenFactor;
                 return o;
             }
 
@@ -386,33 +379,39 @@ Shader "Custom/CK3WorldTerrain3D"
                 float nightRaw = saturate(_CK3NightAmount);
                 float night = nightRaw * lerp(1.0, 0.35, saturate(_FlatMapLerp));
                 float3 moonTint = lerp(float3(1.0, 1.0, 1.0), float3(0.48, 0.62, 0.94), night);
-                float3 eraLightMod = ageTintLin * moonTint * lerp(1.0, 0.40, night) * cloudFactor;
+                float3 eraLightMod = ageTintLin * moonTint * lerp(1.0, 0.42, night);
+                float3 skyMod = eraLightMod * lerp(1.0, cloudFactor, 0.22);
+                float3 beamMod = eraLightMod * cloudFactor;
 
                 // Unified per-pixel water coverage (waterMask for rivers/coast + height fallback for deep ocean)
                 float maskWater = smoothstep(0.42, 0.58, waterMask + organicNoise * 0.06);
-                float deepWater = smoothstep(_SeaLevel - 0.015, _SeaLevel - 0.06, h01);
+                float deepWater = 1.0 - smoothstep(_SeaLevel - 0.06, _SeaLevel - 0.015, h01);
                 float waterEdge = saturate(max(maskWater, deepWater));
-                float2 waterGrad = float2(ddx(waterMask), ddy(waterMask));
-
-                // Macro 3D terrain normal via 4-point finite difference (explicit LOD 0, WorldBox -Z = UP)
+                // The receiver plane tracks the actual triangle. Surface
+                // shading uses a smooth slope and an orthonormal -Z-up basis.
+                float3 planeN = SafeNormalize(cross(ddx(i.posWS), ddy(i.posWS)), float3(0,0,-1));
+                if (planeN.z > 0) planeN = -planeN;
+                float ridge = 0;
+                UNITY_BRANCH
+                if (_CK3TerrainRay.w > 0)
+                    ridge = tex2Dlod(_CK3GroundShade, float4(uv, 0, 0.45)).r * _CK3TerrainRay.w;
                 float2 texel = _TerrainDataTex_TexelSize.xy;
-                float stepUvX = max(texel.x * 1.5, 0.0015);
-                float stepUvY = max(texel.y * 1.5, 0.0015);
-                float worldDx = 2.0 * stepUvX * max(_MapWorldSize.x, 1.0);
-                float worldDy = 2.0 * stepUvY * max(_MapWorldSize.y, 1.0);
-
-                float hL = EvalTerrainHeightUnits(tex2Dlod(_TerrainDataTex, float4(uv - float2(stepUvX, 0.0), 0.0, 0.0)).r) * flattenFactor;
-                float hR = EvalTerrainHeightUnits(tex2Dlod(_TerrainDataTex, float4(uv + float2(stepUvX, 0.0), 0.0, 0.0)).r) * flattenFactor;
-                float hD = EvalTerrainHeightUnits(tex2Dlod(_TerrainDataTex, float4(uv - float2(0.0, stepUvY), 0.0, 0.0)).r) * flattenFactor;
-                float hU = EvalTerrainHeightUnits(tex2Dlod(_TerrainDataTex, float4(uv + float2(0.0, stepUvY), 0.0, 0.0)).r) * flattenFactor;
-
-                float dhdx = ((hR - hL) / max(worldDx, 0.01)) * _MacroNormalScale;
-                float dhdy = ((hU - hD) / max(worldDy, 0.01)) * _MacroNormalScale;
-
-                // Orthogonal WorldBox frame where -Z is UP: T=(1,0,-dhdx), B=(0,1,-dhdy), N=(-dhdx,-dhdy,-1)
-                float3 T = SafeNormalize(float3(1.0, 0.0, -dhdx), float3(1.0, 0.0, 0.0));
-                float3 B = SafeNormalize(float3(0.0, 1.0, -dhdy), float3(0.0, 1.0, 0.0));
-                float3 macroN = SafeNormalize(float3(-dhdx, -dhdy, -1.0), float3(0.0, 0.0, -1.0));
+                float2 spacing = max(texel * _MapWorldSize.xy * 1.35, 1.0);
+                float2 delta = spacing * _MapWorldSize.zw;
+                float4 left = tex2Dlod(_TerrainDataTex, float4(uv - float2(delta.x, 0), 0, 0));
+                float4 right = tex2Dlod(_TerrainDataTex, float4(uv + float2(delta.x, 0), 0, 0));
+                float4 down = tex2Dlod(_TerrainDataTex, float4(uv - float2(0, delta.y), 0, 0));
+                float4 up = tex2Dlod(_TerrainDataTex, float4(uv + float2(0, delta.y), 0, 0));
+                float2 waterGrad = float2(right.a - left.a, up.a - down.a) / (2.0 * spacing);
+                float hL = EvalTerrainHeightUnits(left.r) * flattenFactor;
+                float hR = EvalTerrainHeightUnits(right.r) * flattenFactor;
+                float hD = EvalTerrainHeightUnits(down.r) * flattenFactor;
+                float hU = EvalTerrainHeightUnits(up.r) * flattenFactor;
+                float2 fine = float2(hR-hL, hU-hD) / (2.0 * spacing);
+                float2 slope = lerp(fine, i.gridSlope, 0.34) * _MacroNormalScale;
+                float3 macroN = SafeNormalize(float3(-slope, -1), float3(0,0,-1));
+                float3 T = normalize(float3(1, 0, -slope.x));
+                float3 B = cross(T, macroN);
                 float slopeAmount = saturate(1.0 - abs(macroN.z));
                 float3 mdx = ddx(macroN);
                 float3 mdy = ddy(macroN);
@@ -445,7 +444,7 @@ Shader "Custom/CK3WorldTerrain3D"
                         float m3 = tex2Dlod(_TerrainDataTex, float4(uv + float2(0.0,  o.y), 0.0, 0.0)).r;
                         float m4 = tex2Dlod(_TerrainDataTex, float4(uv + float2(0.0, -o.y), 0.0, 0.0)).r;
                         float minH = min(min(m1, m2), min(m3, min(m4, h01)));
-                        oceanNear = smoothstep(_SeaLevel + 0.005, _SeaLevel - 0.035, minH);
+                        oceanNear = 1.0 - smoothstep(_SeaLevel - 0.035, _SeaLevel + 0.005, minH);
                     }
 
                     float bankRim = smoothstep(0.24, 0.50, waterMask + organicNoise * 0.05) * (1.0 - maskWater) * (1.0 - oceanNear);
@@ -464,7 +463,10 @@ Shader "Custom/CK3WorldTerrain3D"
                     float worldMin = min(worldColSrgb.r, min(worldColSrgb.g, worldColSrgb.b));
                     float worldSat = (worldMax - worldMin) / max(worldMax, 0.001);
                     float coldWhiteBiome = smoothstep(0.74, 0.88, worldMax + organicNoise * 0.07) * (1.0 - smoothstep(0.14, 0.30, worldSat)) * isLand;
-                    float steepRockExpose = smoothstep(0.30, 0.62, slopeAmount + organicNoise * 0.10);
+                    // Snow clings to shelves, while abrupt changes in the
+                    // local height field still expose the rock beneath.
+                    float localSlope = 1.0 - rsqrt(1.0 + dot(fine, fine) * _MacroNormalScale * _MacroNormalScale);
+                    float steepRockExpose = smoothstep(0.24, 0.61, max(slopeAmount, localSlope * 0.88) + organicNoise * 0.10);
                     float alpineSnow = smoothstep(_SnowHeightStart - 0.03, 0.94, noisyH) * (1.0 - steepRockExpose * 0.78);
                     float wSnow = saturate(max(alpineSnow, coldWhiteBiome * (1.0 - steepRockExpose * 0.52))) * (1.0 - isLava);
 
@@ -512,8 +514,9 @@ Shader "Custom/CK3WorldTerrain3D"
                         float3 cN = UnpackCK3RRxGNormal(CK3_SAMPLE_GRAD(_CliffNormal, u, gdx * 0.85, gdy * 0.85));
                         // Crisp chiseled alpine granite ridge relief directly on the 3D mountains
                         float cliffLuma = dot(cliffDiff, float3(0.299, 0.587, 0.114));
-                        cliffDiff *= lerp(0.70, 1.14, smoothstep(0.18, 0.70, cliffLuma));
-                        cN = SafeNormalize(float3(cN.xy * 1.45, cN.z), float3(0.0, 0.0, 1.0));
+                        cliffDiff *= lerp(1.06, 1.10, smoothstep(0.18, 0.70, cliffLuma));
+                        cliffDiff = lerp(cliffDiff, float3(0.44, 0.45, 0.47), 0.15);
+                        cN = SafeNormalize(float3(cN.xy * 1.12, cN.z), float3(0.0, 0.0, 1.0));
                         detailSrgb = lerp(detailSrgb, cliffDiff, wCliff);
                         detailTS = lerp(detailTS, cN, wCliff);
                     }
@@ -537,6 +540,9 @@ Shader "Custom/CK3WorldTerrain3D"
 
                     // CK3 Soft Light macro coloring from smooth WorldBox color (alpine snow stays clean)
                     float macroLandW = _MacroColorStrength * lerp(0.45, 1.0, isLand) * (1.0 - wSnow * 0.62);
+                    // The tile colour already contains dark mountain ink. Let
+                    // bare rock keep its albedo instead of multiplying it twice.
+                    macroLandW *= 1.0 - 0.63 * wCliff;
                     float3 macroCol = CK3SoftLight(detailSrgb, worldColSrgb, macroLandW);
                     macroCol = lerp(macroCol, worldColSrgb * (0.65 + 0.55 * dot(detailSrgb, float3(0.299, 0.587, 0.114))), macroLandW * 0.22 * isLand);
                     macroCol = lerp(macroCol, pureSnowDiff, wSnow * 0.42);
@@ -571,12 +577,13 @@ Shader "Custom/CK3WorldTerrain3D"
                     float3 albedoLin = CK3ToLinear(albedoSrgb);
 
                     // Macro slope normal + CK3 detail normal
-                    detailTS.xy *= _DetailNormalStrength;
+                    detailTS.xy *= _DetailNormalStrength * (1.0 - 0.52 * wSnow);
                     detailTS = SafeNormalize(detailTS, float3(0.0, 0.0, 1.0));
                     float3 N = SafeNormalize(detailTS.x * T + detailTS.y * B + detailTS.z * macroN, macroN);
 
                     float3 halfDir = SafeNormalize(toCamera + toLight, N);
-                    float nDotL = saturate(dot(N, toLight));
+                    float facing = smoothstep(-0.08, 0.12, dot(macroN, toLight));
+                    float nDotL = saturate(dot(N, toLight)) * facing;
                     float nDotH = saturate(dot(N, halfDir));
 
                     // Specular AA from macro-normal screen variance (computed outside the branch)
@@ -592,18 +599,28 @@ Shader "Custom/CK3WorldTerrain3D"
                     float3 specDirect = min(ggxD * specStrength * sunLin * nDotL * 0.38, 1.5);
 
                     // Hemisphere ambient with crisp glacier-blue shadow fill (#6B86B0) on alpine snow
-                    float upFactor = saturate(-N.z * 0.5 + 0.5);
+                    float upFactor = saturate(-macroN.z * 0.5 + 0.5);
                     float3 hemiAmb = lerp(CK3ToLinear(_GroundAmbientColor.rgb), CK3ToLinear(_SkyAmbientColor.rgb), upFactor);
+                    float exposedRock = wCliff * (1.0 - wSnow);
+                    hemiAmb += float3(0.13, 0.17, 0.23) * (1.0 - nDotL) * (0.42 + 0.76 * exposedRock);
                     float3 glacierShadow = CK3ToLinear(float3(0.420, 0.525, 0.690));
-                    hemiAmb = lerp(hemiAmb, lerp(glacierShadow * 0.68, float3(0.66, 0.72, 0.82), upFactor), wSnow * (1.0 - nDotL * 0.60));
+                    hemiAmb = lerp(hemiAmb, lerp(glacierShadow * 0.68, float3(0.39, 0.49, 0.62), upFactor), wSnow * (1.0 - nDotL * 0.60));
 
                     float3 ck3N = float3(N.x, -N.z, N.y);
                     float3 iblDiff = CK3ToLinear(texCUBElod(_CK3EnvMap, float4(ck3N, 7.0)).rgb) * _IblScale;
 
-                    float valleyAo = lerp(0.76, 1.06, saturate(h01 * 0.68 + (1.0 - slopeAmount) * 0.32));
-                    float snowSunBoost = lerp(1.0, 1.28, wSnow * nDotL);
+                    // Local concavity limits sky visibility in gullies only.
+                    float centre = EvalTerrainHeightUnits(h01) * flattenFactor;
+                    float curvature = (hL + hR - 2.0 * centre) / spacing.x + (hD + hU - 2.0 * centre) / spacing.y;
+                    float valleyAo = 1.0 - 0.21 * smoothstep(0.02, 1.20, curvature);
+                    float snowSunBoost = lerp(1.0, 1.08, wSnow * nDotL);
 
-                    landColor = (diffuseDirect * snowSunBoost + (hemiAmb + iblDiff) * albedoLin + specDirect) * valleyAo * eraLightMod;
+                    // Receive the roof silhouette on the displaced land surface.
+                    // Preserve sky fill, water, lava and political overlays.
+                    float shade = CK3HouseShadow(i.posWS, planeN) * isLand * (1.0 - maskWater);
+                    float sun = 1.0 - max(shade * 0.70, ridge * 0.84) * lerp(1.0, 0.40, night);
+                    float3 direct = (diffuseDirect * snowSunBoost + specDirect) * sun * beamMod;
+                    landColor = direct + (hemiAmb + iblDiff) * albedoLin * valleyAo * skyMod;
 
                     // Incandescent flowing molten lava (biome >= 0.94) - stays fiery bright at night!
                     UNITY_BRANCH
@@ -622,11 +639,11 @@ Shader "Custom/CK3WorldTerrain3D"
                     if (hasPol > 0.001)
                     {
                         float3 polLin = CK3ToLinear(pol.rgb);
-                        float litRelief = lerp(0.54, 1.38, nDotL);
+                        float litRelief = lerp(0.58, 1.36, nDotL * sun);
                         float postHeart = polFillT * 0.76 * hasPol * lerp(0.80, 1.0, _PoliticalPostLightBlend);
                         float postRibbon = closeBand * hasPol * lerp(0.32, 0.70, polFillT) * lerp(0.80, 1.0, _PoliticalPostLightBlend);
                         float postW = saturate(max(postHeart, postRibbon));
-                        landColor = lerp(landColor, polLin * (0.46 * litRelief) * eraLightMod + specDirect * 0.40 * eraLightMod, postW);
+                        landColor = lerp(landColor, polLin * (0.46 * litRelief) * skyMod + specDirect * 0.40 * sun * beamMod, postW);
                         float3 frontierInkLin = lerp(float3(0.015, 0.012, 0.010), polLin * 0.14, 0.35);
                         landColor = lerp(landColor, frontierInkLin, outerLine * hasPol * 0.88);
                     }
@@ -668,10 +685,10 @@ Shader "Custom/CK3WorldTerrain3D"
                     float2 n2 = UnpackCK3WaterNormalXY(CK3_SAMPLE_GRAD(_WaterAmbientNormalTex, wuv * 1.65 + float2(-t * 0.14,  t * 0.21), gx * 1.65, gy * 1.65));
                     float2 n3 = UnpackCK3WaterNormalXY(CK3_SAMPLE_GRAD(_WaterFlowNormalTex,    wuv * 2.40 + float2( t * 0.09, -t * 0.17), gx * 2.40, gy * 2.40));
 
-                    float openSea = smoothstep(_SeaLevel + 0.015, _SeaLevel - 0.02, h01);
+                    float openSea = 1.0 - smoothstep(_SeaLevel - 0.02, _SeaLevel + 0.015, h01);
                     float2 waveXY = (n1 * 0.50 + n2 * 0.32 + n3 * 0.25) * _WaterWaveStrength;
                     // Gentle recessed-bank shading on narrow inland rivers
-                    waveXY += clamp(waterGrad * 4.0, -0.25, 0.25) * (1.0 - openSea);
+                    waveXY += clamp(waterGrad * 0.30, -0.12, 0.12) * (1.0 - openSea);
                     float3 N = SafeNormalize(float3(waveXY.x, waveXY.y, -1.0), float3(0.0, 0.0, -1.0));
                     float3 halfDir = SafeNormalize(toCamera + toLight, N);
 
@@ -687,7 +704,8 @@ Shader "Custom/CK3WorldTerrain3D"
                     waterBase = lerp(waterBase, midSlateOcean, polFillT * openSea * 0.32);
 
                     float nDotL = saturate(dot(N, toLight));
-                    waterBase *= (0.72 + 0.42 * nDotL);
+                    float openLight = (1.0 - ridge * 0.92) * cloudFactor;
+                    waterBase *= (0.65 + 0.53 * nDotL * openLight);
 
                     float nDotV = saturate(dot(N, toCamera));
                     float fresnel = 0.03 + 0.46 * pow(saturate(1.0 - nDotV), 4.0);
@@ -703,7 +721,7 @@ Shader "Custom/CK3WorldTerrain3D"
                     float nDotH = saturate(dot(N, halfDir));
                     float specGlint = min(pow(nDotH, specExp) * (specExp * 0.0085), 0.95);
                     float3 waterSunLin = CK3ToLinear(_SunColor.rgb) * _WaterSunIntensity;
-                    float3 c = waterBase + totalRefl + waterSunLin * specGlint * 0.32;
+                    float3 c = waterBase + totalRefl + waterSunLin * specGlint * 0.32 * openLight * (1.0 - night);
 
                     // Shore surf foam on open sea & bays only (fades out on 1-2 tile inland rivers)
                     float foamMask = 0.0;
@@ -728,7 +746,7 @@ Shader "Custom/CK3WorldTerrain3D"
                         foamMask = saturate((surfWaves * (0.45 + 0.75 * foamPattern) + innerFroth * (0.55 + 0.45 * foamPattern)) * _WaterFoamStrength) * openSea;
                     }
 
-                    float3 foamLin = CK3ToLinear(_WaterFoamColor.rgb) * (0.85 + 0.25 * nDotL);
+                    float3 foamLin = CK3ToLinear(_WaterFoamColor.rgb) * (0.72 + 0.38 * nDotL * openLight);
                     waterColor = lerp(c, foamLin, foamMask * 0.90) * eraLightMod;
                 }
 
@@ -742,7 +760,8 @@ Shader "Custom/CK3WorldTerrain3D"
 
                 // Exposure, Contrast, Warmth, ACES Filmic Tonemap & Gamma Output
                 color = clamp(color * _Exposure * _Brightness, 0.0, 16.0);
-                color = max(0.0, (color - 0.12) * _Contrast + 0.12);
+                // Keep black anchored when applying contrast at low exposure.
+                color *= lerp(1.0, _Contrast, smoothstep(0.12, 0.55, color));
                 if (abs(_Warmth) > 0.001)
                 {
                     color *= max(float3(1.0 + _Warmth * 0.14, 1.0 + _Warmth * 0.02, 1.0 - _Warmth * 0.16), 0.1);

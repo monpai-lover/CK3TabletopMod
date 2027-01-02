@@ -123,6 +123,11 @@ namespace CK3TabletopMod
         private static readonly int PropBrightness = Shader.PropertyToID("_Brightness");
         private static readonly int PropWarmth = Shader.PropertyToID("_Warmth");
 
+        private static readonly int SunId = Shader.PropertyToID("_SunDir");
+        private static readonly int MeshStepId = Shader.PropertyToID("_CK3MeshStep");
+        private readonly CK3TerrainLighting _lighting = new CK3TerrainLighting();
+        internal Vector4 TerrainSun => _terrainMat != null ? _terrainMat.GetVector(SunId) : Vector4.zero;
+
         public bool Is3DTerrainVisible
         {
             get { return _is3DTerrainActive && _terrainMat != null; }
@@ -164,6 +169,7 @@ namespace CK3TabletopMod
 
         private void OnDisable()
         {
+            _lighting.Release();
             TabletopConfig.OnThemeChanged -= HandleThemeOrConfigChanged;
             TabletopConfig.OnTerrain3DSettingsChanged -= HandleThemeOrConfigChanged;
             TabletopConfig.OnPaperMapSettingsChanged -= HandleThemeOrConfigChanged;
@@ -186,6 +192,7 @@ namespace CK3TabletopMod
 
         public void RebuildForWorld()
         {
+            _lighting.Release();
             if (World.world == null || MapBox.width <= 0 || MapBox.height <= 0) return;
             _bakedLutTerrainVersion = -1;
             _forceMaterialSync = true;
@@ -393,6 +400,14 @@ namespace CK3TabletopMod
             }
 
             SyncMaterialProperties();
+            var paper = PaperMapRenderer.Instance;
+            if (show3DTerrain && paper != null)
+            {
+                _lighting.Sync(TabletopStageManager.Instance?.TerrainHeightShader, _terrainMesh,
+                    paper.TerrainDataTex, paper.TerrainVersion, MapBox.width, MapBox.height, TerrainSun,
+                    _cachedElevScale, _seaLevel, _landHeightPower, _seaDepthScale, _currentZoomStageT, _currentFlatMapLerp);
+            }
+            else _lighting.Hide();
         }
 
         public bool ShouldSuppressVanillaZoneLayer()
@@ -736,6 +751,9 @@ namespace CK3TabletopMod
                     if (_terrainMat.HasProperty(PropZoomStageT)) _terrainMat.SetFloat(PropZoomStageT, _currentZoomStageT);
                     if (_terrainMat.HasProperty(PropPoliticalStrength)) _terrainMat.SetFloat(PropPoliticalStrength, polStrength);
                     if (_terrainMat.HasProperty(PropMapWorldSize)) _terrainMat.SetVector(PropMapWorldSize, worldSize);
+                    if (_builtSegX > 0 && _builtSegY > 0 && TabletopStageManager.Instance?.TerrainHeightShader != null)
+                        _terrainMat.SetVector(MeshStepId, new Vector4(1f / _builtSegX, 1f / _builtSegY,
+                            _builtSegX * 0.5f / MapBox.width, _builtSegY * 0.5f / MapBox.height));
                     if (_terrainMat.HasProperty(PropBrightness)) _terrainMat.SetFloat(PropBrightness, exposure);
                     if (_terrainMat.HasProperty(PropWarmth)) _terrainMat.SetFloat(PropWarmth, warmthSigned);
                 }
@@ -952,6 +970,7 @@ namespace CK3TabletopMod
 
         private void SetAllInactive()
         {
+            _lighting.Hide();
             _is3DTerrainActive = false;
             _isWaterActive = false;
             _currentEffectiveElevation = 0.0f;
@@ -977,6 +996,7 @@ namespace CK3TabletopMod
 
         private void DestroyResources()
         {
+            _lighting.Release();
             if (SpriteSurface==spriteDepth) SpriteSurface=null;
             _bakedLutTerrainVersion=-1;
             if (_terrainMesh != null) { Destroy(_terrainMesh); _terrainMesh = null; }

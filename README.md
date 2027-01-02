@@ -29,6 +29,14 @@
 1. 克隆本仓库至 `<WorldBox>/Mods/CK3TabletopMod/`（注意不要在模组根目录放置预编译 `.dll`，NeoModLoader 会直接编译 `Code/`）。
 2. 从 **[Releases (`v1.1.0`)](https://github.com/monpai-lover/CK3TabletopMod/releases)** 下载 **`ck3_tabletop.bundle`**（156 MB），放入 `<WorldBox>/Mods/CK3TabletopMod/ABPackages/ck3_tabletop.bundle`。
 
+### 地形与房屋光影
+
+在 WorldBox 的 CK3 3D 地形模式下，山脊沿主题的日照方向投影。山谷、海岸、水面、树木和房屋共用地形遮挡数据。旋转或平移镜头时投影固定在地图上。改造地形、调整海拔或切换主题后自动更新，接近纸质地图时渐隐。
+
+在 CK3 3D 地形上启用 3D 建筑后，近景房屋会沿地形的日照方向投影。屋檐可以遮住墙面和院子，住宅的窗格入夜后亮起。拉远镜头时投影逐渐淡出，关闭 3D 建筑时一并隐藏。
+
+保留 `Data/CK3HouseLighting.bundle` 和原有的 `ABPackages/ck3_tabletop.bundle`。前者只包含光影着色器。缺少这个文件或设备不支持时，模组沿用原资源包的照明。
+
 ### 夏人与文化
 
 使用当前源码版，按 **Tab** 展开原版工具栏，在生物页选择 **夏人** 或 **人类**。两者使用不同的生物编号。角色创建新文化时，按创始人的种族选择文化，混居与改朝换代不会改变这个选择。
@@ -117,6 +125,8 @@
 [实现来源与许可](Code/Population/NOTICE.txt) · [实机压测与存档校验](Tools/PopulationLod/README.md)
 
 ## 本地开发构建
+
+修改投影、地形、建筑、山岩或植被着色器后，可在 Unity 2022.3 的 `UnityAssetBuilder` 工程中运行 **CK3 Tabletop → Build house lighting**，将 `Build/HouseLighting/ck3houselighting.bundle` 复制到模组的 `Data/CK3HouseLighting.bundle`。该步骤只打包六个着色器，沿用现有模型和贴图。
 
 ```powershell
 dotnet build CK3TabletopMod.csproj -c Release --no-incremental

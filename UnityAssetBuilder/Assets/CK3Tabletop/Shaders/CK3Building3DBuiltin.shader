@@ -11,6 +11,7 @@ Shader "Custom/CK3Building3DBuiltin"
         _UseUniqueAO ("Use UniqueMap AO on UV2 (0/1)", Float) = 0.0
         _UniqueAoStrength ("Unique Baked AO Strength", Range(0, 1)) = 0.80
         _UseVertexColor ("Use Vertex Color RGB/A Roof Mask (0=CK3 Real, 1=Custom)", Float) = 0.0
+        _HouseWindows ("Use authored house window panes", Float) = 0.0
 
         _BaseColor ("Base Material Tint", Color) = (1, 1, 1, 1)
         // RGB = Kingdom Banner/Roof Accent Tint, A = Per-Instance Fade Multiplier (default 1)
@@ -57,6 +58,8 @@ Shader "Custom/CK3Building3DBuiltin"
             #pragma multi_compile_instancing
 
             #include "UnityCG.cginc"
+            #include "CK3TerrainLight.cginc"
+            #include "CK3HouseLight.cginc"
 
             sampler2D _BaseMap;
             float4 _BaseMap_ST;
@@ -75,6 +78,7 @@ Shader "Custom/CK3Building3DBuiltin"
             float _UseUniqueAO;
             float _UniqueAoStrength;
             float _UseVertexColor;
+            float _HouseWindows;
 
             float4 _BaseColor;
             float _UserTintStrength;
@@ -116,7 +120,7 @@ Shader "Custom/CK3Building3DBuiltin"
                 float3 posWS : TEXCOORD2;
                 float3 normalWS : TEXCOORD3;
                 float4 tangentWS : TEXCOORD4;
-                float3 localPos : TEXCOORD5;
+                float3 originWS : TEXCOORD5;
                 fixed4 vcol : COLOR;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
@@ -198,7 +202,7 @@ Shader "Custom/CK3Building3DBuiltin"
                 o.normalWS = UnityObjectToWorldNormal(v.normal);
                 float3 tanWS = mul((float3x3)unity_ObjectToWorld, v.tangent.xyz);
                 o.tangentWS = float4(SafeNormalize(tanWS, float3(1.0, 0.0, 0.0)), v.tangent.w);
-                o.localPos = v.vertex.xyz;
+                o.originWS = unity_ObjectToWorld._m03_m13_m23;
                 o.vcol = v.color;
                 return o;
             }
@@ -265,16 +269,19 @@ Shader "Custom/CK3Building3DBuiltin"
                 float roofNoise = tex2D(_CK3SnowMaskTex, i.posWS.xy * 0.045).r;
                 if (snowAmt > 0.005)
                 {
-                    float roofUp = saturate(-N.z);
                     float baseUp = saturate(-baseN.z);
+                    // Snow bridges the gaps between tiles. Let the roof pitch
+                    // drive coverage and subdue the normal map underneath.
+                    float roofUp = lerp(saturate(-N.z), baseUp, 0.78);
                     float snowBreak = roofNoise > 0.005 ? lerp(0.80, 1.10, roofNoise) : 1.0;
                     roofSnow = smoothstep(0.28, 0.58, roofUp * snowBreak) * smoothstep(0.22, 0.50, baseUp) * snowAmt;
                     albedoLin = lerp(albedoLin, CK3ToLinear(float3(0.955, 0.948, 0.925)), roofSnow * 0.88);
+                    N = SafeNormalize(lerp(N, baseN, roofSnow * 0.74), baseN);
                 }
 
                 // Self-contained CK3 PBR lighting in WorldBox space (-Z is UP)
                 float3 toCamera = SafeNormalize(_WorldSpaceCameraPos - i.posWS, float3(0.0, 0.0, -1.0));
-                float3 toLight = SafeNormalize(_SunDir.xyz, float3(-0.5, 0.2, -0.8));
+                float3 toLight = CK3SunDirection(_SunDir.xyz);
                 float3 halfDir = SafeNormalize(toCamera + toLight, N);
 
                 // Gentle wrapped diffuse keeps shaded timbered walls, conical huts & Gothic spires warm and legible from all angles
@@ -305,7 +312,19 @@ Shader "Custom/CK3Building3DBuiltin"
                 float3 ck3N = float3(N.x, -N.z, N.y);
                 float3 iblDiff = CK3ToLinear(texCUBElod(_CK3EnvMap, float4(ck3N, 6.5)).rgb) * _IblScale;
 
-                float3 color = directDiff + (hemiAmb + iblDiff) * diffAlbedo + directSpec;
+                // The sky and ground still illuminate the shadow side. Limit
+                // specular highlights to the bright side of the geometric face.
+                float night = saturate(_CK3NightAmount);
+                float shade = CK3HouseShadow(i.posWS, baseN);
+                float ridge = CK3RidgeShadow(i.posWS, float3(0,0,-1));
+                float sun = 1.0 - max(shade * lerp(0.79, 0.40, night), ridge * lerp(0.84, 0.34, night));
+                float facing = smoothstep(-0.06, 0.20, dot(baseN, toLight));
+                float wall = 1.0 - smoothstep(0.22, 0.54, abs(baseN.z));
+                float aboveGround = i.originWS.z - i.posWS.z;
+                float footing = 1.0 - 0.28 * wall * (1.0 - smoothstep(0.0, 0.38, aboveGround));
+                float3 bounce = (hemiAmb + iblDiff) * (1.0 + wall * 0.38) * diffAlbedo;
+                bounce += float3(0.15, 0.19, 0.25) * roofSnow * (1.0 - nDotL);
+                float3 color = (directDiff + directSpec * facing) * sun + bounce * footing;
 
                 // Plan A Era Atmosphere: cloud shadow, age tint & cool moonlight
                 float2 cloudDrift = float2(-1.0, 0.4) * (_Time.y * 0.0065);
@@ -315,27 +334,23 @@ Shader "Custom/CK3Building3DBuiltin"
                 float cloudFactor = lerp(1.0, 1.0 - 0.24 * cloudDensity, saturate(_CK3CloudShadowStrength));
 
                 float3 ageTintSrgb = dot(_CK3AgeTint.rgb, 1.0) > 0.01 ? _CK3AgeTint.rgb : float3(1.0, 1.0, 1.0);
-                float night = saturate(_CK3NightAmount);
                 float3 moonTint = lerp(float3(1.0, 1.0, 1.0), float3(0.48, 0.62, 0.94), night);
                 color *= CK3ToLinear(ageTintSrgb) * moonTint * lerp(1.0, 0.42, night) * cloudFactor;
 
-                // Plan A Warm Nighttime Candlelight / Lantern Window Glow on vertical facades (never on roofs/ground!)
-                if (night > 0.10)
+                // CK3BuildingsBuilder puts two glazed panes in the plaster
+                // quadrant. Use their UVs and roughness, leaving frames, roofs,
+                // scaffolding and stonework unlit, even as the camera rotates.
+                if (night > 0.10 && _HouseWindows > 0.5)
                 {
-                    float wallMask = 1.0 - smoothstep(0.28, 0.56, abs(baseN.z));
-                    float heightBand = smoothstep(0.05, 0.13, i.localPos.y) * (1.0 - smoothstep(0.62, 0.92, i.localPos.y));
-                    float2 wallCoord = float2((i.localPos.x + i.localPos.z) * 14.0, i.localPos.y * 16.0);
-                    float2 paneCell = floor(wallCoord);
-                    float2 paneFrac = frac(wallCoord);
-                    float paneBox = smoothstep(0.24, 0.34, paneFrac.x) * (1.0 - smoothstep(0.66, 0.76, paneFrac.x))
-                                  * smoothstep(0.22, 0.34, paneFrac.y) * (1.0 - smoothstep(0.68, 0.80, paneFrac.y));
-                    float2 bldgSeed = floor(i.posWS.xy * 0.5);
-                    float winHash = frac(sin(dot(paneCell + bldgSeed * 0.37, float2(127.1, 311.7))) * 43758.5453);
-                    float litWindow = step(0.46, winHash) * paneBox;
-                    float flicker = 0.88 + 0.12 * sin(_Time.y * (3.6 + winHash * 3.4) + winHash * 19.0);
-                    float nightWin = smoothstep(0.10, 0.55, night);
-                    float3 candleCol = lerp(float3(2.35, 1.12, 0.24), float3(3.15, 1.82, 0.52), frac(winHash * 7.3));
-                    color += candleCol * (litWindow * 1.15 + 0.08) * wallMask * heightBand * nightWin * flicker;
+                    float2 plaster = i.uv * 2.0 - float2(1, 0);
+                    float2 d = abs(plaster - float2(0.5, 0.695));
+                    d.x = abs(d.x - 0.21);
+                    float pane = (1.0 - smoothstep(0.086, 0.1, d.x)) *
+                                 (1.0 - smoothstep(0.100, 0.115, d.y));
+                    float glass = pane * wall * (1.0 - smoothstep(0.39, 0.75, propsSample.a));
+                    float phase = dot(i.originWS.xy, float2(2.11, 4.37));
+                    float flame = 0.96 + 0.04 * sin(_Time.y * 3.4 + phase);
+                    color += float3(2.05, 0.91, 0.22) * (glass * smoothstep(0.10, 0.58, night) * flame);
                 }
 
                 color = clamp(color * _Exposure * _Brightness, 0.0, 16.0);

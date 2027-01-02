@@ -57,6 +57,7 @@ Shader "Custom/CK3Cliff3DBuiltin"
             #pragma multi_compile_instancing
 
             #include "UnityCG.cginc"
+            #include "CK3TerrainLight.cginc"
 
             sampler2D _BaseMap;
             float4 _BaseMap_ST;
@@ -250,7 +251,7 @@ Shader "Custom/CK3Cliff3DBuiltin"
 
                 // Specular AA + Lighting
                 float3 toCamera = SafeNormalize(_WorldSpaceCameraPos - i.posWS, float3(0.0, 0.0, -1.0));
-                float3 toLight = SafeNormalize(_SunDir.xyz, float3(-0.5, 0.2, -0.8));
+                float3 toLight = CK3SunDirection(_SunDir.xyz);
                 float3 halfDir = SafeNormalize(toCamera + toLight, N);
 
                 float nDotL = saturate(dot(N, toLight));
@@ -281,7 +282,9 @@ Shader "Custom/CK3Cliff3DBuiltin"
                 float3 ck3N = float3(N.x, -N.z, N.y);
                 float3 iblDiff = CK3ToLinear(texCUBElod(_CK3EnvMap, float4(ck3N, 7.0)).rgb) * _IblScale;
 
-                float3 color = directDiff * snowSunBoost + (hemiAmb + iblDiff) * albedoLin + directSpec;
+                hemiAmb += float3(0.10, 0.13, 0.17) * (1.0 - nDotL) * (1.0 - snowMask);
+                float sun = 1.0 - CK3RidgeShadow(i.posWS, float3(0,0,-1)) * lerp(0.84, 0.34, saturate(_CK3NightAmount));
+                float3 color = (directDiff * snowSunBoost + directSpec) * sun + (hemiAmb + iblDiff) * albedoLin;
 
                 // Plan A Era Atmosphere: drifting cloud shadows, age tint & moonlit night
                 float2 cloudDrift = float2(-1.0, 0.4) * (_Time.y * 0.0065);
@@ -303,7 +306,7 @@ Shader "Custom/CK3Cliff3DBuiltin"
                 }
 
                 color = clamp(color * _Exposure * _Brightness, 0.0, 16.0);
-                color = max(0.0, (color - 0.12) * _Contrast + 0.12);
+                color *= lerp(1.0, _Contrast, smoothstep(0.12, 0.55, color));
                 if (abs(_Warmth) > 0.001)
                 {
                     color *= max(float3(1.0 + _Warmth * 0.14, 1.0 + _Warmth * 0.02, 1.0 - _Warmth * 0.16), 0.1);

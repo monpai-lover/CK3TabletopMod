@@ -113,6 +113,15 @@ if (Test-Path -LiteralPath $resources) {
 if (Test-Path -LiteralPath "$mod\GameResources") {
     Copy-Item -LiteralPath "$mod\GameResources" -Destination $target -Recurse
 }
+# A lighting comparison must not inherit the last run's projection shaders.
+$lighting='Data\CK3HouseLighting.bundle'
+if (Test-Path -LiteralPath "$target\$lighting" -PathType Leaf) {
+    Move-Item -LiteralPath "$target\$lighting" -Destination "$out\previous-CK3HouseLighting.bundle"
+}
+if (Test-Path -LiteralPath "$mod\$lighting" -PathType Leaf) {
+    if (!(Test-Path -LiteralPath "$target\Data")) { New-Item -ItemType Directory -Path "$target\Data" | Out-Null }
+    Copy-Item -LiteralPath "$mod\$lighting" -Destination "$target\$lighting"
+}
 foreach ($file in @('default_config.json','Locales','mod.json')) {
     Copy-Item -LiteralPath "$mod\$file" -Destination $target -Recurse -Force
 }
@@ -122,6 +131,7 @@ $code=[ordered]@{}
 $instrumentation=[ordered]@{}
 $parts=@('Code','Locales','default_config.json','mod.json')
 if (Test-Path -LiteralPath $resources) { $parts+='GameResources' }
+if (Test-Path -LiteralPath "$target\$lighting" -PathType Leaf) { $parts+=$lighting }
 foreach ($part in $parts) {
     $entries=Get-ChildItem -LiteralPath (Join-Path $target $part) -Recurse -File | Sort-Object FullName
     foreach ($item in $entries) {
